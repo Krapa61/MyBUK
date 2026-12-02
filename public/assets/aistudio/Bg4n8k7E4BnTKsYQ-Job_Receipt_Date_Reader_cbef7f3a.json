@@ -1,0 +1,576 @@
+{
+  "name": "Job – Receipt Date Reader",
+  "nodes": [
+    {
+      "id": "55102ba1-0c09-444b-afd1-899e550ac951",
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ee28d05f-9490-4883-968d-adc3c1c437ef",
+      "name": "List All Receipt Files",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        272,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "('cpiokole@gmail.com' in owners or 'admin@ctgroup21.com' in owners) and mimeType != 'application/vnd.google-apps.folder' and trashed = false and createdTime >= '2025-11-30T14:00:00'"
+            },
+            {
+              "name": "fields",
+              "value": "nextPageToken,files(id,name,createdTime,mimeType)"
+            },
+            {
+              "name": "pageSize",
+              "value": "1000"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 20
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "3266ae45-882d-46fe-942f-1783f6076d23",
+      "name": "Get Receipts Already Read",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "KI43BAU9s6Ln0z2p",
+          "cachedResultName": "Claudia Receipt Dates"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d55d7e8a-d811-42cd-b765-08e143813feb",
+      "name": "Pick Unread Receipts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const BATCH = 60;\nconst done = {};\nconst retry = {};\n$('Get Receipts Already Read').all().forEach(function (it) { const r = it.json || {}; if (!r.file_id || !r.ct_check) return; if (r.status === 'could_not_read') retry[r.file_id] = true; else done[r.file_id] = true; });\nconst files = [];\n$('List All Receipt Files').all().forEach(function (it) { const fl = (it.json && Array.isArray(it.json.files)) ? it.json.files : []; fl.forEach(function (f) { files.push(f); }); });\nconst out = [];\nfiles.sort(function (a, b) { return String(b.createdTime).localeCompare(String(a.createdTime)); });\nfor (let i = 0; i < files.length && out.length < BATCH; i++) {\n  const f = files[i];\n  if (!f || !f.id || done[f.id] || retry[f.id]) continue;\n  const nm = String(f.name || '').trim();\n  if (/^\\[Claudia/i.test(nm)) continue;\n  const mt = nm.match(/^(?:pgk|k)\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)/i);\n  if (!mt) continue;\n  const mime = String(f.mimeType || '');\n  if (!/^image\\//.test(mime) && mime !== 'application/pdf') continue;\n  out.push({ json: { file_id: f.id, file_name: nm, amount: Number(mt[1].replace(/,/g, '')), mime_type: mime, drive_saved_at: f.createdTime || '' } });\n}\n// Receipts that could not be read last time (e.g. Google rate limit) are tried again after new ones.\nfor (let i = 0; i < files.length && out.length < BATCH; i++) {\n  const f = files[i];\n  if (!f || !f.id || !retry[f.id]) continue;\n  const nm = String(f.name || '').trim();\n  const mt = nm.match(/^(?:pgk|k)\\s?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)/i);\n  if (!mt) continue;\n  out.push({ json: { file_id: f.id, file_name: nm, amount: Number(mt[1].replace(/,/g, '')), mime_type: String(f.mimeType || ''), drive_saved_at: f.createdTime || '' } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "fad2d220-b42f-49ab-badf-0dfefa6c56e0",
+      "name": "Make Readable Copy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.file_id }}/copy",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "id"
+            },
+            {
+              "name": "ocrLanguage",
+              "value": "en"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: \"[Claudia temp date read] \" + $json.file_name, mimeType: \"application/vnd.google-apps.document\", parents: [\"1Sei-jgF9wu_SIMoEuh0lwSlAG7mHiPe8\"] }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 2000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a96fd0ed-9f8e-4b2f-b51b-29c127a6a699",
+      "name": "Read Receipt Text",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1024,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.id || \"missing-copy\" }}/export",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "mimeType",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 2000
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d9572a16-704f-4ef7-83e4-ea13204e1a9a",
+      "name": "Remove Readable Copy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1248,
+        128
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $('Make Readable Copy').item.json.id || \"missing-copy\" }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 2000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ebe30af0-e1ff-4ebd-bcb7-79e72df80cf4",
+      "name": "Find Payment Date",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const picks = $('Pick Unread Receipts').all();\nconst copies = $('Make Readable Copy').all();\nconst texts = $('Read Receipt Text').all();\nconst MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };\nconst nowPg = new Date(Date.now() + 10 * 3600 * 1000);\nconst maxIso = new Date(nowPg.getTime() + 86400000).toISOString().slice(0, 10);\nfunction pad(n) { return (n < 10 ? '0' : '') + n; }\nfunction mk(y, m, d) {\n  y = Number(y); m = Number(m); d = Number(d);\n  if (y < 100) y += 2000;\n  if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;\n  const dt = new Date(Date.UTC(y, m - 1, d));\n  if (dt.getUTCMonth() !== m - 1) return null;\n  const iso = y + '-' + pad(m) + '-' + pad(d);\n  if (iso < '2024-01-01' || iso > maxIso) return null;\n  return iso;\n}\nconst RES = [\n  { re: /\\b(20[0-9]{2})[-\\/.](\\d{1,2})[-\\/.](\\d{1,2})\\b/, f: function (m) { return mk(m[1], m[2], m[3]); } },\n  { re: /\\b(\\d{1,2})[ \\-.\\/]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[ \\-.\\/,]*(\\d{4}|\\d{2})\\b/i, f: function (m) { return mk(m[3], MON[m[2].toLowerCase()], m[1]); } },\n  { re: /\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[ .\\-]+(\\d{1,2})(?:st|nd|rd|th)?[ ,.\\-]+(\\d{4})\\b/i, f: function (m) { return mk(m[3], MON[m[1].toLowerCase()], m[2]); } },\n  { re: /\\b(\\d{1,2})[\\/.\\-](\\d{1,2})[\\/.\\-](\\d{4}|\\d{2})\\b/, f: function (m) { return mk(m[3], m[2], m[1]); } },\n];\nfunction firstDate(s) {\n  let best = null;\n  RES.forEach(function (r) {\n    const re = new RegExp(r.re.source, 'gi');\n    let m;\n    while ((m = re.exec(s)) !== null) { const iso = r.f(m); if (iso && (best === null || m.index < best.idx)) best = { iso: iso, idx: m.index }; }\n  });\n  return best ? best.iso : null;\n}\nconst PAY = /(transfer when|transaction date|payment date|date paid|paid on|value date|date of payment|effective date|txn date|date & time|date and time)/i;\nconst PRINT = /(print|generated|statement date|downloaded)/i;\nconst out = [];\nfor (let i = 0; i < picks.length; i++) {\n  const p = picks[i].json;\n  const t = texts[i] && texts[i].json ? texts[i].json : {};\n  // CamScanner PDFs carry only a 'CamScanner' watermark as text - treat that as no text.\n  const rawText = typeof t.data === 'string' ? t.data : '';\n  const scanned = /camscanner/i.test(rawText);\n  const text = rawText.replace(/camscanner/gi, ' ').trim();\n  const copyOk = !!(copies[i] && copies[i].json && copies[i].json.id);\n  const lines = text.split(/\\r?\\n/).map(function (l) { return l.trim(); }).filter(function (l) { return l; });\n  let iso = null; let label = '';\n  for (let li = 0; li < lines.length && !iso; li++) {\n    const lm = lines[li].match(PAY);\n    if (!lm) continue;\n    iso = firstDate(lines[li].slice(lm.index) + ' ' + (lines[li + 1] || '') + ' ' + (lines[li + 2] || ''));\n    if (iso) label = lm[1];\n  }\n  if (!iso) {\n    for (let li = 0; li < lines.length && !iso; li++) {\n      if (PRINT.test(lines[li])) continue;\n      const lm2 = lines[li].match(/\\bdate\\b/i);\n      if (!lm2) continue;\n      iso = firstDate(lines[li].slice(lm2.index) + ' ' + (lines[li + 1] || ''));\n      if (iso) label = 'Date';\n    }\n  }\n  if (!iso) {\n    const rest = lines.filter(function (l) { return !PRINT.test(l); }).join(' ');\n    iso = firstDate(rest);\n    if (iso) label = 'first date on receipt';\n  }\n  // Wrong file check: the amount printed on the receipt must match the amount in the file name.\n  const amtsOnReceipt = [];\n  const amtRe = /(?:pgk|kina|k)\\s?([0-9][0-9,]*\\.[0-9]{2})\\b/gi;\n  let am;\n  while ((am = amtRe.exec(text)) !== null) { const av = Number(am[1].replace(/,/g, '')); if (av > 0) amtsOnReceipt.push(av); }\n  const mismatch = amtsOnReceipt.length > 0 && !amtsOnReceipt.some(function (av) { return Math.abs(av - Number(p.amount)) < 0.02; });\n  if (mismatch) { iso = null; label = ''; }\n  let source = iso ? 'receipt_text' : '';\n  if (!iso) {\n    const fd = String(p.file_name).match(/\\b(\\d{1,2})\\.(\\d{1,2})\\.(\\d{2}|\\d{4})\\b/);\n    if (fd) { const c2 = mk(fd[3], fd[2], fd[1]); if (c2) { iso = c2; source = 'file_name'; label = 'date in file name (DD.MM.YY)'; } }\n  }\n  if (!iso) {\n    const ts = String(p.file_name).match(/(1[6-9][0-9]{11})/);\n    if (ts) {\n      const d = new Date(Number(ts[1]) + 10 * 3600 * 1000);\n      const cand = d.toISOString().slice(0, 10);\n      if (cand >= '2024-01-01' && cand <= maxIso) { iso = cand; source = 'file_name'; label = 'phone timestamp in file name'; }\n    }\n  }\n  if (!iso && p.drive_saved_at) {\n    iso = new Date(new Date(p.drive_saved_at).getTime() + 10 * 3600 * 1000).toISOString().slice(0, 10);\n    source = 'drive_saved'; label = 'date saved to Drive';\n  }\n  let ptime = '';\n  for (let li = 0; li < lines.length && !ptime; li++) {\n    if (PRINT.test(lines[li])) continue;\n    if (!PAY.test(lines[li]) && !/\\bdate\\b/i.test(lines[li])) continue;\n    const zone = lines[li] + ' ' + (lines[li + 1] || '') + ' ' + (lines[li + 2] || '');\n    const tm = zone.match(/\\b([01]?[0-9]|2[0-3]):([0-5][0-9])(?::([0-5][0-9]))?\\s*(am|pm)?\\b/i);\n    if (tm) { let hh = Number(tm[1]); const ap = (tm[4] || '').toLowerCase(); if (ap === 'pm' && hh < 12) hh += 12; if (ap === 'am' && hh === 12) hh = 0; ptime = pad(hh) + ':' + tm[2]; }\n  }\n  const status = mismatch ? 'amount_mismatch' : source === 'receipt_text' ? 'read' : (copyOk && text ? 'no_date_on_receipt' : (scanned ? 'scanned_no_text' : 'could_not_read'));\n  let ctCheck = 'unreadable'; let ctNote = scanned && !text ? 'Scanned (CamScanner) receipt with no readable text - check by hand whether CT Stationery Ltd paid it.' : 'Receipt text could not be read - check by hand whether CT Stationery Ltd paid it.';\n  if (text.replace(/\\s+/g, '').length >= 20) {\n    if (/c\\.?\\s*t\\.?\\s*statio\\w*/i.test(text)) { ctCheck = 'ct'; ctNote = 'CT Stationery Ltd name on the receipt'; }\n    else if (/7024945037/.test(text.replace(/[\\s-]/g, ''))) { ctCheck = 'ct'; ctNote = 'CT Stationery Ltd BSP account ...5037 on the receipt'; }\n    else if (/30505410/.test(text.replace(/[\\s-]/g, ''))) { ctCheck = 'ct'; ctNote = 'CT Stationery Ltd Kina account 30505410 on the receipt'; }\n    else if (/001801001438/.test(text.replace(/[\\s-]/g, ''))) { ctCheck = 'ct'; ctNote = 'CT Stationery Ltd TISA account 001801001438 on the receipt'; }\n    else { ctCheck = 'not_ct'; ctNote = 'No CT Stationery Ltd name or account on the receipt - may have been paid from a personal or other company account.'; }\n  }\n  if (mismatch) { ctCheck = 'unreadable'; ctNote = 'Wrong file saved: the receipt shows PGK ' + amtsOnReceipt.join(' / ') + ' but the file name says K' + p.amount + ' - upload the correct receipt. Date taken from the file name or Drive instead.'; }\n  out.push({ json: {\n    file_id: p.file_id,\n    file_name: p.file_name,\n    amount: p.amount,\n    payment_date: iso || '',\n    date_source: source || 'none',\n    date_label: label,\n    status: status,\n    drive_saved_at: p.drive_saved_at,\n    read_at: new Date().toISOString(),\n    text_snippet: text.replace(/\\s+/g, ' ').slice(0, 300),\n    ct_check: ctCheck,\n    ct_note: ctNote,\n    text_ct_check: ctCheck,\n    payment_time: ptime,\n    duplicate_of: '',\n  } });\n}\nfunction normName(n) { return String(n || '').toLowerCase().replace(/\\.(pdf|jpe?g|png|webp|heic)$/, '').replace(/\\s+/g, ' ').trim(); }\nconst seenT = {}; const seenN = {};\nfunction remember(r) {\n  if (!r.payment_date || !r.amount) return;\n  const t = r.payment_time ? 't|' + r.amount + '|' + r.payment_date + '|' + r.payment_time : '';\n  const n = 'n|' + r.amount + '|' + r.payment_date + '|' + normName(r.file_name);\n  if (t && !seenT[t]) seenT[t] = r.file_id;\n  if (!seenN[n]) seenN[n] = { id: r.file_id, hasTime: !!r.payment_time };\n}\nfunction findOriginal(r) {\n  if (!r.payment_date || !r.amount) return '';\n  const n = 'n|' + r.amount + '|' + r.payment_date + '|' + normName(r.file_name);\n  if (r.payment_time) {\n    const t = 't|' + r.amount + '|' + r.payment_date + '|' + r.payment_time;\n    if (seenT[t]) return seenT[t];\n    if (seenN[n] && !seenN[n].hasTime) return seenN[n].id;\n    return '';\n  }\n  return seenN[n] ? seenN[n].id : '';\n}\nconst batchIds = {};\nout.forEach(function (o) { batchIds[o.json.file_id] = true; });\nconst existing = $('Get Receipts Already Read').all().map(function (it) { return it.json || {}; }).filter(function (r) { return r.file_id && !batchIds[r.file_id] && !r.duplicate_of; });\nexisting.sort(function (a, b) { return String(a.drive_saved_at).localeCompare(String(b.drive_saved_at)); });\nexisting.forEach(function (r) { remember({ file_id: r.file_id, file_name: r.file_name, amount: Number(r.amount), payment_date: r.payment_date, payment_time: r.payment_time || '' }); });\nconst order = out.slice().sort(function (a, b) { return String(a.json.drive_saved_at).localeCompare(String(b.json.drive_saved_at)); });\norder.forEach(function (o) {\n  const orig = findOriginal(o.json);\n  if (orig && orig !== o.json.file_id) {\n    o.json.duplicate_of = orig;\n    o.json.ct_note = 'Duplicate upload of file ' + orig + ' (same amount, payment date and ' + (o.json.payment_time ? 'time' : 'file name') + ') - not counted twice. ' + o.json.ct_note;\n  } else { remember(o.json); }\n});\nreturn out;"
+      }
+    },
+    {
+      "id": "11c271bb-c739-47ec-9a8a-a5b18c32d245",
+      "name": "Save Receipt Date",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1696,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "KI43BAU9s6Ln0z2p",
+          "cachedResultName": "Claudia Receipt Dates"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "file_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.file_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "file_id": "={{ $json.file_id }}",
+            "file_name": "={{ $json.file_name }}",
+            "amount": "={{ $json.amount }}",
+            "payment_date": "={{ $json.payment_date }}",
+            "date_source": "={{ $json.date_source }}",
+            "date_label": "={{ $json.date_label }}",
+            "status": "={{ $json.status }}",
+            "drive_saved_at": "={{ $json.drive_saved_at }}",
+            "read_at": "={{ $json.read_at }}",
+            "text_snippet": "={{ $json.text_snippet }}",
+            "ct_check": "={{ $json.ct_check }}",
+            "ct_note": "={{ $json.ct_note }}",
+            "text_ct_check": "={{ $json.text_ct_check }}",
+            "payment_time": "={{ $json.payment_time }}",
+            "duplicate_of": "={{ $json.duplicate_of }}"
+          },
+          "schema": [
+            {
+              "id": "file_id",
+              "displayName": "file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "file_name",
+              "displayName": "file_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "payment_date",
+              "displayName": "payment_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date_source",
+              "displayName": "date_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date_label",
+              "displayName": "date_label",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "drive_saved_at",
+              "displayName": "drive_saved_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "read_at",
+              "displayName": "read_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "text_snippet",
+              "displayName": "text_snippet",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ct_check",
+              "displayName": "ct_check",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ct_note",
+              "displayName": "ct_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "text_ct_check",
+              "displayName": "text_ct_check",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "payment_time",
+              "displayName": "payment_time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "duplicate_of",
+              "displayName": "duplicate_of",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "List All Receipt Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List All Receipt Files": {
+      "main": [
+        [
+          {
+            "node": "Get Receipts Already Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Receipts Already Read": {
+      "main": [
+        [
+          {
+            "node": "Pick Unread Receipts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Unread Receipts": {
+      "main": [
+        [
+          {
+            "node": "Make Readable Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make Readable Copy": {
+      "main": [
+        [
+          {
+            "node": "Read Receipt Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Receipt Text": {
+      "main": [
+        [
+          {
+            "node": "Remove Readable Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Readable Copy": {
+      "main": [
+        [
+          {
+            "node": "Find Payment Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Payment Date": {
+      "main": [
+        [
+          {
+            "node": "Save Receipt Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": {
+    "node:Every 30 Minutes": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "pinData": {},
+  "triggerCount": 1,
+  "meta": null
+}

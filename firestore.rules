@@ -1,0 +1,1033 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global deny catch-all (default deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Common Auth & Type Helpers ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptInt(data, field) {
+      return !(field in data) || data[field] == null || data[field] is int;
+    }
+
+    function isOptTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isOptMap(data, field) {
+      return !(field in data) || data[field] == null || data[field] is map;
+    }
+
+    // ---- Organization RBAC Helpers (Master Gate) ----
+    function memberPath(orgDocId, uid) {
+      return /databases/$(database)/documents/organizations/$(orgDocId)/members/$(uid);
+    }
+
+    function orgPath(orgDocId) {
+      return /databases/$(database)/documents/organizations/$(orgDocId);
+    }
+
+    function invitePath(inviteId) {
+      return /databases/$(database)/documents/pendingInvites/$(inviteId);
+    }
+
+    function isOrgMember(orgDocId) {
+      return isSignedIn()
+        && isValidId(orgDocId)
+        && exists(memberPath(orgDocId, request.auth.uid))
+        && get(memberPath(orgDocId, request.auth.uid)).data.status == 'active';
+    }
+
+    function hasOrgRole(orgDocId, allowedRoles) {
+      return isOrgMember(orgDocId)
+        && (get(memberPath(orgDocId, request.auth.uid)).data.role in allowedRoles);
+    }
+
+    function isOrgAdmin(orgDocId) {
+      return isEmailVerified() && hasOrgRole(orgDocId, ['owner', 'admin']);
+    }
+
+    function isOrgApprover(orgDocId) {
+      return isEmailVerified() && hasOrgRole(orgDocId, ['owner', 'admin', 'accountant']);
+    }
+
+    function isOrgWriter(orgDocId) {
+      return isEmailVerified() && hasOrgRole(orgDocId, ['owner', 'admin', 'accountant', 'bookkeeper', 'finance_officer']);
+    }
+
+    // Only valid during atomic batch creation of a brand-new organization
+    function isOrgBootstrapOwner(orgDocId) {
+      return isEmailVerified()
+        && isValidId(orgDocId)
+        && !exists(orgPath(orgDocId))
+        && existsAfter(orgPath(orgDocId))
+        && getAfter(orgPath(orgDocId)).data.ownerUid == request.auth.uid;
+    }
+
+    function hasValidInviteForOrg(inviteId, orgDocId, expectedRole) {
+      return isValidId(inviteId)
+        && exists(invitePath(inviteId))
+        && get(invitePath(inviteId)).data.email == request.auth.token.email.lower()
+        && get(invitePath(inviteId)).data.orgDocId == orgDocId
+        && get(invitePath(inviteId)).data.role == expectedRole;
+    }
+
+    // ---- Entity Schema Validators ----
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['id', 'uid', 'email', 'displayName', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'email', 'displayName', 'photoUrl', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.id is int && data.id > 0
+        && data.uid == userId
+        && data.email is string && data.email.size() <= 320
+        && data.displayName is string && data.displayName.size() <= 200
+        && isOptString(data, 'photoUrl', 1000)
+        && data.emailVerified is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserMembership(data, userId, orgDocId) {
+      return data.keys().hasAll(['userId', 'organizationId', 'orgDocId', 'role', 'status', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'organizationId', 'orgDocId', 'role', 'status', 'inviteId', 'createdAt'])
+        && data.userId == userId
+        && data.organizationId is int && data.organizationId > 0
+        && data.orgDocId == orgDocId
+        && data.role in ['owner', 'admin', 'accountant', 'bookkeeper', 'finance_officer', 'auditor']
+        && data.status in ['active', 'invited', 'disabled']
+        && isOptString(data, 'inviteId', 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPendingInvite(data) {
+      return data.keys().hasAll(['orgDocId', 'organizationId', 'email', 'role', 'memberDocId', 'invitedByUid', 'createdAt'])
+        && data.keys().hasOnly(['orgDocId', 'organizationId', 'email', 'role', 'memberDocId', 'invitedByUid', 'createdAt'])
+        && isValidId(data.orgDocId)
+        && data.organizationId is int && data.organizationId > 0
+        && data.email is string && data.email.size() > 3 && data.email.size() <= 320
+        && data.role in ['owner', 'admin', 'accountant', 'bookkeeper', 'finance_officer', 'auditor']
+        && isValidId(data.memberDocId)
+        && data.invitedByUid == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'legalName', 'gstRegistered', 'country', 'currency',
+          'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency',
+          'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
+          'driveRootFolderId', 'driveConnectedEmail', 'ownerUid', 'createdByUserId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is int && data.id > 0
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.legalName is string && data.legalName.size() > 0 && data.legalName.size() <= 200
+        && isOptString(data, 'tinNumber', 100)
+        && data.gstRegistered is bool
+        && data.country is string && data.country.size() > 0 && data.country.size() <= 100
+        && data.currency is string && data.currency.size() == 3
+        && data.accountingBasis in ['accrual', 'cash']
+        && data.fiscalYearStartMonth is int && data.fiscalYearStartMonth >= 1 && data.fiscalYearStartMonth <= 12
+        && data.subscriptionPlan in ['starter', 'business', 'professional', 'accountant', 'enterprise']
+        && data.subscriptionStatus in ['active', 'past_due', 'cancelled']
+        && isOptString(data, 'driveRootFolderId', 256)
+        && isOptString(data, 'driveConnectedEmail', 320)
+        && data.ownerUid is string && data.ownerUid.size() > 0
+        && isOptInt(data, 'createdByUserId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgMember(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'userId', 'uid', 'email', 'displayName', 'role', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'userId', 'uid', 'email', 'displayName', 'role', 'status', 'inviteId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.userId is int && data.userId >= 0
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.email is string && data.email.size() <= 320
+        && data.displayName is string && data.displayName.size() <= 200
+        && data.role in ['owner', 'admin', 'accountant', 'bookkeeper', 'finance_officer', 'auditor']
+        && data.status in ['active', 'invited', 'disabled']
+        && isOptString(data, 'inviteId', 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPeriod(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'name', 'startDate', 'endDate', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'name', 'startDate', 'endDate', 'status', 'notes', 'closedByUserId', 'closedAt', 'reopenedByUserId', 'reopenedAt', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.startDate is string && data.startDate.size() == 10
+        && data.endDate is string && data.endDate.size() == 10
+        && data.status in ['open', 'closed']
+        && isOptString(data, 'notes', 1000)
+        && isOptInt(data, 'closedByUserId')
+        && isOptTimestamp(data, 'closedAt')
+        && isOptInt(data, 'reopenedByUserId')
+        && isOptTimestamp(data, 'reopenedAt')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAccount(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'code', 'name', 'accountType', 'subType', 'normalBalance', 'taxCode', 'isSystem', 'isActive', 'openingDebitCents', 'openingCreditCents', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'code', 'name', 'accountType', 'subType', 'normalBalance', 'taxCode', 'description', 'isSystem', 'isActive', 'openingDebitCents', 'openingCreditCents', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.code is string && data.code.size() > 0 && data.code.size() <= 32
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 160
+        && data.accountType in ['asset', 'liability', 'equity', 'revenue', 'cogs', 'expense']
+        && data.subType is string && data.subType.size() > 0 && data.subType.size() <= 80
+        && data.normalBalance in ['debit', 'credit']
+        && data.taxCode is string && data.taxCode.size() <= 40
+        && isOptString(data, 'description', 1000)
+        && data.isSystem is bool
+        && data.isActive is bool
+        && data.openingDebitCents is int && data.openingDebitCents >= 0
+        && data.openingCreditCents is int && data.openingCreditCents >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidJournal(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'journalNumber', 'entryDate', 'description', 'entryType', 'sourceModule', 'status', 'totalDebitCents', 'totalCreditCents', 'createdByUserId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'journalNumber', 'entryDate', 'description', 'reference', 'entryType', 'sourceModule', 'sourceRecordId', 'status', 'totalDebitCents', 'totalCreditCents', 'documentId', 'reversedJournalId', 'createdByUserId', 'approvedByUserId', 'postedAt', 'createdAt', 'updatedAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.journalNumber is string && data.journalNumber.size() > 0 && data.journalNumber.size() <= 64
+        && data.entryDate is string && data.entryDate.size() == 10
+        && data.description is string && data.description.size() > 0 && data.description.size() <= 1000
+        && isOptString(data, 'reference', 128)
+        && data.entryType is string && data.entryType.size() <= 40
+        && data.sourceModule is string && data.sourceModule.size() <= 40
+        && isOptInt(data, 'sourceRecordId')
+        && data.status in ['draft', 'posted', 'reversed']
+        && data.totalDebitCents is int && data.totalDebitCents > 0
+        && data.totalCreditCents is int && data.totalCreditCents == data.totalDebitCents
+        && isOptInt(data, 'documentId')
+        && isOptInt(data, 'reversedJournalId')
+        && data.createdByUserId is int && data.createdByUserId > 0
+        && isOptInt(data, 'approvedByUserId')
+        && isOptTimestamp(data, 'postedAt')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJournalLine(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'journalId', 'accountId', 'description', 'debitCents', 'creditCents', 'taxAmountCents', 'taxCode', 'lineOrder'])
+        && data.keys().hasOnly(['id', 'organizationId', 'journalId', 'accountId', 'description', 'debitCents', 'creditCents', 'taxAmountCents', 'taxCode', 'contactId', 'lineOrder'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.journalId is int && data.journalId > 0
+        && data.accountId is int && data.accountId > 0
+        && data.description is string && data.description.size() <= 1000
+        && data.debitCents is int && data.debitCents >= 0
+        && data.creditCents is int && data.creditCents >= 0
+        && ((data.debitCents > 0 && data.creditCents == 0) || (data.creditCents > 0 && data.debitCents == 0))
+        && data.taxAmountCents is int
+        && data.taxCode is string && data.taxCode.size() <= 40
+        && isOptInt(data, 'contactId')
+        && data.lineOrder is int && data.lineOrder >= 1;
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'contactType', 'name', 'paymentTermsDays', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'contactType', 'name', 'email', 'phone', 'address', 'tinNumber', 'paymentTermsDays', 'notes', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.contactType in ['customer', 'supplier', 'both']
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && isOptString(data, 'email', 320)
+        && isOptString(data, 'phone', 60)
+        && isOptString(data, 'address', 500)
+        && isOptString(data, 'tinNumber', 100)
+        && data.paymentTermsDays is int && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 3650
+        && isOptString(data, 'notes', 2000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'direction', 'docKind', 'invoiceNumber', 'contactName', 'issueDate', 'dueDate', 'status', 'subtotalCents', 'taxCents', 'totalCents', 'paidCents', 'currency', 'linesJson', 'createdByUserId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'direction', 'docKind', 'invoiceNumber', 'contactId', 'contactName', 'issueDate', 'dueDate', 'status', 'subtotalCents', 'taxCents', 'totalCents', 'paidCents', 'currency', 'linesJson', 'notes', 'journalId', 'documentId', 'createdByUserId', 'approvedByUserId', 'createdAt', 'updatedAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.direction in ['sales', 'purchase']
+        && data.docKind is string && data.docKind.size() > 0 && data.docKind.size() <= 40
+        && data.invoiceNumber is string && data.invoiceNumber.size() > 0 && data.invoiceNumber.size() <= 64
+        && isOptInt(data, 'contactId')
+        && data.contactName is string && data.contactName.size() > 0 && data.contactName.size() <= 200
+        && data.issueDate is string && data.issueDate.size() == 10
+        && data.dueDate is string && data.dueDate.size() == 10
+        && data.status in ['draft', 'approved', 'sent', 'partially_paid', 'paid', 'overdue', 'void']
+        && data.subtotalCents is int && data.subtotalCents >= 0
+        && data.taxCents is int && data.taxCents >= 0
+        && data.totalCents is int && data.totalCents >= 0
+        && data.paidCents is int && data.paidCents >= 0 && data.paidCents <= data.totalCents
+        && data.currency is string && data.currency.size() == 3
+        && data.linesJson is list && data.linesJson.size() > 0 && data.linesJson.size() <= 200
+        && isOptString(data, 'notes', 2000)
+        && isOptInt(data, 'journalId')
+        && isOptInt(data, 'documentId')
+        && data.createdByUserId is int && data.createdByUserId > 0
+        && isOptInt(data, 'approvedByUserId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBankAccount(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'accountId', 'bankName', 'accountName', 'currency', 'openingBalanceCents', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'accountId', 'bankName', 'accountName', 'accountNumberMasked', 'currency', 'openingBalanceCents', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.accountId is int && data.accountId > 0
+        && data.bankName is string && data.bankName.size() > 0 && data.bankName.size() <= 160
+        && data.accountName is string && data.accountName.size() > 0 && data.accountName.size() <= 160
+        && isOptString(data, 'accountNumberMasked', 64)
+        && data.currency is string && data.currency.size() == 3
+        && data.openingBalanceCents is int
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBankTransaction(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'bankAccountId', 'txDate', 'description', 'amountCents', 'status', 'importBatchId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'bankAccountId', 'txDate', 'description', 'reference', 'amountCents', 'status', 'suggestedAccountId', 'matchedJournalId', 'importBatchId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.bankAccountId is int && data.bankAccountId > 0
+        && data.txDate is string && data.txDate.size() == 10
+        && data.description is string && data.description.size() > 0 && data.description.size() <= 500
+        && isOptString(data, 'reference', 128)
+        && data.amountCents is int
+        && data.status in ['unmatched', 'reconciled', 'duplicate']
+        && isOptInt(data, 'suggestedAccountId')
+        && isOptInt(data, 'matchedJournalId')
+        && data.importBatchId is string && data.importBatchId.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'employeeCode', 'fullName', 'employmentType', 'baseSalaryCents', 'allowancesCents', 'payFrequency', 'superFundName', 'employerSuperRateBps', 'employeeSuperRateBps', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'employeeCode', 'fullName', 'email', 'employmentType', 'position', 'department', 'baseSalaryCents', 'allowancesCents', 'payFrequency', 'tinNumber', 'superFundName', 'employerSuperRateBps', 'employeeSuperRateBps', 'status', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.employeeCode is string && data.employeeCode.size() > 0 && data.employeeCode.size() <= 40
+        && data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 200
+        && isOptString(data, 'email', 320)
+        && data.employmentType is string && data.employmentType.size() <= 40
+        && isOptString(data, 'position', 160)
+        && isOptString(data, 'department', 120)
+        && data.baseSalaryCents is int && data.baseSalaryCents >= 0
+        && data.allowancesCents is int && data.allowancesCents >= 0
+        && data.payFrequency in ['weekly', 'fortnightly', 'monthly']
+        && isOptString(data, 'tinNumber', 100)
+        && data.superFundName is string && data.superFundName.size() <= 120
+        && data.employerSuperRateBps is int && data.employerSuperRateBps >= 0 && data.employerSuperRateBps <= 10000
+        && data.employeeSuperRateBps is int && data.employeeSuperRateBps >= 0 && data.employeeSuperRateBps <= 10000
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPayrollRun(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'payPeriodStart', 'payPeriodEnd', 'payDate', 'status', 'totalGrossCents', 'totalPayeCents', 'totalSuperEmployerCents', 'totalSuperEmployeeCents', 'totalNetCents', 'payslipsJson', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'payPeriodStart', 'payPeriodEnd', 'payDate', 'status', 'totalGrossCents', 'totalPayeCents', 'totalSuperEmployerCents', 'totalSuperEmployeeCents', 'totalNetCents', 'payslipsJson', 'journalId', 'approvedByUserId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.payPeriodStart is string && data.payPeriodStart.size() == 10
+        && data.payPeriodEnd is string && data.payPeriodEnd.size() == 10
+        && data.payDate is string && data.payDate.size() == 10
+        && data.status in ['draft', 'posted']
+        && data.totalGrossCents is int && data.totalGrossCents >= 0
+        && data.totalPayeCents is int && data.totalPayeCents >= 0
+        && data.totalSuperEmployerCents is int && data.totalSuperEmployerCents >= 0
+        && data.totalSuperEmployeeCents is int && data.totalSuperEmployeeCents >= 0
+        && data.totalNetCents is int && data.totalNetCents >= 0
+        && data.payslipsJson is list && data.payslipsJson.size() > 0 && data.payslipsJson.size() <= 500
+        && isOptInt(data, 'journalId')
+        && isOptInt(data, 'approvedByUserId')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFixedAsset(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'assetCode', 'name', 'category', 'purchaseDate', 'purchaseCostCents', 'residualValueCents', 'usefulLifeYears', 'depreciationMethod', 'accumulatedDepCents', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'assetCode', 'name', 'category', 'purchaseDate', 'purchaseCostCents', 'residualValueCents', 'usefulLifeYears', 'depreciationMethod', 'accumulatedDepCents', 'supplierName', 'status', 'assetAccountId', 'depExpenseAccountId', 'accumDepAccountId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.assetCode is string && data.assetCode.size() > 0 && data.assetCode.size() <= 40
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.category is string && data.category.size() <= 80
+        && data.purchaseDate is string && data.purchaseDate.size() == 10
+        && data.purchaseCostCents is int && data.purchaseCostCents > 0
+        && data.residualValueCents is int && data.residualValueCents >= 0 && data.residualValueCents <= data.purchaseCostCents
+        && data.usefulLifeYears is int && data.usefulLifeYears >= 1 && data.usefulLifeYears <= 100
+        && data.depreciationMethod in ['straight_line', 'diminishing_value', 'none']
+        && data.accumulatedDepCents is int && data.accumulatedDepCents >= 0 && data.accumulatedDepCents <= data.purchaseCostCents
+        && isOptString(data, 'supplierName', 200)
+        && data.status in ['active', 'disposed']
+        && isOptInt(data, 'assetAccountId')
+        && isOptInt(data, 'depExpenseAccountId')
+        && isOptInt(data, 'accumDepAccountId')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLiability(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'lenderName', 'liabilityType', 'principalCents', 'outstandingCents', 'interestRateBps', 'startDate', 'repaymentFrequency', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'lenderName', 'liabilityType', 'principalCents', 'outstandingCents', 'interestRateBps', 'startDate', 'maturityDate', 'repaymentFrequency', 'status', 'accountId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.lenderName is string && data.lenderName.size() > 0 && data.lenderName.size() <= 200
+        && data.liabilityType is string && data.liabilityType.size() <= 60
+        && data.principalCents is int && data.principalCents > 0
+        && data.outstandingCents is int && data.outstandingCents >= 0 && data.outstandingCents <= data.principalCents
+        && data.interestRateBps is int && data.interestRateBps >= 0 && data.interestRateBps <= 100000
+        && data.startDate is string && data.startDate.size() == 10
+        && isOptString(data, 'maturityDate', 20)
+        && data.repaymentFrequency is string && data.repaymentFrequency.size() <= 40
+        && data.status in ['active', 'settled']
+        && isOptInt(data, 'accountId')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'sku', 'name', 'valuationMethod', 'quantityOnHand', 'unitCostCents', 'sellingPriceCents', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'sku', 'name', 'valuationMethod', 'quantityOnHand', 'unitCostCents', 'sellingPriceCents', 'inventoryAccountId', 'cogsAccountId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.sku is string && data.sku.size() > 0 && data.sku.size() <= 64
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.valuationMethod in ['weighted_average', 'fifo']
+        && data.quantityOnHand is int && data.quantityOnHand >= 0
+        && data.unitCostCents is int && data.unitCostCents >= 0
+        && data.sellingPriceCents is int && data.sellingPriceCents >= 0
+        && isOptInt(data, 'inventoryAccountId')
+        && isOptInt(data, 'cogsAccountId')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInventoryMovement(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'itemId', 'movementType', 'quantityDelta', 'unitCostCents', 'totalCostCents', 'movementDate', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'itemId', 'movementType', 'quantityDelta', 'unitCostCents', 'totalCostCents', 'movementDate', 'notes', 'journalId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.itemId is int && data.itemId > 0
+        && data.movementType is string && data.movementType.size() > 0 && data.movementType.size() <= 40
+        && data.quantityDelta is int && data.quantityDelta != 0
+        && data.unitCostCents is int && data.unitCostCents >= 0
+        && data.totalCostCents is int && data.totalCostCents >= 0
+        && data.movementDate is string && data.movementDate.size() == 10
+        && isOptString(data, 'notes', 1000)
+        && isOptInt(data, 'journalId')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTaxConfig(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'taxType', 'name', 'rateBps', 'authority', 'isActive', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'taxType', 'name', 'rateBps', 'thresholdCents', 'authority', 'isActive', 'notes', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.taxType is string && data.taxType.size() > 0 && data.taxType.size() <= 60
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 160
+        && data.rateBps is int && data.rateBps >= 0 && data.rateBps <= 10000
+        && isOptInt(data, 'thresholdCents')
+        && data.authority is string && data.authority.size() <= 160
+        && data.isActive is bool
+        && isOptString(data, 'notes', 2000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTaxFiling(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'taxType', 'periodLabel', 'startDate', 'endDate', 'outputTaxCents', 'inputTaxCents', 'estimatedLiabilityCents', 'assessedLiabilityCents', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'taxType', 'periodLabel', 'startDate', 'endDate', 'outputTaxCents', 'inputTaxCents', 'estimatedLiabilityCents', 'assessedLiabilityCents', 'status', 'approvedByUserId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.taxType is string && data.taxType.size() > 0 && data.taxType.size() <= 60
+        && data.periodLabel is string && data.periodLabel.size() > 0 && data.periodLabel.size() <= 120
+        && data.startDate is string && data.startDate.size() == 10
+        && data.endDate is string && data.endDate.size() == 10
+        && data.outputTaxCents is int
+        && data.inputTaxCents is int
+        && data.estimatedLiabilityCents is int
+        && data.assessedLiabilityCents is int
+        && data.status in ['estimated', 'approved_for_filing']
+        && isOptInt(data, 'approvedByUserId')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBudget(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'name', 'fiscalYear', 'periodType', 'department', 'accountId', 'monthIndex', 'budgetCents', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'name', 'fiscalYear', 'periodType', 'department', 'accountId', 'monthIndex', 'budgetCents', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 160
+        && data.fiscalYear is int && data.fiscalYear >= 2000 && data.fiscalYear <= 2100
+        && data.periodType is string && data.periodType.size() <= 40
+        && data.department is string && data.department.size() <= 120
+        && data.accountId is int && data.accountId > 0
+        && data.monthIndex is int && data.monthIndex >= 1 && data.monthIndex <= 12
+        && data.budgetCents is int && data.budgetCents >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'title', 'docCategory', 'fiscalYear', 'fileName', 'mimeType', 'sizeBytes', 'extractionStatus', 'uploadedByUserId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'title', 'docCategory', 'fiscalYear', 'fileName', 'mimeType', 'sizeBytes', 'driveFileId', 'driveFolderId', 'driveWebViewLink', 'extractionStatus', 'extractedDataJson', 'uploadedByUserId', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 300
+        && data.docCategory is string && data.docCategory.size() > 0 && data.docCategory.size() <= 120
+        && data.fiscalYear is string && data.fiscalYear.size() <= 20
+        && data.fileName is string && data.fileName.size() > 0 && data.fileName.size() <= 300
+        && data.mimeType is string && data.mimeType.size() > 0 && data.mimeType.size() <= 150
+        && data.sizeBytes is int && data.sizeBytes >= 0
+        && isOptString(data, 'driveFileId', 256)
+        && isOptString(data, 'driveFolderId', 256)
+        && isOptString(data, 'driveWebViewLink', 1000)
+        && data.extractionStatus in ['pending', 'extracted', 'error']
+        && isOptMap(data, 'extractedDataJson')
+        && data.uploadedByUserId is int && data.uploadedByUserId > 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'entityType', 'entityId', 'action', 'approvalStatus', 'outcome', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'entityType', 'entityId', 'action', 'requestedByUserId', 'approvedByUserId', 'approvalStatus', 'beforeJson', 'afterJson', 'outcome', 'createdAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.entityType is string && data.entityType.size() > 0 && data.entityType.size() <= 80
+        && data.entityId is string && data.entityId.size() > 0 && data.entityId.size() <= 128
+        && data.action is string && data.action.size() > 0 && data.action.size() <= 80
+        && isOptInt(data, 'requestedByUserId')
+        && isOptInt(data, 'approvedByUserId')
+        && data.approvalStatus in ['pending', 'approved', 'rejected']
+        && isOptMap(data, 'beforeJson')
+        && isOptMap(data, 'afterJson')
+        && data.outcome is string && data.outcome.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAiConversation(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'userId', 'userUid', 'title', 'messagesJson', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'userId', 'userUid', 'title', 'messagesJson', 'createdAt', 'updatedAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.userId is int && data.userId > 0
+        && data.userUid == request.auth.uid
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.messagesJson is list && data.messagesJson.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Top-Level Collections ----
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(request.resource.data, userId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isEmailVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(request.resource.data, userId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'emailVerified', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /userMemberships/{userId}/orgs/{orgDocId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(orgDocId);
+      allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && isValidId(orgDocId)
+        && isValidUserMembership(request.resource.data, userId, orgDocId)
+        && request.resource.data.createdAt == request.time
+        && (
+          (isOwner(userId)
+            && request.resource.data.role == 'owner'
+            && isOrgBootstrapOwner(orgDocId))
+          || isOrgAdmin(orgDocId)
+          || (isOwner(userId)
+            && ('inviteId' in request.resource.data)
+            && hasValidInviteForOrg(request.resource.data.inviteId, orgDocId, request.resource.data.role))
+        );
+      allow update: if isOrgAdmin(orgDocId)
+        && isValidId(userId)
+        && isValidId(orgDocId)
+        && isValidUserMembership(request.resource.data, userId, orgDocId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.organizationId == resource.data.organizationId
+        && request.resource.data.orgDocId == resource.data.orgDocId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isValidId(userId) && isValidId(orgDocId) && (isOrgAdmin(orgDocId) || isOwner(userId));
+    }
+
+    match /pendingInvites/{inviteId} {
+      allow get: if isEmailVerified()
+        && isValidId(inviteId)
+        && (resource.data.email == request.auth.token.email.lower() || isOrgAdmin(resource.data.orgDocId));
+      allow list: if isEmailVerified() && resource.data.email == request.auth.token.email.lower();
+      allow create: if isEmailVerified()
+        && isValidId(inviteId)
+        && isValidPendingInvite(request.resource.data)
+        && isOrgAdmin(request.resource.data.orgDocId)
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isEmailVerified()
+        && isValidId(inviteId)
+        && (resource.data.email == request.auth.token.email.lower() || isOrgAdmin(resource.data.orgDocId));
+    }
+
+    // ---- Organizations & Tenant-Scoped Subcollections ----
+    match /organizations/{orgDocId} {
+      allow get: if isValidId(orgDocId)
+        && isSignedIn()
+        && (resource.data.ownerUid == request.auth.uid || isOrgMember(orgDocId));
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isEmailVerified()
+        && isValidId(orgDocId)
+        && isValidOrganization(request.resource.data)
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isOrgAdmin(orgDocId)
+        && isValidOrganization(request.resource.data)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency',
+          'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
+          'driveRootFolderId', 'driveConnectedEmail', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /members/{memberKey} {
+        allow get: if isOrgMember(orgDocId) && isValidId(memberKey);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isEmailVerified()
+          && isValidId(memberKey)
+          && isValidOrgMember(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && (
+            (isOwner(memberKey)
+              && request.resource.data.uid == request.auth.uid
+              && request.resource.data.role == 'owner'
+              && isOrgBootstrapOwner(orgDocId))
+            || isOrgAdmin(orgDocId)
+            || (isOwner(memberKey)
+              && request.resource.data.uid == request.auth.uid
+              && request.resource.data.status == 'active'
+              && request.resource.data.email.lower() == request.auth.token.email.lower()
+              && ('inviteId' in request.resource.data)
+              && hasValidInviteForOrg(request.resource.data.inviteId, orgDocId, request.resource.data.role))
+          );
+        allow update: if isOrgAdmin(orgDocId)
+          && isValidId(memberKey)
+          && isValidOrgMember(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isValidId(memberKey) && (
+          isOrgAdmin(orgDocId)
+          || (isEmailVerified()
+            && resource.data.email.lower() == request.auth.token.email.lower()
+            && resource.data.status == 'invited')
+        );
+      }
+
+      match /periods/{periodId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(periodId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isValidId(periodId)
+          && (isOrgApprover(orgDocId) || isOrgBootstrapOwner(orgDocId))
+          && isValidPeriod(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isValidId(periodId)
+          && isValidPeriod(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.startDate == resource.data.startDate
+          && request.resource.data.endDate == resource.data.endDate
+          && request.resource.data.createdAt == resource.data.createdAt
+          && (
+            (resource.data.status == 'open' && request.resource.data.status == 'closed' && isOrgApprover(orgDocId))
+            || (resource.data.status == 'closed' && request.resource.data.status == 'open' && isOrgAdmin(orgDocId))
+          );
+        allow delete: if false;
+      }
+
+      match /accounts/{accountId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(accountId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isValidId(accountId)
+          && (isOrgApprover(orgDocId) || isOrgBootstrapOwner(orgDocId))
+          && isValidAccount(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(accountId)
+          && isValidAccount(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /journals/{journalId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(journalId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isValidId(journalId)
+          && isValidJournal(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && (
+            (request.resource.data.status == 'draft' && isOrgWriter(orgDocId))
+            || (request.resource.data.status == 'posted' && isOrgApprover(orgDocId))
+          );
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(journalId)
+          && resource.data.status != 'reversed'
+          && isValidJournal(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.journalNumber == resource.data.journalNumber
+          && request.resource.data.entryDate == resource.data.entryDate
+          && request.resource.data.totalDebitCents == resource.data.totalDebitCents
+          && request.resource.data.totalCreditCents == resource.data.totalCreditCents
+          && request.resource.data.createdByUserId == resource.data.createdByUserId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (
+            (resource.data.status == 'draft' && request.resource.data.status == 'posted'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedByUserId', 'postedAt', 'updatedAt']))
+            || (resource.data.status == 'posted' && request.resource.data.status == 'reversed'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reversedJournalId', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      match /journalLines/{lineId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(lineId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(lineId)
+          && isValidJournalLine(request.resource.data);
+        allow update, delete: if false;
+      }
+
+      match /contacts/{contactId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(contactId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(contactId)
+          && isValidContact(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgWriter(orgDocId)
+          && isValidId(contactId)
+          && isValidContact(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /invoices/{invoiceId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(invoiceId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isValidId(invoiceId)
+          && isValidInvoice(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && (
+            (request.resource.data.status == 'draft' && isOrgWriter(orgDocId))
+            || isOrgApprover(orgDocId)
+          );
+        allow update: if isValidId(invoiceId)
+          && isValidInvoice(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.direction == resource.data.direction
+          && request.resource.data.invoiceNumber == resource.data.invoiceNumber
+          && request.resource.data.totalCents == resource.data.totalCents
+          && request.resource.data.createdByUserId == resource.data.createdByUserId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (
+            (isOrgWriter(orgDocId)
+              && request.resource.data.status == 'sent'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+            || (isOrgApprover(orgDocId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidCents', 'status', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      match /bankAccounts/{bankAccountId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(bankAccountId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgApprover(orgDocId)
+          && isValidId(bankAccountId)
+          && isValidBankAccount(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(bankAccountId)
+          && isValidBankAccount(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /bankTransactions/{txId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(txId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(txId)
+          && isValidBankTransaction(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(txId)
+          && isValidBankTransaction(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.amountCents == resource.data.amountCents
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'matchedJournalId', 'suggestedAccountId']);
+        allow delete: if false;
+      }
+
+      match /employees/{employeeId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(employeeId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(employeeId)
+          && isValidEmployee(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgWriter(orgDocId)
+          && isValidId(employeeId)
+          && isValidEmployee(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /payrollRuns/{runId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(runId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgApprover(orgDocId)
+          && isValidId(runId)
+          && isValidPayrollRun(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(runId)
+          && resource.data.status != 'posted'
+          && isValidPayrollRun(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /fixedAssets/{assetId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(assetId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgApprover(orgDocId)
+          && isValidId(assetId)
+          && isValidFixedAsset(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(assetId)
+          && isValidFixedAsset(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.purchaseCostCents == resource.data.purchaseCostCents
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accumulatedDepCents', 'status']);
+        allow delete: if false;
+      }
+
+      match /liabilities/{liabilityId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(liabilityId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgApprover(orgDocId)
+          && isValidId(liabilityId)
+          && isValidLiability(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(liabilityId)
+          && resource.data.status != 'settled'
+          && isValidLiability(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.principalCents == resource.data.principalCents
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['outstandingCents', 'status']);
+        allow delete: if false;
+      }
+
+      match /inventoryItems/{itemId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(itemId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(itemId)
+          && isValidInventoryItem(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(itemId)
+          && isValidInventoryItem(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantityOnHand', 'unitCostCents', 'sellingPriceCents']);
+        allow delete: if false;
+      }
+
+      match /inventoryMovements/{movementId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(movementId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgApprover(orgDocId)
+          && isValidId(movementId)
+          && isValidInventoryMovement(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /taxConfigs/{configId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(configId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isValidId(configId)
+          && (isOrgApprover(orgDocId) || isOrgBootstrapOwner(orgDocId))
+          && isValidTaxConfig(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(configId)
+          && isValidTaxConfig(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /taxFilings/{filingId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(filingId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgApprover(orgDocId)
+          && isValidId(filingId)
+          && isValidTaxFiling(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgApprover(orgDocId)
+          && isValidId(filingId)
+          && resource.data.status != 'approved_for_filing'
+          && isValidTaxFiling(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /budgets/{budgetId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(budgetId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(budgetId)
+          && isValidBudget(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgWriter(orgDocId)
+          && isValidId(budgetId)
+          && isValidBudget(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /documents/{docId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(docId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(docId)
+          && isValidDocument(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isOrgWriter(orgDocId)
+          && isValidId(docId)
+          && isValidDocument(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(logId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isValidId(logId)
+          && (isOrgMember(orgDocId) || isOrgBootstrapOwner(orgDocId))
+          && isValidAuditLog(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /aiConversations/{convId} {
+        allow get: if isOrgMember(orgDocId)
+          && isValidId(convId)
+          && resource.data.userUid == request.auth.uid;
+        allow list: if isOrgMember(orgDocId)
+          && resource.data.userUid == request.auth.uid;
+        allow create: if isOrgMember(orgDocId)
+          && isValidId(convId)
+          && isValidAiConversation(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isOrgMember(orgDocId)
+          && isValidId(convId)
+          && resource.data.userUid == request.auth.uid
+          && isValidAiConversation(request.resource.data)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.userUid == resource.data.userUid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'messagesJson', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+  }
+}

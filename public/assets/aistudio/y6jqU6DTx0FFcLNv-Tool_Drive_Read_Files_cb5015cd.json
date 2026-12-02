@@ -1,0 +1,1433 @@
+{
+  "name": "Tool – Drive – Read Files",
+  "nodes": [
+    {
+      "id": "36beafab-7f98-497f-998f-d72f6f43f84b",
+      "name": "When Called by Claudia",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "requester_email",
+              "type": "string"
+            },
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "query",
+              "type": "string"
+            },
+            {
+              "name": "file_id",
+              "type": "string"
+            },
+            {
+              "name": "mime_filter",
+              "type": "string"
+            },
+            {
+              "name": "folder_name",
+              "type": "string"
+            },
+            {
+              "name": "max_results",
+              "type": "number"
+            },
+            {
+              "name": "shared_by",
+              "type": "string"
+            },
+            {
+              "name": "sheet_name",
+              "type": "string"
+            },
+            {
+              "name": "max_chars",
+              "type": "number"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d99ca7a8-99e5-4151-96ed-0ba4ea04e28f",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        256
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const OWNERS = ['cpiokole@gmail.com', 'krapawid61@gmail.com', 'kennethrapa61@gmail.com'];\nconst j = $input.first().json || {};\nconst email = String(j.requester_email || '').trim().toLowerCase();\nlet action = String(j.action || 'search').trim().toLowerCase();\nif (!action) action = 'search';\nconst query = String(j.query || '').trim();\nlet fileId = String(j.file_id || '').trim();\nif (fileId.indexOf('/d/') !== -1) fileId = fileId.split('/d/')[1].split('/')[0].split('?')[0].split('#')[0];\nelse if (fileId.indexOf('id=') !== -1) fileId = fileId.split('id=')[1].split('&')[0].split('#')[0];\nconst sharedBy = String(j.shared_by || '').trim().toLowerCase();\nconst sheetName = String(j.sheet_name || '').trim().slice(0, 100);\nlet maxChars = Number(j.max_chars);\nif (!Number.isFinite(maxChars) || maxChars < 500) maxChars = 12000;\nif (maxChars > 30000) maxChars = 30000;\nmaxChars = Math.floor(maxChars);\nconst folderName = String(j.folder_name || '').trim();\nconst mime = String(j.mime_filter || 'any').trim().toLowerCase();\nlet max = Number(j.max_results);\nif (!Number.isFinite(max) || max < 1) max = 10;\nif (max > 25) max = 25;\nmax = Math.floor(max);\n\nfunction fail(code, message) {\n  return [{ json: { route: 'error', action: action, ok: false, error: { code: code, message: message } } }];\n}\nif (!email || email.indexOf('@') < 1) return fail('invalid_request', 'requester_email is required.');\nif (OWNERS.indexOf(email) === -1) return fail('forbidden', 'Only CT HUB owners can search Google Drive.');\nif (['search', 'get', 'export', 'read', 'list_shared'].indexOf(action) === -1) return fail('invalid_request', \"action must be 'search', 'get', 'export', 'read' or 'list_shared'.\");\n\nfunction esc(s) { return s.replace(/\\\\/g, '\\\\\\\\').replace(/'/g, \"\\\\'\"); }\n\nif (action === 'list_shared') {\n  if (query.length > 200) return fail('invalid_request', 'query must be 200 characters or fewer.');\n  if (sharedBy && !/^[^@ ]+@[^@ ]+$/.test(sharedBy)) return fail('invalid_request', 'shared_by must be an email address.');\n  let sq = 'sharedWithMe and trashed = false';\n  if (sharedBy) sq += \" and '\" + esc(sharedBy) + \"' in owners\";\n  if (query) sq += \" and name contains '\" + esc(query) + \"'\";\n  return [{ json: {\n    route: 'search', action: action, requester_email: email, query: query || '(all shared files)',\n    mime_filter: 'any', max_results: max, folder_name: '', folder_q: '', base_q: sq,\n  } }];\n}\n\nif (action === 'search') {\n  if (!query) return fail('invalid_request', 'query is required for a search.');\n  if (query.length > 200) return fail('invalid_request', 'query must be 200 characters or fewer.');\n  const WORDQ = \"(mimeType = 'application/vnd.google-apps.document' or mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' or mimeType = 'application/msword')\";\n  const SHEETQ = \"(mimeType = 'application/vnd.google-apps.spreadsheet' or mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' or mimeType = 'application/vnd.ms-excel')\";\n  const MIMES = {\n    pdf: \"mimeType = 'application/pdf'\",\n    doc: WORDQ, word: WORDQ, docx: WORDQ,\n    sheet: SHEETQ, excel: SHEETQ, xlsx: SHEETQ, spreadsheet: SHEETQ,\n    image: \"mimeType contains 'image/'\", photo: \"mimeType contains 'image/'\",\n    folder: \"mimeType = 'application/vnd.google-apps.folder'\",\n  };\n  if (mime && mime !== 'any' && !MIMES[mime]) {\n    if (mime.indexOf('/') !== -1 && mime.length < 120) MIMES[mime] = \"mimeType = '\" + esc(mime) + \"'\";\n    else return fail('invalid_request', \"mime_filter must be 'pdf', 'doc' (Google Docs and Word), 'sheet' (Google Sheets and Excel), 'image', 'folder' or 'any'.\");\n  }\n  const q = esc(query);\n  let base = \"(name contains '\" + q + \"' or fullText contains '\" + q + \"') and trashed = false\";\n  if (MIMES[mime]) base += ' and ' + MIMES[mime];\n  return [{ json: {\n    route: 'search', action: action, requester_email: email, query: query,\n    mime_filter: MIMES[mime] ? mime : 'any', max_results: max,\n    folder_name: folderName.slice(0, 200),\n    folder_q: folderName ? \"name = '\" + esc(folderName.slice(0, 200)) + \"' and mimeType = 'application/vnd.google-apps.folder' and trashed = false\" : '',\n    base_q: base,\n  } }];\n}\n\nif (!fileId) return fail('invalid_request', 'file_id is required for ' + action + \". Use action 'search' (or 'list_shared') first to get the file id, then call '\" + action + \"' with it.\");\nif (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) return fail('invalid_request', 'file_id is not a valid Google Drive file ID.');\nreturn [{ json: { route: action, action: action, requester_email: email, file_id: fileId, sheet_name: sheetName, max_chars: maxChars } }];"
+      }
+    },
+    {
+      "id": "8e7c6c78-e91e-4891-9604-0235b691f27a",
+      "name": "Route Request",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        496,
+        224
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "search",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Search"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "get",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Get"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "export",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Export"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "error",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Invalid"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "read",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Read"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a8b1d2e0-2c30-4aba-8ae4-0ebda2e55f9c",
+      "name": "Folder Filter?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        224
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.folder_q }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "44ba8cf9-4c25-433d-a9c8-2ce5a9bf8883",
+      "name": "Find Folder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1024,
+        160
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.folder_q }}"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name)"
+            },
+            {
+              "name": "pageSize",
+              "value": "10"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8c45f795-16ce-41d4-8c88-3fb4f2c49efa",
+      "name": "Build Search Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        224
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate Request').first().json;\nlet q = v.base_q;\nlet folderIds = [];\nif (v.folder_q) {\n  let res = {};\n  try { res = $('Find Folder').first().json || {}; } catch (e) { res = {}; }\n  folderIds = (res.files || []).map(function (f) { return f.id; }).filter(Boolean);\n  if (folderIds.length === 0) {\n    return [{ json: { skip: true, folder_found: false } }];\n  }\n  q += ' and (' + folderIds.map(function (id) { return \"'\" + id + \"' in parents\"; }).join(' or ') + ')';\n}\nreturn [{ json: { skip: false, q: q, page_size: v.max_results, folder_ids: folderIds } }];"
+      }
+    },
+    {
+      "id": "c41a1779-6834-4c60-8e19-af72c33cd604",
+      "name": "Search Files",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1472,
+        224
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.skip ? \"name = '__claudia_no_folder__' and trashed = false\" : $json.q }}"
+            },
+            {
+              "name": "pageSize",
+              "value": "={{ $json.skip ? 1 : $json.page_size }}"
+            },
+            {
+              "name": "orderBy",
+              "value": "modifiedTime desc"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name,mimeType,modifiedTime,size,webViewLink,webContentLink,parents,owners(emailAddress))"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "d7d5f8ff-4b50-466f-97c3-6d53598d25ba",
+      "name": "Format Search Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate Request').first().json;\nconst built = $('Build Search Query').first().json || {};\nconst res = $input.first().json || {};\nconst files = built.skip ? [] : (res.files || []).map(function (f) {\n  return {\n    id: f.id,\n    name: f.name,\n    mimeType: f.mimeType,\n    modifiedTime: f.modifiedTime || null,\n    size: f.size ? Number(f.size) : null,\n    webViewLink: f.webViewLink || null,\n    webContentLink: f.webContentLink || null,\n    parent_folder_id: (f.parents && f.parents[0]) || null,\n    owner: (f.owners && f.owners[0] && f.owners[0].emailAddress) || null,\n  };\n});\nconst out = { ok: true, action: v.action, query: v.query, mime_filter: v.mime_filter, count: files.length, files: files };\nif (v.folder_name) { out.folder_name = v.folder_name; out.folder_found = !built.skip; }\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "f52cdf01-1e44-47c9-b2bb-3dae59792f14",
+      "name": "Search Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const j = $input.first().json || {};\nconst v = $('Validate Request').first().json || {};\nif (j.ok === false && j.error && j.error.code) {\n  return [{ json: { ok: false, action: v.action || null, error: { code: j.error.code, message: j.error.message } } }];\n}\nlet raw = '';\nif (j.error && typeof j.error === 'object') raw = String(j.error.message || j.error.description || JSON.stringify(j.error));\nelse raw = String(j.error || j.message || '');\nconst isNotFound = /404|not ?found|File not found/i.test(raw);\nconst isForbidden = /403|insufficient|permission/i.test(raw);\nlet code = 'drive_error';\nlet message = 'Google Drive request failed. Please try again or ask Margret for help.';\nif (isNotFound) { code = 'not_found'; message = 'The file was not found, or Claudia has no access to it.'; }\nelse if (isForbidden) { message = 'Google Drive refused access to this file.'; }\nreturn [{ json: { ok: false, action: v.action || null, error: { code: code, message: message } } }];"
+      }
+    },
+    {
+      "id": "8ed41ffe-a614-4583-bc79-2857aab6be2b",
+      "name": "Get File Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        608
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.file_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "id,name,mimeType,modifiedTime,size,webViewLink,webContentLink,parents,trashed"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a28daf6d-8ed9-4246-8234-24bdcda816e1",
+      "name": "Is Export?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1024,
+        544
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Validate Request').first().json.action }}",
+              "rightValue": "export",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "63e143e9-d788-4697-8639-91a464469665",
+      "name": "Prepare Download",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        448
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const f = $input.first().json || {};\nconst MAX = 20 * 1024 * 1024;\nfunction fail(code, message) { return [{ json: { can_download: false, ok: false, error: { code: code, message: message } } }]; }\nconst mt = String(f.mimeType || '');\nif (mt === 'application/vnd.google-apps.folder') return fail('invalid_request', 'That ID is a folder, not a file. Use search with folder_name to list its files.');\nconst isGoogle = mt.indexOf('application/vnd.google-apps.') === 0;\nconst exportable = ['application/vnd.google-apps.document', 'application/vnd.google-apps.spreadsheet', 'application/vnd.google-apps.presentation', 'application/vnd.google-apps.drawing'];\nif (isGoogle && exportable.indexOf(mt) === -1) return fail('invalid_request', 'This Google file type cannot be exported to PDF.');\nif (!isGoogle && f.size && Number(f.size) > MAX) return fail('invalid_request', 'File is larger than 20 MB, so it cannot be attached. Share the Drive link instead.');\nconst base = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f.id);\nlet url = base + '?alt=media&supportsAllDrives=true';\nlet fileName = String(f.name || 'file');\nlet outMime = mt || 'application/octet-stream';\nif (isGoogle) {\n  url = base + '/export?mimeType=' + encodeURIComponent('application/pdf');\n  if (!/\\.pdf$/i.test(fileName)) fileName = fileName + '.pdf';\n  outMime = 'application/pdf';\n}\nreturn [{ json: { can_download: true, download_url: url, file_name: fileName, output_mime: outMime, exported_to_pdf: isGoogle } }];"
+      }
+    },
+    {
+      "id": "c6b96d5e-1908-4b26-a335-d750c7141d07",
+      "name": "Can Download?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1472,
+        448
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.can_download }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "67a2646d-fd62-4d81-9f62-f04dc179d648",
+      "name": "Download File",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1696,
+        368
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.download_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c451c32b-52d3-4b8e-adb1-7390152ad29c",
+      "name": "Format Export",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const meta = $('Get File Metadata').first().json || {};\nconst prep = $('Prepare Download').first().json || {};\nconst item = $input.first();\nconst binary = item.binary || {};\nif (binary.data) {\n  binary.data.fileName = prep.file_name;\n  binary.data.mimeType = prep.output_mime;\n}\nreturn [{\n  json: {\n    ok: true,\n    action: 'export',\n    count: 1,\n    file: {\n      id: meta.id,\n      name: meta.name,\n      mimeType: meta.mimeType,\n      modifiedTime: meta.modifiedTime || null,\n      size: meta.size ? Number(meta.size) : null,\n      webViewLink: meta.webViewLink || null,\n      webContentLink: meta.webContentLink || null,\n      parent_folder_id: (meta.parents && meta.parents[0]) || null,\n    },\n    attachment: { binary_property: 'data', file_name: prep.file_name, mime_type: prep.output_mime, exported_to_pdf: !!prep.exported_to_pdf },\n  },\n  binary: binary,\n}];"
+      }
+    },
+    {
+      "id": "8bb8f4ed-96a5-486f-bed4-e9a051390233",
+      "name": "Fetch Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        656
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const j = $input.first().json || {};\nconst v = $('Validate Request').first().json || {};\nif (j.ok === false && j.error && j.error.code) {\n  return [{ json: { ok: false, action: v.action || null, error: { code: j.error.code, message: j.error.message } } }];\n}\nlet raw = '';\nif (j.error && typeof j.error === 'object') raw = String(j.error.message || j.error.description || JSON.stringify(j.error));\nelse raw = String(j.error || j.message || '');\nconst isNotFound = /404|not ?found|File not found/i.test(raw);\nconst isForbidden = /403|insufficient|permission/i.test(raw);\nlet code = 'drive_error';\nlet message = 'Google Drive request failed. Please try again or ask Margret for help.';\nif (isNotFound) { code = 'not_found'; message = 'The file was not found, or Claudia has no access to it.'; }\nelse if (isForbidden) { message = 'Google Drive refused access to this file.'; }\nreturn [{ json: { ok: false, action: v.action || null, error: { code: code, message: message } } }];"
+      }
+    },
+    {
+      "id": "546a7bf2-76a6-4f26-8f1e-fa953b4fb5c7",
+      "name": "Format File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        640
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const f = $input.first().json || {};\nreturn [{ json: { ok: true, action: 'get', count: 1, file: {\n  id: f.id,\n  name: f.name,\n  mimeType: f.mimeType,\n  modifiedTime: f.modifiedTime || null,\n  size: f.size ? Number(f.size) : null,\n  webViewLink: f.webViewLink || null,\n  webContentLink: f.webContentLink || null,\n  parent_folder_id: (f.parents && f.parents[0]) || null,\n  trashed: !!f.trashed,\n} } }];"
+      }
+    },
+    {
+      "id": "707dd0f0-19d2-43ec-919c-21437d197eb1",
+      "name": "Return Request Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        256
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const j = $input.first().json || {};\nconst v = $('Validate Request').first().json || {};\nif (j.ok === false && j.error && j.error.code) {\n  return [{ json: { ok: false, action: v.action || null, error: { code: j.error.code, message: j.error.message } } }];\n}\nlet raw = '';\nif (j.error && typeof j.error === 'object') raw = String(j.error.message || j.error.description || JSON.stringify(j.error));\nelse raw = String(j.error || j.message || '');\nconst isNotFound = /404|not ?found|File not found/i.test(raw);\nconst isForbidden = /403|insufficient|permission/i.test(raw);\nlet code = 'drive_error';\nlet message = 'Google Drive request failed. Please try again or ask Margret for help.';\nif (isNotFound) { code = 'not_found'; message = 'The file was not found, or Claudia has no access to it.'; }\nelse if (isForbidden) { message = 'Google Drive refused access to this file.'; }\nreturn [{ json: { ok: false, action: v.action || null, error: { code: code, message: message } } }];"
+      }
+    },
+    {
+      "id": "02db858c-3003-4c0f-ad31-6a15cfd6a990",
+      "name": "Get Read Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        896
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.file_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "id,name,mimeType,modifiedTime,size,webViewLink,owners(emailAddress),trashed"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "d9382c71-881b-4cc7-9ca7-471bd6876c5d",
+      "name": "Plan Read",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        832
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const f = $input.first().json || {};\nconst v = $('Validate Request').first().json;\nconst MAX = 20 * 1024 * 1024;\nconst mt = String(f.mimeType || '');\nconst base = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f.id);\nfunction fail(code, message) { return [{ json: { can_read: false, ok: false, error: { code: code, message: message } } }]; }\nif (f.trashed) return fail('not_found', 'This file is in the Drive bin.');\nlet kind = null;\nlet url = null;\nlet target = null;\nlet exportMime = 'text/plain';\nlet sourceType = null;\nconst WORD = ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/msword', 'application/rtf', 'text/rtf', 'application/vnd.oasis.opendocument.text'];\nconst SLIDES = ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.ms-powerpoint'];\nconst IMAGES = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/bmp', 'image/webp'];\nif (mt === 'application/vnd.google-apps.document' || mt === 'application/vnd.google-apps.presentation') {\n  kind = 'text';\n  url = base + '/export?mimeType=' + encodeURIComponent('text/plain');\n} else if (mt === 'application/vnd.google-apps.spreadsheet') {\n  if (v.sheet_name) {\n    kind = 'xlsx';\n    url = base + '/export?mimeType=' + encodeURIComponent('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');\n  } else {\n    kind = 'text';\n    url = base + '/export?mimeType=' + encodeURIComponent('text/csv');\n  }\n} else if (mt === 'application/pdf') {\n  kind = 'pdf';\n} else if (mt.indexOf('spreadsheetml') !== -1 || mt.indexOf('ms-excel') !== -1) {\n  kind = 'xlsx';\n} else if (WORD.indexOf(mt) !== -1) {\n  kind = 'convert'; target = 'application/vnd.google-apps.document'; sourceType = 'word';\n} else if (SLIDES.indexOf(mt) !== -1) {\n  kind = 'convert'; target = 'application/vnd.google-apps.presentation'; sourceType = 'slides';\n} else if (IMAGES.indexOf(mt) !== -1) {\n  kind = 'convert'; target = 'application/vnd.google-apps.document'; sourceType = 'image';\n} else if (mt.indexOf('text/') === 0 || mt === 'application/json') {\n  kind = 'text';\n} else if (mt === 'application/vnd.google-apps.folder') {\n  return fail('invalid_request', 'That link is a folder. Use list_shared, or search with folder_name, to see its files.');\n} else {\n  return fail('unsupported_type', 'Claudia cannot read this file type (' + mt + '). Supported: Google Docs, Sheets, Slides, PDF (including scanned), Word, PowerPoint, Excel, CSV, text and photos (JPG, PNG, GIF, BMP, WEBP).');\n}\nif (kind === 'convert') {\n  if (f.size && Number(f.size) > MAX) return fail('file_too_large', 'This file is larger than 20 MB, so Claudia cannot read it.');\n  url = base + '?fields=id&supportsAllDrives=true';\n}\nif (!url) {\n  if (f.size && Number(f.size) > MAX) return fail('file_too_large', 'This file is larger than 20 MB, so Claudia cannot read it.');\n  url = base + '?alt=media&supportsAllDrives=true';\n}\nreturn [{ json: { can_read: true, kind: kind, read_url: url, sheet_name: v.sheet_name || '', convert_target: target, export_mime: exportMime, source_type: sourceType } }];"
+      }
+    },
+    {
+      "id": "ac27cd93-560d-4a05-99b6-a6b3f7c5bfcc",
+      "name": "Can Read?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1248,
+        832
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.can_read }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "68f899d9-4b41-403a-ad99-d81a59c49c25",
+      "name": "Download For Read",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1472,
+        704
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.read_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "be67f3df-f646-4673-8224-7dff3aec12e3",
+      "name": "Read Kind",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1696,
+        592
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Plan Read').first().json.kind }}",
+                    "rightValue": "pdf",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "PDF"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Plan Read').first().json.kind }}",
+                    "rightValue": "xlsx",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Spreadsheet tab"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Plan Read').first().json.kind }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Text or CSV"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Plan Read').first().json.kind }}",
+                    "rightValue": "convert",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Convert (Word, photo)"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e78f1855-d383-4035-88c8-7e781e7ecae3",
+      "name": "Extract PDF Contents",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        512
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {
+          "joinPages": true,
+          "maxPages": 60
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "83a99bbf-4e14-4305-83a4-3dc6589461f2",
+      "name": "PDF Has Text?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2144,
+        896
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ String($json.text || \"\").replace(/\\s/g, \"\").length > 40 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f932c9f6-62f3-44f2-b429-e057c29091c4",
+      "name": "Build Read Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2144,
+        704
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const meta = $('Get Read Metadata').first().json || {};\nconst plan = $('Plan Read').first().json || {};\nconst v = $('Validate Request').first().json;\nconst items = $input.all();\nconst first = (items[0] && items[0].json) || {};\nconst file = {\n  id: meta.id,\n  name: meta.name,\n  mimeType: meta.mimeType,\n  modifiedTime: meta.modifiedTime || null,\n  webViewLink: meta.webViewLink || null,\n  owner: (meta.owners && meta.owners[0] && meta.owners[0].emailAddress) || null,\n};\nlet conv = null;\ntry { if ($('Export Readable Text').isExecuted) conv = $('Export Readable Text').first().json || {}; } catch (e) { conv = null; }\nif (conv && (conv.error || typeof conv.data !== 'string' || !conv.data.trim())) {\n  return [{ json: { ok: false, action: 'read', file: file, error: { code: 'read_failed', message: 'Google Drive could not turn this file into text. If it is a photo or scan, it may be too blurry, handwritten or larger than 2 MB.' } } }];\n}\nif (!conv && first.error) {\n  const hint = plan.sheet_name ? ' Check that the tab \"' + plan.sheet_name + '\" exists.' : '';\n  return [{ json: { ok: false, action: 'read', file: file, error: { code: 'read_failed', message: 'The file could not be read. It may be damaged or password protected.' + hint } } }];\n}\nlet text = '';\nlet rows = null;\nlet pages = null;\nif (conv) {\n  text = String(conv.data);\n  if (plan.kind === 'pdf') { try { pages = Number($('Extract PDF Contents').first().json.numpages || 0) || null; } catch (e) { pages = null; } }\n} else if (plan.kind === 'pdf') {\n  text = String(first.text || '');\n  pages = Number(first.numpages || 0) || null;\n} else if (plan.kind === 'xlsx') {\n  const recs = items.map(function (i) { return i.json; }).filter(function (r) { return r && Object.keys(r).length > 0; });\n  rows = recs.length;\n  const cols = [];\n  for (const r of recs) { for (const k of Object.keys(r)) { if (cols.indexOf(k) === -1 && cols.length < 60) cols.push(k); } }\n  const lines = [cols.join(' | ')];\n  for (const r of recs) {\n    lines.push(cols.map(function (c) { return (r[c] === undefined || r[c] === null) ? '' : String(r[c]); }).join(' | '));\n  }\n  text = recs.length ? lines.join('\\n') : '';\n} else {\n  text = String(first.data || '');\n  if (file.mimeType === 'application/vnd.google-apps.spreadsheet' || /csv/i.test(String(file.mimeType))) {\n    rows = Math.max(0, text.split('\\n').filter(function (l) { return l.replace(/,/g, '').trim() !== ''; }).length - 1);\n  }\n}\ntext = text.replace(/\\r/g, '').replace(/\\n{3,}/g, '\\n\\n').trim();\nconst truncated = text.length > v.max_chars;\nconst out = {\n  ok: true,\n  action: 'read',\n  file: file,\n  kind: conv ? (plan.kind === 'pdf' ? 'pdf_ocr' : (plan.source_type === 'image' ? 'image_ocr' : 'converted_' + plan.source_type)) : plan.kind,\n  sheet_name: plan.sheet_name || null,\n  total_pages: pages,\n  row_count: rows,\n  char_count: text.length,\n  text: truncated ? text.slice(0, v.max_chars) : text,\n  text_truncated: truncated,\n  note: null,\n};\nif (!text) out.note = 'The file has no readable text (it may be empty or a scanned image).';\nelse if (conv && (plan.kind === 'pdf' || plan.source_type === 'image')) out.note = 'Text was read with Google Drive OCR (scanned page or photo). Check key figures against the original.' + (truncated ? ' Only the first ' + v.max_chars + ' characters are shown.' : '');\nelse if (truncated) out.note = 'Only the first ' + v.max_chars + ' characters are shown. Ask for a specific tab (sheet_name) or a larger max_chars (up to 30000).';\nelse if (file.mimeType === 'application/vnd.google-apps.spreadsheet' && !plan.sheet_name) out.note = 'This shows the first tab only. Pass sheet_name to read another tab.';\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "251edf64-a584-4567-bf7a-f8cf2fd08edb",
+      "name": "Make Temporary Text Copy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2368,
+        976
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $('Get Read Metadata').first().json.id }}/copy",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "fields",
+              "value": "id"
+            },
+            {
+              "name": "ocrLanguage",
+              "value": "en"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ name: \"[Claudia temp read] \" + $('Get Read Metadata').first().json.name, mimeType: $('Plan Read').first().json.convert_target || \"application/vnd.google-apps.document\" }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "47af5a39-f077-4ed2-9615-3a22046bdf42",
+      "name": "Export Readable Text",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2592,
+        976
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.id || \"missing-copy\" }}/export",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "mimeType",
+              "value": "text/plain"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b0fffb85-2a7e-498c-98f2-775232d8c58a",
+      "name": "Remove Temporary Copy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2816,
+        976
+      ],
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $('Make Temporary Text Copy').first().json.id || \"missing-copy\" }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d96a25d1-5e31-430d-a2a4-52d40ac74cd9",
+      "name": "Extract Sheet Rows",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        848
+      ],
+      "parameters": {
+        "operation": "xlsx",
+        "binaryPropertyName": "data",
+        "options": {
+          "headerRow": true,
+          "sheetName": "={{ $('Plan Read').first().json.sheet_name }}"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "04c4a1c2-db79-48cd-bfa0-5ea61079d552",
+      "name": "Extract Text Contents",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        1040
+      ],
+      "parameters": {
+        "operation": "text",
+        "binaryPropertyName": "data",
+        "destinationKey": "data"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2998dac8-3bd9-407a-81be-5ee3ac02c7af",
+      "name": "Read Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        928
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const j = $input.first().json || {};\nif (j.ok === false && j.error && j.error.code) {\n  return [{ json: { ok: false, action: 'read', error: { code: j.error.code, message: j.error.message } } }];\n}\nlet raw = '';\nif (j.error && typeof j.error === 'object') raw = String(j.error.message || j.error.description || JSON.stringify(j.error));\nelse raw = String(j.error || j.message || '');\nlet code = 'drive_error';\nlet message = 'Google Drive request failed. Please try again or ask Margret for help.';\nif (/404|not ?found/i.test(raw)) { code = 'not_found'; message = 'The file was not found, or it has not been shared with the CT admin Drive.'; }\nelse if (/403|insufficient|permission/i.test(raw)) { code = 'forbidden'; message = 'Google Drive refused access. Ask the owner to share the file with admin@ctgroup21.com.'; }\nreturn [{ json: { ok: false, action: 'read', error: { code: code, message: message } } }];"
+      }
+    }
+  ],
+  "connections": {
+    "When Called by Claudia": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Route Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Request": {
+      "main": [
+        [
+          {
+            "node": "Folder Filter?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get File Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get File Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Request Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Read Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Folder Filter?": {
+      "main": [
+        [
+          {
+            "node": "Find Folder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Search Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Folder": {
+      "main": [
+        [
+          {
+            "node": "Build Search Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Search Query": {
+      "main": [
+        [
+          {
+            "node": "Search Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Files": {
+      "main": [
+        [
+          {
+            "node": "Format Search Results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Search Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get File Metadata": {
+      "main": [
+        [
+          {
+            "node": "Is Export?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Export?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Download",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Download": {
+      "main": [
+        [
+          {
+            "node": "Can Download?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Download?": {
+      "main": [
+        [
+          {
+            "node": "Download File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download File": {
+      "main": [
+        [
+          {
+            "node": "Format Export",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Read Metadata": {
+      "main": [
+        [
+          {
+            "node": "Plan Read",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Read": {
+      "main": [
+        [
+          {
+            "node": "Can Read?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Read?": {
+      "main": [
+        [
+          {
+            "node": "Download For Read",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download For Read": {
+      "main": [
+        [
+          {
+            "node": "Read Kind",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Kind": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Contents",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract Sheet Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract Text Contents",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Make Temporary Text Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Contents": {
+      "main": [
+        [
+          {
+            "node": "PDF Has Text?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF Has Text?": {
+      "main": [
+        [
+          {
+            "node": "Build Read Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Make Temporary Text Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make Temporary Text Copy": {
+      "main": [
+        [
+          {
+            "node": "Export Readable Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Export Readable Text": {
+      "main": [
+        [
+          {
+            "node": "Remove Temporary Copy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Temporary Copy": {
+      "main": [
+        [
+          {
+            "node": "Build Read Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Sheet Rows": {
+      "main": [
+        [
+          {
+            "node": "Build Read Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Text Contents": {
+      "main": [
+        [
+          {
+            "node": "Build Read Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 0,
+  "meta": null
+}

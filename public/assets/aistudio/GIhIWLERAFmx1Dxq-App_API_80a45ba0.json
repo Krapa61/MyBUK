@@ -1,0 +1,2430 @@
+{
+  "name": "App – API",
+  "nodes": [
+    {
+      "id": "9757b3c5-c3d2-40b4-a8f7-ab2418151354",
+      "name": "Claudia API Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "claudia-api",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "https://claudia-ai.ai.studio,https://ais-pre-6puuqayt5xandqanccutqb-526017564080.asia-southeast1.run.app,https://ais-dev-6puuqayt5xandqanccutqb-526017564080.asia-southeast1.run.app",
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "e1e49682-047d-4a76-a7a8-b058390cb4b9"
+    },
+    {
+      "id": "f3e406cd-44e3-44fc-a2af-fb668118d00e",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst req = $input.first().json || {};\nconst headers = {};\nfor (const [k, v] of Object.entries(req.headers || {})) headers[String(k).toLowerCase()] = String(v ?? '');\nconst body = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {};\nconst auth = headers['authorization'] || '';\nconst m = auth.match(/^Bearer\\s+([A-Za-z0-9_-]{40,128})$/);\n// Without a token, use a hash that can never match a stored session.\nconst tokenHash = m ? crypto.createHash('sha256').update(m[1]).digest('hex') : 'no-token';\nconst rawAction = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';\nconst fail = (status, message) => [{ json: { valid: false, http_status: status, message: message, token_hash: tokenHash, action: rawAction } }];\nif (!m) return fail(401, 'Authentication required. Please sign in again.');\nconst ct = headers['content-type'] || '';\nif (!ct.toLowerCase().includes('application/json')) return fail(415, 'Content-Type must be application/json.');\n\nlet action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';\nif (!action) return fail(400, 'The \"action\" field is required.');\nconst str = (x, max) => (typeof x === 'string' ? x.trim().slice(0, max) : '');\nconst p = {};\nconst nowYear = Number(DateTime.now().setZone('Pacific/Port_Moresby').toFormat('yyyy'));\n\nif (action === 'me') {\n  // no params\n} else if (action === 'rental_report') {\n  const period = str(body.period, 10).toLowerCase();\n  if (!['month', 'year'].includes(period)) return fail(400, 'period must be \"month\" or \"year\".');\n  const year = body.year === undefined || body.year === '' ? nowYear : Number(body.year);\n  if (!Number.isInteger(year) || year < 2000 || year > 2100) return fail(400, 'year must be a 4-digit year.');\n  let month = 0;\n  if (period === 'month') {\n    month = Number(body.month);\n    if (!Number.isInteger(month) || month < 1 || month > 12) return fail(400, 'month must be a number from 1 to 12.');\n  }\n  const flag = (x) => !(x === false || String(x).toLowerCase() === 'false' || x === 0 || String(x) === '0');\n  Object.assign(p, { period: period, year: year, month: month, include_expenses: flag(body.include_expenses), include_balance_sheet: flag(body.include_balance_sheet) });\n} else if (action === 'maintenance_create') {\n  const issue = str(body.issue, 2000);\n  if (issue.length < 3) return fail(400, 'Please describe the issue.');\n  const priority = str(body.priority, 20).toLowerCase() || 'normal';\n  if (!['low', 'normal', 'high', 'urgent'].includes(priority)) return fail(400, 'priority must be low, normal, high or urgent.');\n  const photo = str(body.photo_document_id, 40).toUpperCase();\n  if (photo && !/^DOC-\\d{8}-[A-Z0-9]{6}$/.test(photo)) return fail(400, 'photo_document_id must look like DOC-YYYYMMDD-XXXXXX.');\n  Object.assign(p, { issue: issue, location: str(body.location, 200), priority: priority, photo_document_id: photo });\n} else if (action === 'maintenance_list') {\n  Object.assign(p, { status: str(body.status, 40).toLowerCase() });\n} else if (action === 'maintenance_update') {\n  const rid = str(body.request_id, 40).toUpperCase();\n  if (!/^MR-\\d{8}-[A-Z0-9]{6}$/.test(rid)) return fail(400, 'request_id must look like MR-YYYYMMDD-XXXXXX.');\n  const status = str(body.status, 40).toLowerCase();\n  if (!/^[a-z_]{2,40}$/.test(status)) return fail(400, 'status is required, e.g. in_progress or resolved.');\n  Object.assign(p, { request_id: rid, status: status, note: str(body.note, 1000) });\n} else if (action === 'documents_list') {\n  let limit = body.limit === undefined || body.limit === '' ? 20 : Number(body.limit);\n  if (!Number.isFinite(limit) || limit < 1) return fail(400, 'limit must be a positive number.');\n  Object.assign(p, { status: str(body.status, 40).toLowerCase(), limit: Math.min(Math.floor(limit), 50) });\n} else if (action === 'account_balance') {\n  // Tenants: own balance only (from session email). Management may pass a contact name in query.\n  Object.assign(p, { query: str(body.query, 100) || str(body.contact_query, 100) || str(body.contact_name, 100) || str(body.tenant, 100) || str(body.contact, 100) });\n} else if (['statement', 'invoice_copy', 'receipt_copy'].includes(action)) {\n  const delivery = str(body.delivery, 10).toLowerCase() || 'reply';\n  if (!['reply', 'email'].includes(delivery)) return fail(400, 'delivery must be \"reply\" or \"email\".');\n  const inv = str(body.invoice_number, 20).toUpperCase();\n  if (action !== 'statement' && !/^[A-Z]{0,6}-?[0-9]{1,10}$/.test(inv)) return fail(400, 'invoice_number is required, e.g. INV-1771.');\n  let months = body.months === undefined || body.months === '' ? 3 : Number(body.months);\n  if (!Number.isFinite(months) || months < 1 || months > 12) return fail(400, 'months must be from 1 to 12.');\n  Object.assign(p, { delivery: delivery, invoice_number: inv, want_pdf: action !== 'statement' || body.want_pdf === true || String(body.want_pdf).toLowerCase() === 'true', months: Math.floor(months), contact_query: str(body.query, 100) || str(body.contact_query, 100) || str(body.contact_name, 100) || str(body.tenant, 100) || str(body.contact, 100) });\n} else if (action === 'notifications_list') {\n  // no params\n} else if (action === 'xero_accounting_report') {\n  const TYPES = ['trial_balance', 'general_ledger', 'bank_reconciliation', 'fixed_assets', 'tax', 'journals'];\n  const rt = str(body.report_type, 40).toLowerCase();\n  if (!TYPES.includes(rt)) return fail(400, 'report_type must be one of: ' + TYPES.join(', ') + '.');\n  const isDay = (d) => { if (typeof d !== 'string' || d.length !== 10) return false; const x = DateTime.fromISO(d, { zone: 'utc' }); return x.isValid && x.toISODate() === d; };\n  const sd = str(body.start_date, 10);\n  const ed = str(body.end_date, 10);\n  if (!isDay(sd)) return fail(400, 'start_date is required and must be a real date in YYYY-MM-DD format.');\n  if (!isDay(ed)) return fail(400, 'end_date is required and must be a real date in YYYY-MM-DD format.');\n  if (sd > ed) return fail(400, 'start_date must be on or before end_date.');\n  Object.assign(p, { report_type: rt, start_date: sd, end_date: ed });\n} else if (['payment_prepare', 'payment_confirm', 'payment_send_receipt', 'payment_cancel', 'payment_reject'].includes(action)) {\n  const doc = str(body.document_id, 40).toUpperCase();\n  const rqid = str(body.request_id, 40).toUpperCase();\n  if (action !== 'payment_cancel' && action !== 'payment_send_receipt' && !/^DOC-\\d{8}-[A-Z0-9]{6}$/.test(doc) && !/^MR-\\d{8}-[A-Z0-9]{6}$/.test(rqid)) return fail(400, 'Give document_id (DOC-YYYYMMDD-XXXXXX) or request_id (MR-YYYYMMDD-XXXXXX).');\n  const cid = str(body.confirmation_id, 40).toUpperCase();\n  if ((action === 'payment_confirm' || action === 'payment_cancel' || action === 'payment_send_receipt') && !/^PAY-\\d{8}-[A-Z0-9]{6}$/.test(cid)) return fail(400, 'confirmation_id must look like PAY-YYYYMMDD-XXXXXX.');\n  const amount = body.amount === undefined || body.amount === '' ? 0 : Number(body.amount);\n  // amount is optional: Claudia uses the amount captured from the receipt.\n  const paidTo = str(body.paid_to, 10).toUpperCase();\n  if (action === 'payment_prepare' && !['BSP', 'KINA', 'TISA', 'CASH'].includes(paidTo)) return fail(400, 'paid_to must be BSP, KINA, TISA or CASH.');\n  const rb = str(body.receipt_by, 10).toLowerCase();\n  if (action === 'payment_confirm' && !['xero', 'later', 'claudia', 'admin'].includes(rb)) return fail(400, 'receipt_by must be \"xero\" (send the receipt now) or \"later\".');\n  Object.assign(p, { document_id: doc, request_id: rqid, confirmation_id: cid, invoice_number: str(body.invoice_number, 50), amount: amount > 0 ? amount : 0, payment_date: str(body.payment_date, 10), paid_to: paidTo, receipt_by: rb, note: str(body.note, 500) });\n} else if (['management_file_upload', 'management_files_upload', 'management_upload', 'upload_management_file'].includes(action)) {\n  // Management Files section: category + optional reporting period + target folder (existing ID or \"new\").\n  const category = str(body.category, 80) || str(body.file_category, 80);\n  if (!category) return fail(400, 'category is required.');\n  const isOther = category.toLowerCase().split('_').join(' ').split('-').join(' ') === 'other documents';\n  const rp = str(body.reporting_period, 60);\n  if (!isOther && !rp) return fail(400, 'reporting_period is required for the \"' + category + '\" category.');\n  let fid = str(body.folder_id, 300);\n  if (fid.indexOf('/folders/') > -1) fid = fid.split('/folders/')[1].split('?')[0].split('/')[0];\n  if (!fid) return fail(400, 'folder_id is required: a Google Drive folder ID, or \"new\" to create a folder.');\n  const isNew = fid.toLowerCase() === 'new';\n  const fname = str(body.folder_name, 120) || str(body.new_folder_name, 120);\n  if (isNew && !fname) return fail(400, 'folder_name is required when folder_id is \"new\".');\n  const idOk = (x) => /^[A-Za-z0-9_-]{10,120}$/.test(x);\n  if (!isNew && !idOk(fid)) return fail(400, 'folder_id must be a Google Drive folder ID or \"new\".');\n  let parent = str(body.parent_folder_id, 120);\n  if (parent && !idOk(parent) && parent !== 'root') return fail(400, 'parent_folder_id must be a Google Drive folder ID.');\n  let b64 = typeof body.file_base64 === 'string' ? body.file_base64 : '';\n  if (b64.indexOf('base64,') > -1) b64 = b64.split('base64,')[1];\n  b64 = b64.replace(/[^A-Za-z0-9+/=]/g, '');\n  if (!b64) return fail(400, 'file_base64 (the file content, base64 encoded) is required.');\n  if (Math.floor(b64.length * 3 / 4) > 8 * 1024 * 1024) return fail(413, 'Files are limited to 8 MB.');\n  const fileName = str(body.file_name, 200);\n  if (!fileName) return fail(400, 'file_name is required.');\n  action = 'management_file_upload';\n  Object.assign(p, { category: category, is_other: isOther, reporting_period: isOther ? '' : rp, folder_id: isNew ? 'new' : fid, folder_name: fname, parent_folder_id: parent || '1ZGp9_mFsGtN6Hzcswmmvx5LvTMARCZs2', file_base64: b64, file_name: fileName, mime_type: str(body.mime_type, 150) || 'application/octet-stream', note: str(body.note, 500) });\n} else if (['management_folders', 'drive_folder_tree', 'drive_folders', 'list_folders', 'folder_list'].includes(action)) {\n  // Save-to box: every Google Drive folder with its full path, including subfolders.\n  action = 'management_folders';\n} else if (action.indexOf('drive_') === 0) {\n  const DRIVE = ['drive_status', 'drive_search', 'drive_list', 'drive_get', 'drive_read', 'drive_download', 'drive_create_folder', 'drive_create_file', 'drive_upload', 'drive_update_content', 'drive_update_metadata', 'drive_rename', 'drive_copy', 'drive_move', 'drive_trash', 'drive_restore', 'drive_delete_permanently', 'drive_share_list', 'drive_share_add', 'drive_share_remove', 'drive_bulk_move', 'drive_bulk_copy', 'drive_bulk_trash', 'drive_confirm', 'drive_cancel'];\n  if (!DRIVE.includes(action)) return fail(400, 'Unknown Drive action. Use one of: ' + DRIVE.join(', ') + '.');\n  // Identity/role fields in the body are ignored; only Drive parameters are forwarded.\n  const dp = {};\n  for (const [k, val] of Object.entries(body)) {\n    if (['action', 'requester_email', 'requester_role', 'role', 'email_of_requester', 'user_email'].includes(k)) continue;\n    dp[k] = val;\n  }\n  Object.assign(p, { drive_params: JSON.stringify(dp) });\n} else {\n  return fail(400, 'Unknown action. Use me, account_balance, statement, invoice_copy, receipt_copy, rental_report, maintenance_create, maintenance_list, maintenance_update, documents_list, notifications_list, payment_prepare, payment_confirm, payment_send_receipt, payment_cancel, payment_reject, xero_accounting_report, management_file_upload, management_folders or a drive_* action.');\n}\n// The raw token is never stored or logged: only its sha256 hash moves on.\nreturn [{ json: { valid: true, action: action, params: p, token_hash: tokenHash } }];"
+      }
+    },
+    {
+      "id": "958aae1c-887c-468e-ade8-0625e0d37f66",
+      "name": "Look Up Session",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        128
+      ],
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "NoTotZmKR2jBfg3l",
+          "cachedResultName": "Claudia App Sessions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "token_hash",
+              "keyValue": "={{ $json.token_hash }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8a553695-501a-4610-94e5-861cb7865af2",
+      "name": "Check Session",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const OWNERS = ['cpiokole@gmail.com', 'krapawid61@gmail.com', 'kennethrapa61@gmail.com'];\nconst v = $('Validate Request').first().json;\nconst s = $input.first().json || {};\nconst isXeroReport = String(v.action || '') === 'xero_accounting_report';\nconst reply = (status, message) => [{ json: { route: 'reply', http_status: status, response: isXeroReport ? { success: false, message: message } : { success: false, assistant: 'Claudia', message: message } } }];\nif (!v.valid && v.http_status === 401) return reply(401, v.message);\nconst email = String(s.email || '').trim().toLowerCase();\nconst live = email && s.revoked !== true && s.expires_at && new Date(s.expires_at).getTime() > Date.now();\nif (!live) return reply(401, 'Your sign-in has expired. Please sign in again.');\nif (!v.valid) return reply(v.http_status, v.message);\nconst isOwner = OWNERS.includes(email);\nconst FINANCE = OWNERS.concat(['propertymanager@ctgroup21.com', 'tenantrelations@ctgroup21.com']);\nconst isFinance = FINANCE.includes(email);\nconst role = String(s.role || 'tenant').toLowerCase();\nconst p = v.params || {};\nif (v.action === 'me') {\n  return [{ json: { route: 'reply', http_status: 200, response: { success: true, assistant: 'Claudia', data: { email: email, role: role, name: s.contact_name || '', is_owner: isOwner, is_finance: isFinance } } } }];\n}\nconst base = { requester_email: email, requester_role: role };\n// Staff asked for a tenant document without naming the tenant: not an error, a follow-up question that keeps the conversation going.\nconst needName = (a) => [{ json: { route: 'reply', http_status: 200, response: { success: true, assistant: 'Claudia', needs_input: 'contact_name', pending_action: a, message: 'Which tenant is this for? Tell me the tenant or company name and I will continue.', data: { needs_input: 'contact_name', pending_action: a } } } }];\nif (v.action === 'xero_accounting_report') {\n  // Management only. Identity and role come from the stored session, never the request body.\n  if (!isOwner) return reply(403, 'Only CT HUB management can view Xero accounting reports.');\n  return [{ json: Object.assign({ route: 'xero_report' }, base, { report_type: p.report_type, start_date: p.start_date, end_date: p.end_date }) }];\n}\nif (v.action.indexOf('drive_') === 0) {\n  // Management only. Role comes from the stored session; the Drive tool re-checks against the users table.\n  if (!isOwner && role !== 'management') return reply(403, 'Only CT HUB management can manage Google Drive files.');\n  return [{ json: Object.assign({ route: 'drive' }, base, { channel: 'app', drive_action: v.action, params_json: p.drive_params || '{}' }) }];\n}\nif (v.action === 'management_folders') {\n  if (!isOwner && role !== 'management') return reply(403, 'Only CT HUB management can see the Google Drive folders.');\n  return [{ json: Object.assign({ route: 'folders' }, base) }];\n}\nif (v.action === 'management_file_upload') {\n  // Management only. Role comes from the stored session; the Drive tool re-checks against the users table.\n  if (!isOwner && role !== 'management') return reply(403, 'Only CT HUB management can upload management files.');\n  return [{ json: Object.assign({ route: 'mgmt_upload' }, base, p) }];\n}\nif (v.action === 'rental_report') {\n  // Management only. Role comes from the stored session, never the request body.\n  // Owners only (Clark and Kenneth). Identity comes from the stored session, never the request body.\n  if (role !== 'management' && !isOwner) return [{ json: { route: 'reply', http_status: 403, response: { success: false, message: 'Management only.' } } }];\n  if (!isOwner) return [{ json: { route: 'reply', http_status: 403, response: { success: false, message: 'These figures are only available to the CT HUB owners (Clark and Kenneth).' } } }];\n  const pad2 = (n) => (n < 10 ? '0' : '') + n;\n  const yr = p.year;\n  const mo = p.period === 'month' ? p.month : 0;\n  const fromDate = p.period === 'month' ? yr + '-' + pad2(mo) + '-01' : yr + '-01-01';\n  const toDate = p.period === 'month' ? yr + '-' + pad2(mo) + '-' + pad2(new Date(Date.UTC(yr, mo, 0)).getUTCDate()) : yr + '-12-31';\n  const pgNow = new Date(Date.now() + 10 * 3600 * 1000);\n  const curY = pgNow.getUTCFullYear();\n  const curM = pgNow.getUTCMonth() + 1;\n  const future = yr > curY || (p.period === 'month' && yr === curY && mo > curM);\n  if (future) {\n    // Period has not started: no Xero or Drive transactions can exist. Zeros, never sample amounts.\n    const T = ['total_revenue','rental_income','other_operating_income','collected','total_operating_expenses','admin_expenses','property_management_expenses','staff_salaries_and_wages','other_operating_expenses','net_operating_profit','total_assets','total_liabilities','net_assets','outstanding_tenant_receivables','outstanding_supplier_payables','cash_and_bank_balances','total_tax_liabilities'];\n    const totals = {};\n    T.forEach((t) => { totals[t] = 0; });\n    return [{ json: { route: 'reply', http_status: 200, response: { success: true, data: { period: p.period, year: yr, month: p.period === 'month' ? mo : null, totals: totals, expense_lines: [], balance_sheet_lines: [], tenants: [] } } } }];\n  }\n  const asOf = p.period === 'month' ? mo : (yr < curY ? 12 : curM);\n  return [{ json: Object.assign({ route: 'rental_report' }, base, { period: p.period, year: yr, month: mo, from_date: fromDate, to_date: toDate, as_of_month: asOf, include_expenses: p.include_expenses !== false, include_balance_sheet: p.include_balance_sheet !== false, need_pack: p.include_expenses !== false || p.include_balance_sheet !== false }) }];\n}\nif (v.action === 'notifications_list' || v.action.indexOf('payment_') === 0) {\n  if (!isFinance) return reply(403, 'Only CT HUB owners and finance staff can see notifications and confirm payments.');\n  const a = v.action === 'notifications_list' ? 'list' : v.action;\n  return [{ json: Object.assign({ route: 'notifications' }, base, { action: a, document_id: p.document_id || '', request_id: p.request_id || '', confirmation_id: p.confirmation_id || '', invoice_number: p.invoice_number || '', amount: p.amount || 0, payment_date: p.payment_date || '', paid_to: p.paid_to || '', receipt_by: p.receipt_by || '', note: p.note || '' }) }];\n}\nif (v.action === 'account_balance') {\n  if (isOwner && !p.query) return needName('account_balance');\n  return [{ json: Object.assign({ route: 'balance' }, base, { search_type: 'balance', query: isOwner ? p.query : '', max_results: 50 }) }];\n}\nif (['statement', 'invoice_copy', 'receipt_copy'].includes(v.action)) {\n  // \"Financial statement\" / \"financial report\" is the company's annual accounts, not a tenant statement of account.\n  // If the tenant field holds a sentence or report wording, hand the request back to Claudia chat instead of searching Xero contacts.\n  const cq = String(p.contact_query || '');\n  const FIN = /financ|template|annual|account(s|ing)? (report|statement)|management account|profit|loss|balance sheet|cash ?flow|\\bcit\\b|tax return|income statement|prepare|draft|\\breport\\b|\\b20\\d\\d\\b/i;\n  if (v.action === 'statement' && cq && (FIN.test(cq) || cq.split(/\\s+/).length > 6)) {\n    return [{ json: { route: 'reply', http_status: 200, response: { success: true, assistant: 'Claudia', redirect_to_chat: true, chat_message: cq, message: 'This looks like a financial statement / financial report request, not a tenant statement of account. Sending it to Claudia chat to prepare.', data: { redirect_to_chat: true, chat_message: cq } } } }];\n  }\n  // Tenants: own Xero account only (from the session email). Finance staff must name the tenant in query.\n  if (isFinance && !p.contact_query) return needName(v.action);\n  return [{ json: Object.assign({ route: 'statements' }, base, { action: v.action, contact_query: isFinance ? p.contact_query : '', invoice_number: p.invoice_number || '', delivery: p.delivery, want_pdf: p.want_pdf === true, months: p.months || 3 }) }];\n}\nif (v.action === 'documents_list') return [{ json: Object.assign({ route: 'documents' }, base, { action: 'list', status: p.status, limit: p.limit }) }];\nconst mAction = { maintenance_create: 'create', maintenance_list: 'list', maintenance_update: 'update_status' }[v.action];\nreturn [{ json: Object.assign({ route: 'maintenance' }, base, {\n  action: mAction, issue: p.issue || '', location: p.location || '', priority: p.priority || '',\n  request_id: p.request_id || '', status: p.status || '', note: p.note || '', photo_document_id: p.photo_document_id || ''\n}) }];"
+      }
+    },
+    {
+      "id": "4999b550-de94-424c-9b08-a018acc3913d",
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        800,
+        384
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "rental_report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Rental report"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "maintenance",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Maintenance"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "documents",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Documents"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Direct reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "notifications",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Notifications"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "balance",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Balance"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "xero_report",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Xero report"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "drive",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Drive"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "statements",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Statements"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "mgmt_upload",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Management file upload"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "folders",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Folder list"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "eb714259-591e-4268-858d-b3ef53291622",
+      "name": "Run Rental Report",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        128
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "QElmXO6QtlKnFG2D",
+          "cachedResultName": "Claudia Rental Performance Report"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "period": "={{ $json.period }}",
+            "year": "={{ $json.year }}",
+            "month": "={{ $json.month }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "period",
+              "displayName": "period",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "year",
+              "displayName": "year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "month",
+              "displayName": "month",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ccabd8bc-232e-4c16-9b32-80e83e1057d1",
+      "name": "Needs Expenses or Balance Sheet?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        -16
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Check Session').first().json.need_pack }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "9e56dd14-5d87-4168-acd1-f58fa15c3969",
+      "name": "Run Financial Statements Pack",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        -80
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "xIkQ6YfunjDVAYBm",
+          "cachedResultName": "Report – Financial Statements Pack"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Check Session').first().json.requester_email }}",
+            "year": "={{ $('Check Session').first().json.year }}",
+            "as_of_month": "={{ $('Check Session').first().json.as_of_month }}",
+            "include_current_month": true
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "year",
+              "displayName": "year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "as_of_month",
+              "displayName": "as_of_month",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "include_current_month",
+              "displayName": "include_current_month",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c371c7d7-9c62-40eb-b6a2-9d0c7a08f4ed",
+      "name": "Assemble Rental Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        -16
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c = $('Check Session').first().json;\nconst rr = $('Run Rental Report').first().json || {};\nif (rr.ok !== true) return [{ json: rr.ok === false ? rr : { ok: false, error: { code: 'report_failed', message: 'Could not read the rental invoices from Xero right now. Please try again shortly.' } } }];\nconst r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;\nconst isMonth = c.period === 'month';\nconst notes = [];\nlet pk = null;\nif (c.need_pack) {\n  pk = $('Run Financial Statements Pack').first().json || {};\n  if (pk.ok !== true) {\n    const e = pk.error || {};\n    if (e.code === 'forbidden') return [{ json: { ok: false, error: { code: 'forbidden', message: 'Expenses and balance sheet figures are only available to CT HUB owners.' } } }];\n    return [{ json: { ok: false, error: { code: 'report_failed', message: 'Could not read the Xero and Google Drive figures right now. Please try again shortly.' } } }];\n  }\n}\nconst T = ['total_revenue','rental_income','other_operating_income','collected','total_operating_expenses','admin_expenses','property_management_expenses','staff_salaries_and_wages','other_operating_expenses','net_operating_profit','total_assets','total_liabilities','net_assets','outstanding_tenant_receivables','outstanding_supplier_payables','cash_and_bank_balances','total_tax_liabilities'];\nconst totals = {};\nT.forEach((t) => { totals[t] = 0; });\nconst tenants = (rr.tenants || []).map((t) => ({ contact_name: String(t.contact_name || ''), invoiced: r2(t.invoiced), collected: r2(t.collected), outstanding: r2(t.outstanding) }));\ntotals.collected = r2(rr.totals && rr.totals.collected);\nconst expense_lines = [];\nconst balance_sheet_lines = [];\n// Revenue: Xero sales invoices (accrual, excl. GST). Without the pack, fall back to rent invoiced (incl. GST).\nconst xero = (pk && pk.xero) || {};\nconst pl = isMonth ? xero.month_profit_and_loss : xero.ytd_profit_and_loss_raw;\nif (pl) {\n  totals.total_revenue = r2(pl.total_revenue);\n  totals.rental_income = r2(pl.rental_income);\n  totals.other_operating_income = r2((Number(pl.total_revenue) || 0) - (Number(pl.rental_income) || 0));\n  notes.push('Revenue: calculated from Xero sales invoices dated ' + c.from_date + ' to ' + c.to_date + ' (accrual, excluding GST). Not Xero\\'s official Profit and Loss report.');\n} else {\n  totals.rental_income = r2(rr.totals && rr.totals.invoiced);\n  totals.total_revenue = totals.rental_income;\n  notes.push('Revenue: rent invoiced in Xero for the period (including GST).');\n}\nif (c.include_expenses && pk) {\n  const exp = (pk.drive && pk.drive.expenditure) || {};\n  const cm = exp.categories_monthly || {};\n  const lastIdx = isMonth ? c.month - 1 : (Number(pk.as_of_month) || 12) - 1;\n  const firstIdx = isMonth ? c.month - 1 : 0;\n  if (exp.sheet && Object.keys(cm).length) {\n    Object.keys(cm).forEach((name) => {\n      let a = 0;\n      for (let i = firstIdx; i <= lastIdx; i++) a += Number(cm[name][i]) || 0;\n      a = r2(a);\n      if (a !== 0) expense_lines.push({ name: name, section: 'Operating Expenses', amount: a });\n    });\n    notes.push('Operating expenses: Google Drive sheet \"' + String(exp.sheet.name || '').trim() + '\" (supplier costs are mostly not entered in Xero).');\n    const hl = pk.head_lease_rent || {};\n    if (hl.added_to_expenses) notes.push('Rent paid to the landlord (head lease) is not on the expenditure sheet, so it was added from the rent payment receipts in Google Drive.');\n  } else if (pl && pl.accounts) {\n    Object.keys(pl.accounts).forEach((acct) => {\n      if (/rental income|revenue|sales|income/i.test(acct)) return;\n      const a = r2(pl.accounts[acct]);\n      if (a !== 0) expense_lines.push({ name: acct.replace(/^[0-9]+ /, ''), section: 'Operating Expenses', amount: a });\n    });\n    if (expense_lines.length) notes.push('Operating expenses: Xero expense accounts (no Google Drive expenditure sheet found for ' + c.year + ').');\n  }\n  expense_lines.forEach((l) => {\n    const n = l.name;\n    let k = 'other_operating_expenses';\n    if (/salar|wage|payroll|super|nasfund|allowance|casual|labou?r|staff/i.test(n)) k = 'staff_salaries_and_wages';\n    else if (/repair|mainten|utilit|water|power|electric|light|clean|secur|property|rates|material|rent paid|head lease|landlord/i.test(n)) k = 'property_management_expenses';\n    else if (/admin|office|account|legal|insur|bank|software|subscri|stationa|statione|print|communic|telephone|internet|business dev/i.test(n)) k = 'admin_expenses';\n    totals[k] = r2(totals[k] + l.amount);\n    totals.total_operating_expenses = r2(totals.total_operating_expenses + l.amount);\n  });\n  totals.net_operating_profit = r2(totals.total_revenue - totals.total_operating_expenses);\n}\nif (c.include_balance_sheet && pk) {\n  const cash = (pk.drive && pk.drive.cash) || {};\n  (cash.accounts || []).forEach((a) => {\n    if (!a.latest_closing) return;\n    balance_sheet_lines.push({ name: a.account + ' (bank statement closing ' + a.latest_closing.at + ')', section: 'Bank', amount: r2(a.latest_closing.amount) });\n    totals.cash_and_bank_balances = r2(totals.cash_and_bank_balances + Number(a.latest_closing.amount || 0));\n    if (!a.covers_period_end) notes.push('Cash: latest ' + a.account + ' statement in Drive ends ' + a.latest_closing.at + ', before ' + c.to_date + '.');\n  });\n  if (!(cash.accounts || []).length) notes.push('Cash: no bank statement for the period found in Google Drive.');\n  totals.outstanding_tenant_receivables = r2(xero.receivables && xero.receivables.total);\n  totals.outstanding_supplier_payables = r2(xero.payables_total);\n  balance_sheet_lines.push({ name: 'Accounts Receivable (tenants)', section: 'Assets', amount: totals.outstanding_tenant_receivables });\n  balance_sheet_lines.push({ name: 'Accounts Payable (suppliers)', section: 'Liabilities', amount: totals.outstanding_supplier_payables });\n  totals.total_assets = r2(totals.cash_and_bank_balances + totals.outstanding_tenant_receivables);\n  totals.total_liabilities = r2(totals.outstanding_supplier_payables + totals.total_tax_liabilities);\n  totals.net_assets = r2(totals.total_assets - totals.total_liabilities);\n  balance_sheet_lines.push({ name: 'Net assets (cash + receivables less payables)', section: 'Equity', amount: totals.net_assets });\n  notes.push('Balance sheet is partial: cash from Drive bank statements, receivables and payables are current Xero balances. Property, equipment, loans, tax and equity need Xero report access or the accountant. Tax liabilities shown as 0 = not available.');\n}\n// Clark's Drive receipts: cross-check only (expenses above still come from the expenditure sheet).\nlet receipts_check = null;\nif (c.include_expenses && pk && pk.receipts_check) {\n  const rc = pk.receipts_check;\n  const MC = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];\n  const bm = (rc.by_month || []).filter((b) => !isMonth || b.month === c.month);\n  const sum = (key) => r2(bm.reduce((acc, b) => acc + (Number(b[key]) || 0), 0));\n  const lbl = isMonth ? MC[c.month - 1] + ' ' + c.year + ':' : '';\n  const items = (rc.not_in_sheet || []).filter((it) => !isMonth || it.month === c.month);\n  const flags = (rc.flags || []).filter((f) => f.indexOf('do not show CT') === -1 && (!isMonth || f.indexOf(lbl) === 0 || (f.indexOf('folder \"') !== -1 && items.length > 0)));\n  const notCtAll = (rc.not_ct_receipts || []).filter((it) => !isMonth || it.month === c.month);\n  receipts_check = {\n    source: rc.source,\n    receipts_total: sum('receipts_total'),\n    expenditure_sheet_total: sum('sheet_total'),\n    possibly_missing_from_sheet: sum('receipts_above_sheet'),\n    flags: flags,\n    possibly_missing_items: items.slice(0, 30).map((it) => ({ name: it.name, amount: r2(it.amount), month: it.month, folder: it.folder, link: it.link })),\n    not_ct_receipts: notCtAll.slice(0, 30).map((it) => ({ name: it.name, amount: r2(it.amount), payment_date: it.payment_date, reason: it.reason, folder: it.folder, link: it.link })),\n    note: rc.note,\n  };\n  receipts_check.not_ct_count = isMonth ? notCtAll.length : (Number(rc.not_ct_count) || 0);\n  receipts_check.not_ct_total = isMonth ? r2(notCtAll.reduce((acc, it) => acc + (Number(it.amount) || 0), 0)) : r2(Number(rc.not_ct_total) || 0);\n  if (receipts_check.not_ct_count) { flags.push(receipts_check.not_ct_count + ' receipt(s) totalling K' + receipts_check.not_ct_total.toFixed(2) + ' do not show CT Stationery Ltd as the payer.'); }\n  if (flags.length) notes.push('Receipts check: ' + flags.length + ' possible payment gap(s) between the receipts in Google Drive and the expenditure sheet - see receipts_check.');\n  else if (bm.length) notes.push('Receipts check: the receipts in Google Drive agree with the expenditure sheet for this period.');\n}\n// A period with no activity anywhere returns zeros and empty lists, never sample amounts.\nconst invCount = Number(rr.totals && rr.totals.invoice_count) || 0;\nconst empty = invCount === 0 && !totals.total_revenue && !totals.total_operating_expenses && !expense_lines.length;\nif (empty) {\n  T.forEach((t) => { totals[t] = 0; });\n  return [{ json: { route: 'reply', http_status: 200, response: { success: true, data: { period: c.period, year: c.year, month: isMonth ? c.month : null, totals: totals, expense_lines: [], balance_sheet_lines: [], tenants: [], notes: ['No Xero or Google Drive transactions found for this period.'] } } } }];\n}\nreturn [{ json: { route: 'reply', http_status: 200, response: { success: true, data: { period: c.period, year: c.year, month: isMonth ? c.month : null, from_date: c.from_date, to_date: c.to_date, totals: totals, expense_lines: expense_lines, balance_sheet_lines: balance_sheet_lines, tenants: tenants, receipts_check: receipts_check, notes: notes } } } }];\n"
+      }
+    },
+    {
+      "id": "27f64422-2742-4044-afdd-65399c6f8e2f",
+      "name": "Build Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        416
+      ],
+      "parameters": {
+        "jsCode": "const j = $input.first().json || {};\nif (j.route === 'reply' && j.http_status) return [{ json: { http_status: j.http_status, response: j.response } }];\nconst err = (status, message) => [{ json: { http_status: status, response: { success: false, assistant: 'Claudia', message: message } } }];\nif (j.ok === true) {\n  const data = Object.assign({}, j);\n  delete data.ok;\n  return [{ json: { http_status: 200, response: { success: true, assistant: 'Claudia', data: data } } }];\n}\nif (j.ok === false && j.error) {\n  const code = String(j.error.code || '');\n  const msg = String(j.error.message || 'The request could not be completed.');\n  const extra = {};\n  if (j.results) extra.results = j.results;\n  if (j.confirmation_id) extra.confirmation_id = j.confirmation_id;\n  if (code) extra.error_code = code;\n  const er = (status) => [{ json: { http_status: status, response: Object.assign({ success: false, assistant: 'Claudia', message: msg }, extra) } }];\n  if (code === 'duplicate' && j.action === 'payment_prepare') {\n    const m = msg.match(/PAY-[0-9]{8}-[A-Z0-9]{6}/);\n    if (m) {\n      return [{ json: { http_status: 200, response: { success: true, assistant: 'Claudia', data: {\n        action: 'payment_prepare', already_pending: true, already_recorded: false, needs_receipt_choice: true,\n        confirmation_id: m[0],\n        message: 'This payment was already approved and is waiting for your receipt choice (' + m[0] + '). Choose Through Xero or Later to finish, or Cancel.',\n        question: 'Should the receipt be sent through Xero now, or later?',\n        receipt_options: [ { value: 'xero', label: 'Send receipt through Xero now' }, { value: 'later', label: 'Send receipt later' } ]\n      } } } }];\n    }\n    return er(409);\n  }\n  if (code === 'duplicate' || code === 'balance_changed' || code === 'already_recorded') return er(409);\n  if (code === 'forbidden' || code === 'permission_denied' || code === 'drive_policy') return er(403);\n  if (code === 'not_found') return er(404);\n  if (code === 'invalid_request' || code === 'unsupported_type') return er(400);\n  if (code === 'needs_amount' || code === 'needs_invoice' || code === 'validation_failed') return er(422);\n  if (code === 'too_large') return er(413);\n  if (code === 'invalid_state' || code === 'expired' || code === 'confirmation_mismatch') return er(409);\n  if (code === 'drive_config' || code === 'drive_unavailable' || code === 'drive_quota') return er(503);\n  return er(500);\n}\nreturn err(500, 'Claudia could not complete this request right now. Please try again shortly.');"
+      }
+    },
+    {
+      "id": "0c9837ca-ebc1-4931-b439-a4e1949b814a",
+      "name": "Send Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1280,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": "={{ $json.http_status }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "e40dd702-5f11-4800-9c4a-b5d8c2341b08",
+      "name": "Run Maintenance Request",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        320
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Q6G4EQZN6SQKewZr",
+          "cachedResultName": "Claudia Maintenance Requests"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "requester_role": "={{ $json.requester_role }}",
+            "action": "={{ $json.action }}",
+            "issue": "={{ $json.issue }}",
+            "location": "={{ $json.location }}",
+            "priority": "={{ $json.priority }}",
+            "request_id": "={{ $json.request_id }}",
+            "status": "={{ $json.status }}",
+            "note": "={{ $json.note }}",
+            "photo_document_id": "={{ $json.photo_document_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "requester_role",
+              "displayName": "requester_role",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "issue",
+              "displayName": "issue",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "priority",
+              "displayName": "priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "photo_document_id",
+              "displayName": "photo_document_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "f88ba6d1-7424-459f-a7c8-c8faf8339559",
+      "name": "List Uploaded Documents",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        512
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "qOTOLaXrBnqrjGKl",
+          "cachedResultName": "Claudia Uploaded Documents"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "action": "={{ $json.action }}",
+            "status": "={{ $json.status }}",
+            "limit": "={{ $json.limit }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "limit",
+              "displayName": "limit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "3e0a3884-06bb-4209-ae96-1ef82c9c9993",
+      "name": "Run Notifications",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        800
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "g24yo8yz99V4swH9",
+          "cachedResultName": "Claudia App Notifications"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "action": "={{ $json.action }}",
+            "document_id": "={{ $json.document_id }}",
+            "request_id": "={{ $json.request_id }}",
+            "invoice_number": "={{ $json.invoice_number }}",
+            "amount": "={{ $json.amount }}",
+            "payment_date": "={{ $json.payment_date }}",
+            "paid_to": "={{ $json.paid_to }}",
+            "receipt_by": "={{ $json.receipt_by }}",
+            "confirmation_id": "={{ $json.confirmation_id }}",
+            "note": "={{ $json.note }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "document_id",
+              "displayName": "document_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "payment_date",
+              "displayName": "payment_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "paid_to",
+              "displayName": "paid_to",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "receipt_by",
+              "displayName": "receipt_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_id",
+              "displayName": "confirmation_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "2174f542-69f0-4944-98fe-1e0f71b86707",
+      "name": "Get Account Balance",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        992
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "tBGnzUnphK8VXdss",
+          "cachedResultName": "Claudia Xero Contact and Invoice Search"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "search_type": "balance",
+            "query": "={{ $json.query }}",
+            "status": "",
+            "max_results": 50
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "search_type",
+              "displayName": "search_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_results",
+              "displayName": "max_results",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "0a7e3891-2a22-4582-a467-aafd2ab3b70e",
+      "name": "Choose Xero Source",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        800,
+        1424
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ [\"trial_balance\", \"tax\"].includes($json.report_type) }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Report endpoint"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ [\"general_ledger\", \"journals\"].includes($json.report_type) }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Journals"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.report_type }}",
+                    "rightValue": "fixed_assets",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Fixed assets"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.report_type }}",
+                    "rightValue": "bank_reconciliation",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Not in Xero API"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f361ee7e-6367-4079-a4ae-8d178752477e",
+      "name": "Fetch Xero Report (read-only)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1024,
+        1168
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.report_type === \"trial_balance\" ? \"https://api.xero.com/api.xro/2.0/Reports/TrialBalance?date=\" + $json.end_date : \"https://api.xero.com/api.xro/2.0/Reports\" }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "3e301715-456b-4c47-90fa-a626b06d9b70"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "xeroOAuth2Api": {
+          "id": "skU1YEBs78E5efEl",
+          "name": "Xero account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f33db5bd-adcf-44c7-9a66-cc960036cbba",
+      "name": "Format Xero Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        1440
+      ],
+      "parameters": {
+        "jsCode": "// Read-only formatter. Never echoes Xero error bodies, tokens or org details back to the app.\nconst req = $('Check Session').first().json;\nconst rt = req.report_type;\nconst sd = req.start_date;\nconst ed = req.end_date;\nconst NAMES = { trial_balance: 'Trial Balance', general_ledger: 'General Ledger', bank_reconciliation: 'Bank Reconciliation', fixed_assets: 'Fixed Assets', tax: 'Tax reports', journals: 'Journals' };\nconst SCOPES = {\n  trial_balance: 'accounting.reports.trialbalance.read (or the older accounting.reports.read)',\n  tax: 'accounting.reports.taxreports.read (or the older accounting.reports.read)',\n  general_ledger: 'accounting.journals.read (Xero only grants this on its Advanced API tier after a use-case approval)',\n  journals: 'accounting.journals.read (Xero only grants this on its Advanced API tier after a use-case approval)',\n  fixed_assets: 'assets.read (and the Fixed Assets feature must be enabled in Xero)'\n};\nconst ENDPOINTS = { trial_balance: 'GET /api.xro/2.0/Reports/TrialBalance', tax: 'GET /api.xro/2.0/Reports', general_ledger: 'GET /api.xro/2.0/Journals', journals: 'GET /api.xro/2.0/Journals', fixed_assets: 'GET /assets.xro/1.0/Assets' };\nconst out = (status, response) => [{ json: { route: 'reply', http_status: status, response: response } }];\nconst fail = (status, message) => out(status, { success: false, message: message });\nconst ok = (columns, rows) => out(200, { success: true, data: { report_type: rt, columns: columns, rows: rows, generated_at: new Date().toISOString(), source: 'Xero' } });\n\nif (rt === 'bank_reconciliation') {\n  return fail(501, 'Bank Reconciliation is not available. Xero does not provide a bank reconciliation report or bank statement lines through its Accounting API, so Claudia cannot produce it without guessing. Use Accounting > Reports > Bank Reconciliation in Xero.');\n}\n\nconst items = $input.all().map(i => i.json || {});\nconst first = items[0] || {};\nif (!items.length || first.error) return fail(502, 'Claudia could not reach Xero for the ' + NAMES[rt] + ' report. If this keeps happening, reconnect the Xero account in n8n.');\nconst bad = items.find(i => Number(i.statusCode) !== 200);\nif (bad) {\n  const code = Number(bad.statusCode);\n  const auth = String((bad.headers || {})['www-authenticate'] || '').toLowerCase();\n  if ((code === 401 || code === 403) && auth.includes('insufficient_scope')) {\n    return fail(501, NAMES[rt] + ' is not available with the current Xero connection. Xero refused ' + ENDPOINTS[rt] + ' because the connection is missing the permission ' + SCOPES[rt] + '. Add that scope to the Xero app and reconnect the Xero account credential in n8n.');\n  }\n  if (code === 403) return fail(501, NAMES[rt] + ' is not available: Xero denied access to ' + ENDPOINTS[rt] + ' for this organisation or app (required: ' + SCOPES[rt] + ').');\n  if (code === 401) return fail(502, 'The Xero connection needs to be re-authorised. Reconnect the Xero account credential in n8n and try again.');\n  if (code === 429) return fail(429, 'Xero rate limit reached. Please wait a minute and try again.');\n  if (code === 404) return fail(501, NAMES[rt] + ' is not available: Xero returned not found for ' + ENDPOINTS[rt] + '. The feature may not be enabled for this organisation.');\n  return fail(502, 'Xero could not produce the ' + NAMES[rt] + ' report right now (status ' + code + '). Please try again later.');\n}\n\nconst num = (v) => { const n = Number(String(v === undefined || v === null ? '' : v).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };\nconst r2 = (n) => Math.round(n * 100) / 100;\nconst xeroDate = (v) => { const s = String(v || ''); const i = s.indexOf('/Date('); if (i >= 0) { const ms = parseInt(s.slice(i + 6), 10); return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : ''; } return s.slice(0, 10); };\nconst keyOf = (t, idx) => { const k = String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); return k || ('col_' + idx); };\n\nif (rt === 'trial_balance') {\n  const rep = ((first.body || {}).Reports || [])[0];\n  if (!rep || !Array.isArray(rep.Rows)) return fail(502, 'Xero returned an empty Trial Balance. The report was not produced.');\n  const header = rep.Rows.find(r => r.RowType === 'Header');\n  if (!header) return fail(502, 'Xero returned a Trial Balance without column headings. The report was not produced.');\n  const keys = header.Cells.map((c, i) => keyOf(c.Value, i));\n  const columns = [{ key: 'section', label: 'Section' }].concat(header.Cells.map((c, i) => ({ key: keys[i], label: String(c.Value || ('Column ' + (i + 1))) })));\n  const rows = [];\n  for (const sec of rep.Rows.filter(r => r.RowType === 'Section')) {\n    for (const r of (sec.Rows || [])) {\n      if (r.RowType !== 'Row' && r.RowType !== 'SummaryRow') continue;\n      const row = { section: r.RowType === 'SummaryRow' && !sec.Title ? 'Total' : (sec.Title || '') };\n      (r.Cells || []).forEach((c, i) => { row[keys[i] || ('col_' + i)] = c.Value === undefined ? '' : c.Value; });\n      rows.push(row);\n    }\n  }\n  if (!rows.length) return fail(404, 'Xero returned no Trial Balance lines as at ' + ed + '.');\n  return ok(columns, rows);\n}\n\nif (rt === 'tax') {\n  const reps = (first.body || {}).Reports || [];\n  const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };\n  const toIso = (s) => { const p = String(s || '').trim().split(/\\s+/); if (p.length < 3) return ''; const m = MON[p[1].slice(0, 3).toLowerCase()]; if (!m) return ''; return p[2] + '-' + String(m).padStart(2, '0') + '-' + String(p[0]).padStart(2, '0'); };\n  const rows = [];\n  for (const r of reps) {\n    const parts = String(r.ReportDate || '').split(' to ');\n    const from = toIso(parts[0]);\n    const to = toIso(parts[1] || parts[0]);\n    if (from && to && (to < sd || from > ed)) continue;\n    rows.push({ report_name: r.ReportName || '', report_type: r.ReportType || '', period: r.ReportDate || '', period_start: from, period_end: to, last_updated: xeroDate(r.UpdatedDateUTC) });\n  }\n  if (!rows.length) return fail(404, 'Xero has no published tax returns overlapping ' + sd + ' to ' + ed + '. Xero only exposes published GST/BAS returns through its API.');\n  return ok([{ key: 'report_name', label: 'Report' }, { key: 'report_type', label: 'Type' }, { key: 'period', label: 'Period' }, { key: 'period_start', label: 'From' }, { key: 'period_end', label: 'To' }, { key: 'last_updated', label: 'Last updated' }], rows);\n}\n\nif (rt === 'fixed_assets') {\n  const all = [];\n  items.forEach(i => ((i.body || {}).items || []).forEach(a => all.push(a)));\n  const rows = all.filter(a => !a.purchaseDate || String(a.purchaseDate).slice(0, 10) <= ed).map(a => ({\n    asset_number: a.assetNumber || '', asset_name: a.assetName || '', purchase_date: String(a.purchaseDate || '').slice(0, 10),\n    purchase_price: num(a.purchasePrice), book_value: num(a.accountingBookValue), status: a.assetStatus || ''\n  }));\n  if (!rows.length) return fail(404, 'Xero has no registered fixed assets purchased on or before ' + ed + '.');\n  return ok([{ key: 'asset_number', label: 'Asset no.' }, { key: 'asset_name', label: 'Asset' }, { key: 'purchase_date', label: 'Purchase date' }, { key: 'purchase_price', label: 'Purchase price (K)' }, { key: 'book_value', label: 'Current book value (K)' }, { key: 'status', label: 'Status' }], rows);\n}\n\n// general_ledger and journals both come from Xero Journals.\nconst journals = [];\nitems.forEach(i => ((i.body || {}).Journals || []).forEach(j => journals.push(j)));\nconst lastPage = (items[items.length - 1].body || {}).Journals || [];\nif (items.length >= 100 && lastPage.length >= 100) return fail(413, 'Xero has more journals than Claudia can read in one request (over 10,000). The report would be incomplete, so it was not produced.');\nconst lines = [];\nfor (const j of journals) {\n  const d = xeroDate(j.JournalDate);\n  if (!d || d < sd || d > ed) continue;\n  for (const l of (j.JournalLines || [])) {\n    const net = num(l.NetAmount) || 0;\n    lines.push({ date: d, journal_number: j.JournalNumber, source_type: j.SourceType || '', reference: j.Reference || '', account_code: l.AccountCode || '', account_name: l.AccountName || '', description: l.Description || '', debit: net > 0 ? r2(net) : 0, credit: net < 0 ? r2(-net) : 0, tax: r2(num(l.TaxAmount) || 0) });\n  }\n}\nif (!lines.length) return fail(404, 'Xero has no journals dated ' + sd + ' to ' + ed + '.');\nif (rt === 'journals') {\n  lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.journal_number - b.journal_number));\n  return ok([{ key: 'date', label: 'Date' }, { key: 'journal_number', label: 'Journal no.' }, { key: 'source_type', label: 'Source' }, { key: 'reference', label: 'Reference' }, { key: 'account_code', label: 'Account code' }, { key: 'account_name', label: 'Account' }, { key: 'description', label: 'Description' }, { key: 'debit', label: 'Debit (K)' }, { key: 'credit', label: 'Credit (K)' }, { key: 'tax', label: 'Tax (K)' }], lines);\n}\nlines.sort((a, b) => (a.account_code < b.account_code ? -1 : a.account_code > b.account_code ? 1 : (a.date < b.date ? -1 : a.date > b.date ? 1 : a.journal_number - b.journal_number)));\nconst bal = {};\nconst gl = lines.map(l => { bal[l.account_code] = r2((bal[l.account_code] || 0) + l.debit - l.credit); return { account_code: l.account_code, account_name: l.account_name, date: l.date, journal_number: l.journal_number, source_type: l.source_type, description: l.description || l.reference, debit: l.debit, credit: l.credit, movement_balance: bal[l.account_code] }; });\nreturn ok([{ key: 'account_code', label: 'Account code' }, { key: 'account_name', label: 'Account' }, { key: 'date', label: 'Date' }, { key: 'journal_number', label: 'Journal no.' }, { key: 'source_type', label: 'Source' }, { key: 'description', label: 'Description' }, { key: 'debit', label: 'Debit (K)' }, { key: 'credit', label: 'Credit (K)' }, { key: 'movement_balance', label: 'Period movement (K)' }], gl);"
+      }
+    },
+    {
+      "id": "0d546f6e-86b0-4049-bc91-e6e77245b3e3",
+      "name": "Fetch Xero Journals (read-only)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1024,
+        1360
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.xero.com/api.xro/2.0/Journals",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "offset",
+              "value": "0"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "3e301715-456b-4c47-90fa-a626b06d9b70"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "offset",
+                    "value": "={{ ((($response.body || {}).Journals || []).slice(-1)[0] || {}).JournalNumber || 0 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.statusCode !== 200 || ((($response.body || {}).Journals || []).length < 100) }}",
+              "limitPagesFetched": true,
+              "maxRequests": 100,
+              "requestInterval": 1000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "xeroOAuth2Api": {
+          "id": "skU1YEBs78E5efEl",
+          "name": "Xero account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5477c0f0-acdc-430c-88c9-a19633f39a26",
+      "name": "Fetch Fixed Assets (read-only)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1024,
+        1552
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.xero.com/assets.xro/1.0/Assets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "REGISTERED"
+            },
+            {
+              "name": "pageSize",
+              "value": "200"
+            },
+            {
+              "name": "page",
+              "value": "1"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "3e301715-456b-4c47-90fa-a626b06d9b70"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.statusCode !== 200 || !((($response.body || {}).items || []).length) || ((($response.body || {}).pagination || {}).page || 0) >= ((($response.body || {}).pagination || {}).pageCount || 0) }}",
+              "limitPagesFetched": true,
+              "maxRequests": 50,
+              "requestInterval": 1000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "xeroOAuth2Api": {
+          "id": "skU1YEBs78E5efEl",
+          "name": "Xero account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bffe21a7-0fdb-4648-a49c-5cb64b246f20",
+      "name": "Run Drive Files",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1248,
+        1824
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "6mgrpNwq2tTjhOZa",
+          "cachedResultName": "Claudia Drive Files (App)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "channel": "app",
+            "action": "={{ $json.drive_action }}",
+            "params_json": "={{ $json.params_json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "params_json",
+              "displayName": "params_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "83fbc228-6827-46b7-ac25-ac46e940ca56",
+      "name": "Run Tenant Statements",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1248,
+        2016
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "KY9pptH0iKCThfY0",
+          "cachedResultName": "Claudia Tenant Statements, Invoices and Receipts"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "action": "={{ $json.action }}",
+            "contact_query": "={{ $json.contact_query }}",
+            "invoice_number": "={{ $json.invoice_number }}",
+            "delivery": "={{ $json.delivery }}",
+            "want_pdf": "={{ $json.want_pdf }}",
+            "months": "={{ $json.months }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "contact_query",
+              "displayName": "contact_query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "delivery",
+              "displayName": "delivery",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "want_pdf",
+              "displayName": "want_pdf",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean"
+            },
+            {
+              "id": "months",
+              "displayName": "months",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "326cc6ae-10b2-48c3-90d6-255ccc1255a2",
+      "name": "Needs New Folder?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -320,
+        2352
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "nf1",
+              "leftValue": "={{ $json.folder_id }}",
+              "rightValue": "new",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "34f79538-cb09-40bb-ba45-1d9531a7b6b3",
+      "name": "Create Management Folder",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -96,
+        2176
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "6mgrpNwq2tTjhOZa",
+          "cachedResultName": "Tool – Drive – Manage Files"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "channel": "app",
+            "action": "create_folder",
+            "params_json": "={{ JSON.stringify({ parent_id: $json.parent_folder_id, name: $json.folder_name }) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "params_json",
+              "displayName": "params_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a77f458d-14c5-4858-9ba7-d7bbf0b2cfe9",
+      "name": "Prepare Management Upload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        2352
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c = $('Check Session').first().json;\nlet folderId = c.folder_id;\nlet folderName = c.folder_name || '';\nlet created = false;\nif ($('Create Management Folder').isExecuted) {\n  const r = $input.first().json || {};\n  if (r.ok !== true || !r.file || !r.file.id) {\n    const e = (r && r.error && r.error.code) ? r.error : { code: 'drive_error', message: 'The new folder could not be created, so the file was not uploaded.' };\n    return [{ json: { ready: false, ok: false, error: e } }];\n  }\n  folderId = r.file.id;\n  folderName = r.file.name || folderName;\n  created = true;\n}\nconst AL = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';\nlet rnd = '';\nfor (let i = 0; i < 6; i++) rnd += AL[Math.floor(Math.random() * AL.length)];\nconst docId = 'DOC-' + DateTime.now().setZone('Pacific/Port_Moresby').toFormat('yyyyMMdd') + '-' + rnd;\nreturn [{ json: {\n  ready: true, document_id: docId, requester_email: c.requester_email, requester_role: c.requester_role,\n  category: c.category, reporting_period: c.reporting_period || '', folder_id: folderId, folder_name: folderName, folder_created: created,\n  file_name: c.file_name, mime_type: c.mime_type, note: c.note || '',\n  upload_params_json: JSON.stringify({ parent_id: folderId, name: c.file_name, file_base64: c.file_base64, mime_type: c.mime_type })\n} }];"
+      }
+    },
+    {
+      "id": "23ff142e-f93a-49ad-9084-a6013d006192",
+      "name": "Folder Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        352,
+        2352
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fr1",
+              "leftValue": "={{ $json.ready }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "3e2583cb-7005-430a-9574-fb3add57d5c5",
+      "name": "Upload Management File",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        576,
+        2288
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "6mgrpNwq2tTjhOZa",
+          "cachedResultName": "Tool – Drive – Manage Files"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "channel": "app",
+            "action": "upload",
+            "params_json": "={{ $json.upload_params_json }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "params_json",
+              "displayName": "params_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "83e559b1-b552-410d-b17c-7209ab3a8d4f",
+      "name": "File Uploaded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        2288
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fu1",
+              "leftValue": "={{ $json.ok === true && !!($json.file && $json.file.id) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "cb48bfac-08c4-4f10-ab3d-1e08c6493a83",
+      "name": "Save Management File Record",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1024,
+        2208
+      ],
+      "parameters": {
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "MzLth9BYZaKRX2PY",
+          "cachedResultName": "Claudia Documents"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "document_id": "={{ $('Prepare Management Upload').first().json.document_id }}",
+            "uploader_email": "={{ $('Prepare Management Upload').first().json.requester_email }}",
+            "uploader_role": "={{ $('Prepare Management Upload').first().json.requester_role }}",
+            "file_name": "={{ $json.file.name }}",
+            "mime_type": "={{ $json.file.mime_type }}",
+            "size_bytes": "={{ $json.file.size_bytes || 0 }}",
+            "drive_file_id": "={{ $json.file.id }}",
+            "drive_link": "={{ $json.file.link }}",
+            "doc_type": "={{ 'management_file:' + $('Prepare Management Upload').first().json.category }}",
+            "extracted_json": "={{ JSON.stringify({ category: $('Prepare Management Upload').first().json.category, reporting_period: $('Prepare Management Upload').first().json.reporting_period || null, folder_id: $('Prepare Management Upload').first().json.folder_id, folder_name: $('Prepare Management Upload').first().json.folder_name, folder_created: $('Prepare Management Upload').first().json.folder_created }) }}",
+            "status": "filed",
+            "linked_ref": "={{ $('Prepare Management Upload').first().json.folder_id }}",
+            "note": "={{ $('Prepare Management Upload').first().json.note }}",
+            "uploaded_at": "={{ $now.setZone(\"Pacific/Port_Moresby\").toISO() }}",
+            "processed_at": "={{ $now.setZone(\"Pacific/Port_Moresby\").toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": true
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2f81d0cb-4db4-42c6-9924-68eb7a71c714",
+      "name": "Format Management Upload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        2208
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const pr = $('Prepare Management Upload').first().json;\nconst up = $('Upload Management File').first().json;\nconst saved = $input.first().json || {};\nconst out = {\n  ok: true, action: 'management_file_upload', message: pr.folder_created ? 'Folder created and file uploaded.' : 'File uploaded.',\n  document_id: pr.document_id, category: pr.category, reporting_period: pr.reporting_period || null,\n  folder_id: pr.folder_id, folder_name: pr.folder_name, folder_created: pr.folder_created,\n  file: up.file\n};\nif (!saved.id) out.record_warning = 'The file is in Google Drive, but its record could not be saved in Claudia Documents.';\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "f4edee00-d583-4ee3-b244-c2ed978a82f5",
+      "name": "List All Drive Folders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1024,
+        2624
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "(mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and trashed = false"
+            },
+            {
+              "name": "fields",
+              "value": "nextPageToken, files(id, name, mimeType, parents, ownedByMe, shortcutDetails(targetId, targetMimeType))"
+            },
+            {
+              "name": "pageSize",
+              "value": "1000"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000,
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 20
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9edb95a4-3f4d-44cb-abcd-d8352b2dff37",
+      "name": "Build Folder Tree",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        2624
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const ROOT_ID = '0ADQBdY3EHQBsUk9PVA';\nconst items = $input.all().map(i => i.json || {});\nif (items.some(j => j.error) && !items.some(j => Array.isArray(j.files))) {\n  return [{ json: { ok: false, error: { code: 'drive_unavailable', message: 'Could not read the Google Drive folders right now. Please try again shortly.' } } }];\n}\nconst FOLDER = 'application/vnd.google-apps.folder';\nconst byId = {};\nconst shortcuts = [];\nfor (const j of items) for (const f of (j.files || [])) {\n  if (!f || !f.id) continue;\n  if (f.mimeType === FOLDER) byId[f.id] = f;\n  else if (f.shortcutDetails && f.shortcutDetails.targetMimeType === FOLDER) shortcuts.push(f);\n}\nconst cache = {};\nconst trail = (id, seen) => {\n  if (cache[id]) return cache[id];\n  const f = byId[id];\n  const parent = (f.parents || [])[0] || '';\n  let names;\n  if (parent && byId[parent] && !seen[parent]) { seen[parent] = true; names = trail(parent, seen).concat([f.name]); }\n  else names = [(parent === ROOT_ID || f.ownedByMe) ? 'My Drive' : 'Shared with me', f.name];\n  cache[id] = names;\n  return names;\n};\nconst HIDE_NAMES = ['claudia test'];\nconst norm = s => String(s || '').trim().toLowerCase();\nconst folders = [];\nfor (const id of Object.keys(byId)) {\n  const names = trail(id, { [id]: true });\n  if (names.some(p => HIDE_NAMES.includes(norm(p)))) continue;\n  const parent = (byId[id].parents || [])[0] || '';\n  folders.push({ id: id, name: String(byId[id].name || '').trim(), path: names.join(' › '), depth: names.length - 2, parent_id: byId[parent] ? parent : null, top_level: names[0], shared: names[0] === 'Shared with me', is_shortcut: false });\n}\nfor (const sc of shortcuts) {\n  const target = sc.shortcutDetails.targetId;\n  if (!target) continue;\n  const parent = (sc.parents || [])[0] || '';\n  const base = (parent && byId[parent]) ? trail(parent, { [parent]: true }) : ['My Drive'];\n  const names = base.concat([sc.name]);\n  if (names.some(p => HIDE_NAMES.includes(norm(p)))) continue;\n  folders.push({ id: target, name: String(sc.name || '').trim(), path: names.join(' › ') + ' (link)', depth: names.length - 2, parent_id: byId[parent] ? parent : null, top_level: names[0], shared: false, is_shortcut: true });\n}\nconst useful = folders;\nuseful.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.path.toLowerCase().localeCompare(b.path.toLowerCase()));\nreturn [{ json: { ok: true, action: 'management_folders', count: useful.length, total_folders: folders.length, root_id: ROOT_ID, folders: useful } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Claudia API Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Look Up Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look Up Session": {
+      "main": [
+        [
+          {
+            "node": "Check Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Session": {
+      "main": [
+        [
+          {
+            "node": "Route Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Action": {
+      "main": [
+        [
+          {
+            "node": "Run Rental Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run Maintenance Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List Uploaded Documents",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Account Balance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Choose Xero Source",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run Drive Files",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run Tenant Statements",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs New Folder?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List All Drive Folders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Rental Report": {
+      "main": [
+        [
+          {
+            "node": "Needs Expenses or Balance Sheet?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Expenses or Balance Sheet?": {
+      "main": [
+        [
+          {
+            "node": "Run Financial Statements Pack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Assemble Rental Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Financial Statements Pack": {
+      "main": [
+        [
+          {
+            "node": "Assemble Rental Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Rental Report": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Response": {
+      "main": [
+        [
+          {
+            "node": "Send Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Maintenance Request": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Uploaded Documents": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Notifications": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Account Balance": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose Xero Source": {
+      "main": [
+        [
+          {
+            "node": "Fetch Xero Report (read-only)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Xero Journals (read-only)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Fixed Assets (read-only)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Xero Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Xero Report (read-only)": {
+      "main": [
+        [
+          {
+            "node": "Format Xero Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Xero Report": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Xero Journals (read-only)": {
+      "main": [
+        [
+          {
+            "node": "Format Xero Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Fixed Assets (read-only)": {
+      "main": [
+        [
+          {
+            "node": "Format Xero Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Drive Files": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Tenant Statements": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs New Folder?": {
+      "main": [
+        [
+          {
+            "node": "Create Management Folder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Management Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Management Folder": {
+      "main": [
+        [
+          {
+            "node": "Prepare Management Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Management Upload": {
+      "main": [
+        [
+          {
+            "node": "Folder Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Folder Ready?": {
+      "main": [
+        [
+          {
+            "node": "Upload Management File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Management File": {
+      "main": [
+        [
+          {
+            "node": "File Uploaded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "File Uploaded?": {
+      "main": [
+        [
+          {
+            "node": "Save Management File Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Management File Record": {
+      "main": [
+        [
+          {
+            "node": "Format Management Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Management Upload": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List All Drive Folders": {
+      "main": [
+        [
+          {
+            "node": "Build Folder Tree",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Folder Tree": {
+      "main": [
+        [
+          {
+            "node": "Build Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 1,
+  "meta": null
+}

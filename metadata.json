@@ -1,0 +1,10 @@
+{
+  "name": "MyBUK",
+  "description": "An intelligent business assistant that can answer questions, manage approved business workflows, and access connected services through n8n.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

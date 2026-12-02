@@ -1,0 +1,255 @@
+{
+  "name": "One-off: Sync Xero HUB contacts → Tenants",
+  "nodes": [
+    {
+      "id": "05af22e1-6059-4794-b0e0-b7dd35d17312",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "74acb4bf-dccf-4c2b-aeb8-e14a9c466cb7",
+      "name": "Get Xero Contacts",
+      "type": "n8n-nodes-base.xero",
+      "typeVersion": 1,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "contact",
+        "operation": "getAll",
+        "organizationId": "3e301715-456b-4c47-90fa-a626b06d9b70",
+        "returnAll": true,
+        "options": {
+          "includeArchived": true
+        }
+      },
+      "credentials": {
+        "xeroOAuth2Api": {
+          "id": "skU1YEBs78E5efEl",
+          "name": "Xero account"
+        }
+      }
+    },
+    {
+      "id": "0b5935a7-3ec6-48d4-abdd-ac96263dcfb9",
+      "name": "Get Issued Sales Invoices",
+      "type": "n8n-nodes-base.xero",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "getAll",
+        "organizationId": "3e301715-456b-4c47-90fa-a626b06d9b70",
+        "returnAll": true,
+        "options": {
+          "where": "Type==\"ACCREC\" AND (Status==\"AUTHORISED\" OR Status==\"PAID\")"
+        }
+      },
+      "credentials": {
+        "xeroOAuth2Api": {
+          "id": "skU1YEBs78E5efEl",
+          "name": "Xero account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "7974b1ab-df49-42f0-87ff-222e70688bb7",
+      "name": "Build Tenant List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const HUBS = ['HUB 1', 'HUB 2', 'HUB 3'];\nconst contacts = {};\nfor (const c of $('Get Xero Contacts').all()) {\n  if (c.json.ContactID) contacts[c.json.ContactID] = c.json;\n}\nconst lastInvoice = {};\nfor (const inv of $input.all()) {\n  const j = inv.json;\n  const id = j.Contact && j.Contact.ContactID;\n  if (!id) continue;\n  const d = String(j.DateString || '').slice(0, 10);\n  if (!d) continue;\n  if (!lastInvoice[id] || d > lastInvoice[id]) lastInvoice[id] = d;\n}\nconst ids = new Set(Object.keys(lastInvoice));\nfor (const c of Object.values(contacts)) {\n  const inHub = (c.ContactGroups || []).some(g => HUBS.includes(String(g.Name || '').trim().toUpperCase()));\n  if (inHub) ids.add(c.ContactID);\n}\nconst out = [];\nfor (const id of ids) {\n  const c = contacts[id] || {};\n  out.push({ json: {\n    contact_id: id,\n    contact_name: c.Name || '',\n    email_address: c.EmailAddress || '',\n    status: String(c.ContactStatus || '').toLowerCase(),\n    last_invoice_date: lastInvoice[id] || null,\n  } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "b9b87259-1465-4e19-8130-fc8bef6c59a3",
+      "name": "Upsert Tenant",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "oZ1CVuHJkxYXv276",
+          "cachedResultName": "Tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "contact_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.contact_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "contact_id": "={{ $json.contact_id }}",
+            "contact_name": "={{ $json.contact_name }}",
+            "email_address": "={{ $json.email_address }}",
+            "status": "={{ $json.status }}",
+            "last_invoice_date": "={{ $json.last_invoice_date }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "contact_id",
+              "displayName": "contact_id",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "contact_name",
+              "displayName": "contact_name",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "email_address",
+              "displayName": "email_address",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "type": "string",
+              "display": true,
+              "required": false
+            },
+            {
+              "id": "last_invoice_date",
+              "displayName": "last_invoice_date",
+              "type": "dateTime",
+              "display": true,
+              "required": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e3ac1a23-f9fd-4bd6-87b4-51aa666b8bab",
+      "name": "Remove Archived Tenants",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "deleteRows",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "oZ1CVuHJkxYXv276",
+          "cachedResultName": "Tenants"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "archived"
+            }
+          ]
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Get Xero Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Xero Contacts": {
+      "main": [
+        [
+          {
+            "node": "Get Issued Sales Invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Issued Sales Invoices": {
+      "main": [
+        [
+          {
+            "node": "Build Tenant List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Tenant List": {
+      "main": [
+        [
+          {
+            "node": "Upsert Tenant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Tenant": {
+      "main": [
+        [
+          {
+            "node": "Remove Archived Tenants",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 0,
+  "meta": null
+}

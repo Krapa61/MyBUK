@@ -1,0 +1,2405 @@
+{
+  "name": "App – Notifications",
+  "nodes": [
+    {
+      "id": "e23f7fbe-bcbc-46aa-8915-84c474420b3c",
+      "name": "When Called by App API",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        384
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "requester_email",
+              "type": "string"
+            },
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "document_id",
+              "type": "string"
+            },
+            {
+              "name": "request_id",
+              "type": "string"
+            },
+            {
+              "name": "invoice_number",
+              "type": "string"
+            },
+            {
+              "name": "amount",
+              "type": "number"
+            },
+            {
+              "name": "payment_date",
+              "type": "string"
+            },
+            {
+              "name": "paid_to",
+              "type": "string"
+            },
+            {
+              "name": "receipt_by",
+              "type": "string"
+            },
+            {
+              "name": "confirmation_id",
+              "type": "string"
+            },
+            {
+              "name": "note",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d78a0a20-1ef5-490f-b780-79a3b10f62e9",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        544
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const OWNERS = ['cpiokole@gmail.com', 'krapawid61@gmail.com', 'kennethrapa61@gmail.com', 'propertymanager@ctgroup21.com', 'tenantrelations@ctgroup21.com'];\nconst tz = 'Pacific/Port_Moresby';\nconst j = $input.first().json || {};\nconst s = (x) => (x === null || x === undefined ? '' : String(x)).trim();\nconst email = s(j.requester_email).toLowerCase();\nconst action = s(j.action).toLowerCase();\nconst fail = (code, message) => [{ json: { route: 'reply', ok: false, action: action, error: { code: code, message: message } } }];\nif (!email) return fail('invalid_request', 'requester_email is required.');\nif (!OWNERS.includes(email)) return fail('forbidden', 'Only CT HUB owners and finance staff can see notifications and confirm payments.');\nconst base = { requester_email: email, action: action };\nif (action === 'list') return [{ json: Object.assign({ route: 'list' }, base) }];\nif (action === 'payment_send_receipt') {\n  const cid0 = s(j.confirmation_id).toUpperCase();\n  if (!/^PAY-[0-9]{8}-[A-Z0-9]{6}$/.test(cid0)) return fail('invalid_request', 'confirmation_id must look like PAY-YYYYMMDD-XXXXXX.');\n  return [{ json: Object.assign({ route: 'send_receipt' }, base, { confirmation_id: cid0 }) }];\n}\nif (action === 'payment_cancel') {\n  const cid = s(j.confirmation_id).toUpperCase();\n  if (!/^PAY-[0-9]{8}-[A-Z0-9]{6}$/.test(cid)) return fail('invalid_request', 'confirmation_id must look like PAY-YYYYMMDD-XXXXXX.');\n  return [{ json: Object.assign({ route: 'cancel' }, base, { confirmation_id: cid }) }];\n}\nif (!['payment_prepare', 'payment_confirm', 'payment_reject'].includes(action)) {\n  return fail('invalid_request', 'action must be list, payment_prepare, payment_confirm, payment_send_receipt, payment_cancel or payment_reject.');\n}\nconst docId = s(j.document_id).toUpperCase();\nconst reqId = s(j.request_id).toUpperCase();\nlet source = 'document';\nif (/^DOC-[0-9]{8}-[A-Z0-9]{6}$/.test(docId)) source = 'document';\nelse if (/^MR-[0-9]{8}-[A-Z0-9]{6}$/.test(reqId)) source = 'request';\nelse return fail('invalid_request', 'Give document_id (DOC-YYYYMMDD-XXXXXX) or request_id (MR-YYYYMMDD-XXXXXX).');\nconst out = Object.assign({ route: 'document' }, base, { source: source, document_id: source === 'document' ? docId : '', request_id: source === 'request' ? reqId : '', note: s(j.note).slice(0, 500) });\nif (action === 'payment_prepare') {\n  // Amount, invoice and date come from what Claudia captured from the receipt (Check Document).\n  // Values sent here are only a fallback when nothing could be captured.\n  const inv = s(j.invoice_number).toUpperCase().replace(/\\s+/g, '');\n  const amount = Math.round((Number(j.amount) || 0) * 100) / 100;\n  const date = s(j.payment_date);\n  if (date && !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)) return fail('invalid_request', 'payment_date must be YYYY-MM-DD.');\n  const paidTo = s(j.paid_to).toUpperCase();\n  if (!['BSP', 'KINA', 'TISA', 'CASH'].includes(paidTo)) return fail('invalid_request', 'paid_to must be BSP, KINA, TISA or CASH.');\n  Object.assign(out, {\n    manual_invoice: inv, manual_amount: amount > 0 ? amount : 0, manual_date: date, paid_to: paidTo,\n    bank_account: paidTo === 'CASH' ? 'Cash Account' : 'CT Stationery Limited',\n  });\n}\nif (action === 'payment_confirm') {\n  const cid = s(j.confirmation_id).toUpperCase();\n  if (!/^PAY-[0-9]{8}-[A-Z0-9]{6}$/.test(cid)) return fail('invalid_request', 'confirmation_id must look like PAY-YYYYMMDD-XXXXXX.');\n  const RB = { xero: 'claudia', claudia: 'claudia', now: 'claudia', later: 'later', admin: 'later', manual: 'later' };\n  const rb = RB[s(j.receipt_by).toLowerCase()];\n  if (!rb) return fail('invalid_request', 'receipt_by must be \"xero\" (send the receipt now) or \"later\".');\n  Object.assign(out, { confirmation_id: cid, receipt_by: rb });\n}\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "4ba471b2-2959-4ce9-a975-97a59c101cfc",
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        496,
+        512
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "list",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "List"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "document",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Document"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "cancel",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Cancel"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Reply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "send_receipt",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Send receipt"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9f7cedbc-bd52-46bc-9baa-301034c34e79",
+      "name": "Get Payment Proofs",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        800
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "MzLth9BYZaKRX2PY",
+          "cachedResultName": "Claudia Documents"
+        },
+        "matchType": "anyCondition",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "awaiting_management"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "recorded"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "rejected"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a95ea861-1b9c-4a56-a728-c1f10b8a1c3c",
+      "name": "Get Open Job Requests",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1024,
+        800
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f45c8938-7e44-4d0e-bfa9-1aca924d45c1",
+      "name": "Get Recorded Payments",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1248,
+        992
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wrBJ87BHkqQV6OFU",
+          "cachedResultName": "Claudia Payment Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "recorded"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e62c9d2b-4838-45dd-a74c-2d191102db8d",
+      "name": "Build Notifications",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        800
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allProofs = $('Get Payment Proofs').all().map((i) => i.json || {}).filter((r) => r.document_id && String(r.uploader_role || '') === 'tenant');\nconst proofs = allProofs.filter((r) => String(r.status || '') === 'awaiting_management');\nconst CLOSED = ['completed', 'cancelled', 'closed', 'done'];\nconst allJobs = $('Get Open Job Requests').all().map((i) => i.json || {}).filter((r) => r.issue || r.request_id);\nconst jobs = allJobs.filter((r) => !CLOSED.includes(String(r.status || 'open').trim().toLowerCase()));\nconst iso = (v) => { if (!v) return ''; const d = new Date(v); return isNaN(d.getTime()) ? String(v) : d.toISOString(); };\nconst PAY_RE = /(payment|paid|pay\\b|receipt|remittance|deposit|transfer|electricity bill|power bill|easipay|rent\\b|rental payment|invoice)/i;\nconst kindOf = (t) => { const x = String(t || ''); if (/(electric|power|easipay|meter|kwh)/i.test(x)) return 'electricity'; if (/(rent|rental|lease)/i.test(x)) return 'rent'; return 'other'; };\nconst amountOf = (t) => { const m = String(t || '').replace(/,/g, '').match(/(?:K|PGK)\\s?([0-9]+(?:\\.[0-9]{1,2})?)/i); return m ? Number(m[1]) : null; };\nconst invOf = (t) => { const m = String(t || '').toUpperCase().match(/INV-?[0-9]{1,10}/); return m ? m[0].replace(/^INV-?/, 'INV-') : ''; };\nconst list = [];\nfor (const r of proofs) {\n  const text = (r.note || '') + ' ' + (r.file_name || '') + ' ' + (r.linked_ref || '');\n  let ex = {}; try { ex = r.extracted_json ? JSON.parse(r.extracted_json) : {}; } catch (err) { ex = {}; }\n  list.push({\n    id: r.document_id, section: 'payments', type: 'payment_proof', source: 'document', payment_kind: kindOf(text),\n    title: 'Payment proof from ' + (r.uploader_email || 'tenant'),\n    detail: r.note || r.file_name || '',\n    created_at: iso(r.uploaded_at || r.createdAt), status: r.status || 'awaiting_management',\n    document_id: r.document_id, request_id: '', file_name: r.file_name || '', drive_link: r.drive_link || '',\n    tenant_email: r.uploader_email || '', contact_name: '', suggested_invoice: invOf(r.linked_ref) || invOf(text) || ((ex.invoice_numbers || [])[0] || ''), suggested_amount: (Number(ex.amount) > 0 ? Number(ex.amount) : amountOf(text)), amount_source: (Number(ex.amount) > 0 ? (ex.amount_source || 'receipt') : (amountOf(text) ? 'tenant_note' : 'none')), note: r.note || '',\n  });\n}\nfor (const r of jobs) {\n  const rid = r.request_id || ('row-' + r.id);\n  const isPay = PAY_RE.test(r.issue || '');\n  const base = {\n    id: rid, request_id: r.request_id || '', document_id: '', source: 'request',\n    detail: r.issue || '', created_at: iso(r.timestamp || r.createdAt || r.date), status: String(r.status || 'open').toLowerCase(),\n    tenant_email: r.email_address || '', contact_name: r.contact_name || '', photo_document_id: r.photo_document_id || '', note: r.note || '',\n  };\n  if (isPay) list.push(Object.assign(base, { section: 'payments', type: 'payment_request', payment_kind: kindOf(r.issue), title: 'Payment from ' + (r.contact_name || r.email_address || 'tenant'), suggested_invoice: invOf(r.issue), suggested_amount: amountOf(r.issue), can_record: !!r.request_id }));\n  else list.push(Object.assign(base, { section: 'works_orders', type: 'job_request', title: 'Job request from ' + (r.contact_name || r.email_address || 'tenant'), location: r.location || '', priority: r.priority || 'normal' }));\n}\nlist.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));\nconst toSend = $input.all().map((i) => i.json || {}).filter((r) => r.confirmation_id && String(r.status || '') === 'recorded' && !r.receipt_sent_at).map((r) => ({ id: r.confirmation_id, section: 'receipts_to_send', type: 'receipt_to_send', confirmation_id: r.confirmation_id, invoice_number: r.invoice_number || '', contact_name: r.contact_name || '', amount: Number(r.amount) || 0, currency: r.currency || 'PGK', payment_date: r.payment_date || '', bank_account: r.bank_account_name || '', recorded_at: r.recorded_at || '', title: 'Receipt to send: ' + (r.contact_name || '') + ' ' + (r.invoice_number || '') })).sort((a, b) => String(b.recorded_at).localeCompare(String(a.recorded_at)));\nconst payments = list.filter((n) => n.section === 'payments');\nconst works = list.filter((n) => n.section === 'works_orders');\nconst history = [];\nfor (const r of allProofs.filter((x) => ['recorded', 'rejected'].includes(String(x.status || '')))) {\n  const rej = String(r.status) === 'rejected';\n  history.push({ id: r.document_id, section: 'payment_history', type: 'payment_proof', source: 'document', document_id: r.document_id, request_id: '', outcome: rej ? 'rejected' : 'recorded', status_color: rej ? 'red' : 'green', title: 'Payment proof from ' + (r.uploader_email || 'tenant'), detail: r.note || r.file_name || '', tenant_email: r.uploader_email || '', contact_name: '', reference: r.linked_ref || '', drive_link: r.drive_link || '', created_at: iso(r.uploaded_at || r.createdAt), closed_at: iso(r.processed_at || r.updatedAt) });\n}\nfor (const r of allJobs.filter((x) => CLOSED.includes(String(x.status || '').trim().toLowerCase()) && PAY_RE.test(x.issue || ''))) {\n  const st = String(r.status || '').toLowerCase();\n  const rej = st === 'cancelled' || /rejected/i.test(r.note || '');\n  history.push({ id: r.request_id || ('row-' + r.id), section: 'payment_history', type: 'payment_request', source: 'request', document_id: '', request_id: r.request_id || '', outcome: rej ? 'rejected' : 'recorded', status_color: rej ? 'red' : 'green', payment_kind: kindOf(r.issue), title: 'Payment from ' + (r.contact_name || r.email_address || 'tenant'), detail: r.issue || '', tenant_email: r.email_address || '', contact_name: r.contact_name || '', reference: r.note || '', created_at: iso(r.timestamp || r.createdAt || r.date), closed_at: iso(r.updated_at || r.updatedAt) });\n}\nhistory.sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)));\nreturn [{ json: { ok: true, action: 'list', payment_history_count: history.length, payment_history: history.slice(0, 100), count: list.length, payment_count: payments.length, works_order_count: works.length, receipts_to_send_count: toSend.length, receipts_to_send: toSend.slice(0, 100), payment_proofs: payments.length, job_requests: works.length, payments: payments.slice(0, 100), works_orders: works.slice(0, 100), notifications: list.slice(0, 100) } }];"
+      }
+    },
+    {
+      "id": "37c31f81-c53a-4055-ae06-c512db7a1c44",
+      "name": "Find Document",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        640
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "MzLth9BYZaKRX2PY",
+          "cachedResultName": "Claudia Documents"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "document_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.document_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ce87a1d0-494a-4e5a-9409-1a76a7aeba1e",
+      "name": "Get Payment Request",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1024,
+        832
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Validate Request').first().json.request_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e26b6fa4-5db7-4b22-873e-4cd72cef183e",
+      "name": "Check Document",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        640
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate Request').first().json;\nconst d = $('Find Document').first().json || {};\nconst fail = (code, message) => [{ json: { next: 'reply', ok: false, action: v.action, error: { code: code, message: message } } }];\nconst next0 = { payment_prepare: 'prepare', payment_confirm: 'confirm', payment_reject: 'reject' }[v.action];\nconst MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };\nconst toIso = (t) => { const x = String(t || '').trim(); if (!x) return ''; if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(x)) return x; const m = x.match(/^([0-9]{1,2})[\\/\\-. ]+([0-9]{1,2}|[A-Za-z]{3,})[A-Za-z]*[\\/\\-. ,]+([0-9]{2,4})$/); if (!m) return ''; const mo = /^[0-9]+$/.test(m[2]) ? Number(m[2]) : MON[m[2].slice(0, 3).toLowerCase()]; let y = Number(m[3]); if (y < 100) y += 2000; const dd = Number(m[1]); if (!mo || mo > 12 || dd < 1 || dd > 31) return ''; return y + '-' + String(mo).padStart(2, '0') + '-' + String(dd).padStart(2, '0'); };\nconst amountOf = (t) => { const m = String(t || '').replace(/,/g, '').match(/(?:K|PGK)\\s?([0-9]+(?:\\.[0-9]{1,2})?)/i); return m ? Number(m[1]) : 0; };\nconst invOf = (t) => { const m = String(t || '').toUpperCase().match(/INV-?[0-9]{1,10}/); return m ? m[0].replace(/^INV-?/, 'INV-') : ''; };\nconst fill = (cap) => {\n  if (v.action !== 'payment_prepare') return {};\n  const amount = cap.amount > 0 ? Math.round(cap.amount * 100) / 100 : (v.manual_amount || 0);\n  const inv = cap.invoice || v.manual_invoice || '';\n  const date = cap.date || v.manual_date || DateTime.now().setZone('Pacific/Port_Moresby').toFormat('yyyy-MM-dd');\n  return { amount: amount, invoice_number: inv, payment_date: date, reference: v.paid_to + ' - ' + inv, amount_source: cap.amount > 0 ? cap.source : (v.manual_amount > 0 ? 'entered' : 'none') };\n};\nconst needCheck = (f) => {\n  if (v.action !== 'payment_prepare') return null;\n  if (!(f.amount > 0)) return fail('needs_amount', 'Claudia could not read the paid amount from this receipt. Please enter the amount once.');\n  if (!f.invoice_number) return fail('needs_invoice', 'Claudia could not find the invoice number for this payment. Please choose the invoice.');\n  return null;\n};\nif (v.source === 'request') {\n  const rq = $('Get Payment Request').all().map((i) => i.json || {}).find((r) => String(r.request_id || '').toUpperCase() === v.request_id);\n  if (!rq) return fail('not_found', 'Payment request ' + v.request_id + ' was not found.');\n  const rs = String(rq.status || '').toLowerCase();\n  if (rs === 'completed' || rs === 'cancelled') return fail('validation_failed', 'This payment request is already closed (' + rs + ').');\n  const f0 = fill({ amount: amountOf(rq.issue), invoice: invOf(rq.issue), date: '', source: 'request_text' });\n  const bad0 = needCheck(f0); if (bad0) return bad0;\n  return [{ json: Object.assign({}, v, f0, { next: next0, doc_status: rs, tenant_email: rq.email_address || '', contact_name: rq.contact_name || '', detail: rq.issue || '', file_name: '' }) }];\n}\nif (!d.document_id) return fail('not_found', 'Document ' + v.document_id + ' was not found.');\nconst st = String(d.status || '');\nif (st === 'recorded') return fail('validation_failed', 'This payment proof has already been recorded (' + (d.linked_ref || '') + ').');\nif (st === 'rejected') return fail('validation_failed', 'This payment proof was already rejected.');\nconst next = { payment_prepare: 'prepare', payment_confirm: 'confirm', payment_reject: 'reject' }[v.action];\nlet ex = {}; try { ex = d.extracted_json ? JSON.parse(d.extracted_json) : {}; } catch (e) { ex = {}; }\nconst exAmt = Number(ex.amount) > 0 ? Number(ex.amount) : amountOf(d.note);\nconst f1 = fill({ amount: exAmt, invoice: invOf(d.linked_ref) || ((ex.invoice_numbers || [])[0] || '') || invOf(d.note), date: toIso(ex.payment_date_text), source: Number(ex.amount) > 0 ? (ex.amount_source || 'receipt') : 'tenant_note' });\nconst bad1 = needCheck(f1); if (bad1) return bad1;\nreturn [{ json: Object.assign({}, v, f1, { next: next, doc_status: st, tenant_email: d.uploader_email || '', contact_name: '', detail: d.note || d.file_name || '', file_name: d.file_name || '' }) }];"
+      }
+    },
+    {
+      "id": "5d6ea625-0d47-4cc6-b89a-d19541508ee2",
+      "name": "Route Document Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1248,
+        608
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "prepare",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Prepare"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "confirm",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Confirm"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "reject",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Reject"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next }}",
+                    "rightValue": "reply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Reply"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "34773121-2e9f-49fc-b233-321c173bfa9b",
+      "name": "Find Recorded Payment",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1104,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wrBJ87BHkqQV6OFU",
+          "cachedResultName": "Claudia Payment Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "invoice_number",
+              "condition": "eq",
+              "keyValue": "={{ $json.invoice_number || \"__none__\" }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "recorded"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "7e12ad6e-bbd9-402c-bc22-655c8fff76fc",
+      "name": "Check Already Recorded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Check Document').first().json;\nconst rows = $input.all().map((i) => i.json || {}).filter((r) => r.confirmation_id && String(r.status || '') === 'recorded');\nconst amt = Number(v.amount) || 0;\nconst hit = rows.find((r) => String(r.invoice_number || '').toUpperCase() === String(v.invoice_number || '').toUpperCase() && Math.abs((Number(r.amount) || 0) - amt) < 0.005);\nif (!hit) return [{ json: Object.assign({}, v, { already_recorded: false }) }];\nreturn [{ json: Object.assign({}, v, { already_recorded: true, confirmation_id: hit.confirmation_id, xero_payment_id: hit.xero_payment_id || '', recorded_at: hit.recorded_at || '', receipt_sent_at: hit.receipt_sent_at || '', contact_name: hit.contact_name || '' }) }];"
+      }
+    },
+    {
+      "id": "39e8801b-8c48-47ab-94d1-bb91e0cd0d2a",
+      "name": "Already Recorded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1776,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.already_recorded === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "0c0f694a-0d6b-4197-8cf9-0bb86e294a64",
+      "name": "Close Proof (Already Recorded)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2000,
+        224
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "MzLth9BYZaKRX2PY",
+          "cachedResultName": "Claudia Documents"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "document_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Check Already Recorded').first().json.document_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "recorded",
+            "linked_ref": "={{ $('Check Already Recorded').first().json.confirmation_id || ('Already paid in Xero ' + ($('Check Already Recorded').first().json.invoice_number || '')) }}",
+            "processed_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "linked_ref",
+              "displayName": "linked_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e4beeb81-5e9a-41bb-8a6c-e90dd560ebbb",
+      "name": "Close Request (Already Recorded)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2224,
+        224
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Check Already Recorded').first().json.request_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "completed",
+            "note": "={{ 'Payment already recorded in Xero: ' + ($('Check Already Recorded').first().json.confirmation_id || ($('Check Already Recorded').first().json.invoice_number + ' already paid')) }}",
+            "updated_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "988693f6-19c6-4b43-9684-22b215682e32",
+      "name": "Already Recorded Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2448,
+        224
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Check Already Recorded').first().json;\nconst sent = !!v.receipt_sent_at;\nconst k = 'K' + Number(v.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\nconst message = sent ? 'Payment updated in Xero and receipt sent.' : 'Payment updated in Xero. Receipt pending - it is waiting under Receipts to send.';\nreturn [{ json: { ok: true, action: 'payment_prepare', already_recorded: true, needs_receipt_choice: false, status_color: 'green', move_to: 'history', document_id: v.document_id || '', request_id: v.request_id || '', confirmation_id: v.confirmation_id, xero_payment_id: v.xero_payment_id || '', invoice_number: v.invoice_number, amount: v.amount, recorded_at: v.recorded_at || '', receipt_status: sent ? 'sent' : 'pending', receipt_sent_at: v.receipt_sent_at || '', summary: message + ' (' + k + ' on ' + v.invoice_number + ', ' + v.confirmation_id + ')', message: message } }];"
+      }
+    },
+    {
+      "id": "6ca13589-4bf7-4bf4-8158-210fcc6bf1e8",
+      "name": "Prepare Payment",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1776,
+        512
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "h30WeyHkZvrwFuDI",
+          "cachedResultName": "Claudia Xero Payment Recording"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "action": "prepare",
+            "invoice_number": "={{ $json.invoice_number }}",
+            "amount": "={{ $json.amount }}",
+            "payment_date": "={{ $json.payment_date }}",
+            "bank_account": "={{ $json.bank_account }}",
+            "reference": "={{ $json.reference }}",
+            "confirmation_id": "",
+            "confirmation_text": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "payment_date",
+              "displayName": "payment_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "bank_account",
+              "displayName": "bank_account",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "reference",
+              "displayName": "reference",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_id",
+              "displayName": "confirmation_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_text",
+              "displayName": "confirmation_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8461e33a-a246-49ac-86d5-79b7a1723e62",
+      "name": "Prepare Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        512
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Check Document').first().json;\nconst r = $input.first().json || {};\nif (r.ok !== true) {\n  const er = r.error || {};\n  const em = String(er.message || '');\n  const isPaid = /\\bis PAID\\b/i.test(em) || /has no balance due/i.test(em);\n  const recordedInXero = isPaid || (er.code === 'duplicate' && /already (shows a payment|recorded)/i.test(em));\n  if (recordedInXero) {\n    const msg = isPaid ? 'Invoice ' + v.invoice_number + ' is already fully paid in Xero. Moved to Payment history. Receipt was not sent by Claudia - send it from Xero if the tenant still needs one.' : 'Payment already updated in Xero. Moved to Payment history. Receipt was not sent by Claudia.';\n    return [{ json: { ok: true, action: 'payment_prepare', already_recorded: true, recorded_outside_claudia: true, needs_receipt_choice: false, status_color: 'green', move_to: 'history', document_id: v.document_id, request_id: v.request_id || '', invoice_number: v.invoice_number, amount: v.amount, receipt_status: 'not_sent_by_claudia', summary: msg + ' (' + em + ')', message: msg } }];\n  }\n  return [{ json: { ok: false, action: 'payment_prepare', error: r.error || { code: 'payment_error', message: r.message || 'The payment could not be prepared.' } } }];\n}\nreturn [{ json: { ok: true, action: 'payment_prepare', already_recorded: false, needs_receipt_choice: true, question: 'This payment is not in Xero yet. Should the receipt be sent through Xero now, or later?', document_id: v.document_id, request_id: v.request_id || '', confirmation_id: r.confirmation_id, summary: r.summary || '', expires_at: r.expires_at || '', paid_to: v.paid_to, amount: v.amount, invoice_number: v.invoice_number, payment_date: v.payment_date, amount_source: v.amount_source, receipt_options: [{ value: 'xero', label: 'Send receipt through Xero now' }, { value: 'later', label: 'Send receipt later' }], next_step: 'Check the amount Claudia captured, choose Through Xero or Later, then confirm.' } }];"
+      }
+    },
+    {
+      "id": "a8015799-9929-477c-88cb-52aa849178bf",
+      "name": "Paid Outside Claudia?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2448,
+        624
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.recorded_outside_claudia === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "880fe087-453e-46bb-9b6f-1c6bf8d8377d",
+      "name": "Close Proof (Paid in Xero)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2672,
+        528
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "MzLth9BYZaKRX2PY",
+          "cachedResultName": "Claudia Documents"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "document_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Check Document').first().json.document_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "recorded",
+            "linked_ref": "={{ 'Already paid in Xero ' + ($('Check Document').first().json.invoice_number || '') }}",
+            "processed_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "linked_ref",
+              "displayName": "linked_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c1341b19-0e75-41de-9e97-79fb58f543b8",
+      "name": "Close Request (Paid in Xero)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2896,
+        528
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Check Document').first().json.request_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "completed",
+            "note": "={{ 'Already paid in Xero: ' + ($('Check Document').first().json.invoice_number || '') }}",
+            "updated_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b91eb183-80b8-42ef-af99-6d2081ac2032",
+      "name": "Paid in Xero Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        528
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: $('Prepare Reply').first().json }];"
+      }
+    },
+    {
+      "id": "12a620fd-3185-4ac9-81bd-97ec232aaa8e",
+      "name": "Pending Payment Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2672,
+        720
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: $('Prepare Reply').first().json }];"
+      }
+    },
+    {
+      "id": "768e2ab9-13e1-4fef-823f-34f0026700f6",
+      "name": "Confirm Payment",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1328,
+        880
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "h30WeyHkZvrwFuDI",
+          "cachedResultName": "Claudia Xero Payment Recording"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "action": "confirm",
+            "invoice_number": "",
+            "amount": 0,
+            "payment_date": "",
+            "bank_account": "",
+            "reference": "",
+            "confirmation_id": "={{ $json.confirmation_id }}",
+            "confirmation_text": "={{ \"CONFIRM \" + $json.confirmation_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "payment_date",
+              "displayName": "payment_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "bank_account",
+              "displayName": "bank_account",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "reference",
+              "displayName": "reference",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_id",
+              "displayName": "confirmation_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_text",
+              "displayName": "confirmation_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "1e091c0d-137b-4ab7-9d09-7f066a0e71b6",
+      "name": "Payment Recorded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1552,
+        880
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "80d32a8f-1d63-4ba9-9f72-9a41f52f7e18",
+      "name": "Claudia Sends Receipt?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1776,
+        784
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Check Document').first().json.receipt_by }}",
+              "rightValue": "claudia",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "a5e6f26b-398d-4ee9-98e6-860a834b0bd5",
+      "name": "Send Receipt",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2000,
+        704
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "68qXrZFSo3Omhni8",
+          "cachedResultName": "Claudia Xero Payment Receipt"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Check Document').first().json.requester_email }}",
+            "confirmation_id": "={{ $('Check Document').first().json.confirmation_id }}",
+            "resend": false
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_id",
+              "displayName": "confirmation_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "resend",
+              "displayName": "resend",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e42cea2d-1e5c-496d-b281-5293b388a5f4",
+      "name": "Mark Proof Recorded",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2224,
+        784
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "MzLth9BYZaKRX2PY",
+          "cachedResultName": "Claudia Documents"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "document_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Check Document').first().json.document_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "recorded",
+            "linked_ref": "={{ $('Check Document').first().json.confirmation_id }}",
+            "processed_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "linked_ref",
+              "displayName": "linked_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d165d76a-92b3-46cb-8ac1-0933dce52901",
+      "name": "Close Request (Recorded)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2448,
+        976
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Check Document').first().json.request_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "completed",
+            "note": "={{ 'Payment recorded in Xero: ' + $('Check Document').first().json.confirmation_id }}",
+            "updated_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5a467986-32bb-4967-bf16-2446b1a84de6",
+      "name": "Confirm Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2448,
+        784
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Check Document').first().json;\nconst p = $('Confirm Payment').first().json || {};\nlet receipt = { by: 'later', sent: false, message: 'Payment recorded in Xero. The receipt is waiting under Receipts to send.' };\nif (v.receipt_by === 'claudia') {\n  let r = {};\n  try { r = $('Send Receipt').first().json || {}; } catch (e) { r = {}; }\n  if (r.ok === true) receipt = { by: 'xero', sent: true, receipt_number: r.receipt_number || '', message: r.summary || 'Claudia emailed the receipt.' };\n  else receipt = { by: 'later', sent: false, message: 'The payment is recorded, but the receipt could not be sent: ' + ((r.error && r.error.message) || 'unknown error') + '. It is waiting under Receipts to send.' };\n}\nreturn [{ json: { ok: true, action: 'payment_confirm', document_id: v.document_id, request_id: v.request_id || '', confirmation_id: v.confirmation_id, xero_payment_id: p.xero_payment_id || '', verified: p.verified === true, summary: p.summary || '', receipt: receipt } }];"
+      }
+    },
+    {
+      "id": "8b670053-4bd5-4120-ad7c-2b1693f44f31",
+      "name": "Confirm Failed Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1776,
+        976
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json || {};\nreturn [{ json: { ok: false, action: 'payment_confirm', error: r.error || { code: 'payment_error', message: r.message || 'The payment could not be recorded. Nothing was sent to the tenant.' } } }];"
+      }
+    },
+    {
+      "id": "97cf90af-7b2e-430a-9277-85963846f84c",
+      "name": "Mark Proof Rejected",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1328,
+        896
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "MzLth9BYZaKRX2PY",
+          "cachedResultName": "Claudia Documents"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "document_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.document_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "rejected",
+            "linked_ref": "={{ 'Rejected: ' + ($json.note || 'no reason given') }}",
+            "processed_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "linked_ref",
+              "displayName": "linked_ref",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "processed_at",
+              "displayName": "processed_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9c946543-2a0e-445b-8bc1-95eee1737308",
+      "name": "Close Request (Rejected)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1552,
+        1088
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Check Document').first().json.request_id || \"__none__\" }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "cancelled",
+            "note": "={{ 'Payment rejected: ' + ($('Check Document').first().json.note || 'no reason given') }}",
+            "updated_at": "={{ $now.setZone('Pacific/Port_Moresby').toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c95fcdb6-f755-4eb4-aac3-773e54a8dff5",
+      "name": "Has Sender Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1776,
+        896
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(String($('Check Document').first().json.tenant_email || '').trim()) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "47aae733-defa-4fc5-b8b6-c8f943be07d4",
+      "name": "Email Sender (Rejected)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2000,
+        816
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ String($('Check Document').first().json.tenant_email || '').trim() }}",
+        "subject": "Your payment could not be accepted - CT HUB",
+        "emailType": "html",
+        "message": "=<div style=\"font-family:Arial,sans-serif;font-size:14px;line-height:1.5\"><p>Dear {{ $('Check Document').first().json.contact_name || 'Tenant' }},</p><p>Thank you for sending your payment details. Unfortunately CT HUB management could not accept this payment, so it has not been recorded against your account.</p><p><b>Payment:</b> {{ String($('Check Document').first().json.detail || $('Check Document').first().json.file_name || 'your recent payment').slice(0, 300) }}<br><b>Reason:</b> {{ $('Check Document').first().json.note || 'No reason was given. Please contact us for details.' }}</p><p>If you believe this is a mistake, please reply to this email or contact our Tenant Relations team at tenantrelations@ctgroup21.com with your bank receipt.</p><p>Kind regards,<br>Claudia<br>Digital Assistant, CT HUB</p></div>",
+        "options": {
+          "senderName": "Claudia at CT HUB",
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "ecEXKgNxvZzBvJSV",
+          "name": "Gmail account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "webhookId": "cc3cd1fa-eb6e-42ca-af2c-4bd3775e151c"
+    },
+    {
+      "id": "519870f5-4ca7-46f6-81b4-20952f01206e",
+      "name": "Reject Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        896
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Check Document').first().json;\nlet m = {}; try { m = $('Email Sender (Rejected)').first().json || {}; } catch (e) { m = {}; }\nconst emailed = !!m.id && !!v.tenant_email;\nconst who = v.tenant_email || 'the sender';\nconst summary = 'Payment rejected and moved to Payment history. Nothing was recorded in Xero. ' + (emailed ? 'The sender was emailed at ' + who + '.' : (v.tenant_email ? 'The rejection email to ' + who + ' could not be sent.' : 'No sender email is on file, so no email was sent.'));\nreturn [{ json: { ok: true, action: 'payment_reject', document_id: v.document_id, request_id: v.request_id || '', status: 'rejected', status_color: 'red', move_to: 'history', sender_emailed: emailed, emailed_to: emailed ? v.tenant_email : '', summary: summary, message: summary } }];"
+      }
+    },
+    {
+      "id": "9eace376-3c7e-47a1-a336-b584c3619ec8",
+      "name": "Return Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json || {};\nreturn [{ json: { ok: r.ok === true, action: r.action || '', error: r.error, summary: r.summary } }];"
+      }
+    },
+    {
+      "id": "735d9683-8fec-4a3e-a6ab-23b0c1662cec",
+      "name": "Cancel Payment",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        912,
+        0
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "h30WeyHkZvrwFuDI",
+          "cachedResultName": "Claudia Xero Payment Recording"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "action": "cancel",
+            "invoice_number": "",
+            "amount": 0,
+            "payment_date": "",
+            "bank_account": "",
+            "reference": "",
+            "confirmation_id": "={{ $json.confirmation_id }}",
+            "confirmation_text": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_number",
+              "displayName": "invoice_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "payment_date",
+              "displayName": "payment_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "bank_account",
+              "displayName": "bank_account",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "reference",
+              "displayName": "reference",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_id",
+              "displayName": "confirmation_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_text",
+              "displayName": "confirmation_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f89879e9-fe0d-4a8f-86ac-d60e87ff7fa8",
+      "name": "Send Receipt Later",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        800,
+        1424
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "68qXrZFSo3Omhni8",
+          "cachedResultName": "Tool – Xero – Payment Receipt"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $json.requester_email }}",
+            "confirmation_id": "={{ $json.confirmation_id }}",
+            "resend": false
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "confirmation_id",
+              "displayName": "confirmation_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "resend",
+              "displayName": "resend",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0b1b5dce-df73-4acf-a638-6a8e54a71d50",
+      "name": "Send Receipt Later Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        1424
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate Request').first().json;\nconst r = $input.first().json || {};\nif (r.ok !== true) return [{ json: { ok: false, action: 'payment_send_receipt', confirmation_id: v.confirmation_id, error: r.error || { code: 'receipt_error', message: r.message || 'The receipt could not be sent.' } } }];\nreturn [{ json: { ok: true, action: 'payment_send_receipt', confirmation_id: v.confirmation_id, receipt: { by: 'xero', sent: true, receipt_number: r.receipt_number || '', message: r.summary || 'Receipt sent.' } } }];"
+      }
+    }
+  ],
+  "connections": {
+    "When Called by App API": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Route Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Action": {
+      "main": [
+        [
+          {
+            "node": "Get Payment Proofs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find Document",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancel Payment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Receipt Later",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Payment Proofs": {
+      "main": [
+        [
+          {
+            "node": "Get Open Job Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Open Job Requests": {
+      "main": [
+        [
+          {
+            "node": "Get Recorded Payments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Recorded Payments": {
+      "main": [
+        [
+          {
+            "node": "Build Notifications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Document": {
+      "main": [
+        [
+          {
+            "node": "Get Payment Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Payment Request": {
+      "main": [
+        [
+          {
+            "node": "Check Document",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Document": {
+      "main": [
+        [
+          {
+            "node": "Route Document Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Document Action": {
+      "main": [
+        [
+          {
+            "node": "Find Recorded Payment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirm Payment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Proof Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Recorded Payment": {
+      "main": [
+        [
+          {
+            "node": "Check Already Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Already Recorded": {
+      "main": [
+        [
+          {
+            "node": "Already Recorded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already Recorded?": {
+      "main": [
+        [
+          {
+            "node": "Close Proof (Already Recorded)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Payment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Proof (Already Recorded)": {
+      "main": [
+        [
+          {
+            "node": "Close Request (Already Recorded)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Request (Already Recorded)": {
+      "main": [
+        [
+          {
+            "node": "Already Recorded Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Payment": {
+      "main": [
+        [
+          {
+            "node": "Prepare Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Reply": {
+      "main": [
+        [
+          {
+            "node": "Paid Outside Claudia?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Paid Outside Claudia?": {
+      "main": [
+        [
+          {
+            "node": "Close Proof (Paid in Xero)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pending Payment Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Proof (Paid in Xero)": {
+      "main": [
+        [
+          {
+            "node": "Close Request (Paid in Xero)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Request (Paid in Xero)": {
+      "main": [
+        [
+          {
+            "node": "Paid in Xero Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm Payment": {
+      "main": [
+        [
+          {
+            "node": "Payment Recorded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payment Recorded?": {
+      "main": [
+        [
+          {
+            "node": "Claudia Sends Receipt?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirm Failed Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claudia Sends Receipt?": {
+      "main": [
+        [
+          {
+            "node": "Send Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Proof Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Receipt": {
+      "main": [
+        [
+          {
+            "node": "Mark Proof Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Proof Recorded": {
+      "main": [
+        [
+          {
+            "node": "Close Request (Recorded)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Request (Recorded)": {
+      "main": [
+        [
+          {
+            "node": "Confirm Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Proof Rejected": {
+      "main": [
+        [
+          {
+            "node": "Close Request (Rejected)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Request (Rejected)": {
+      "main": [
+        [
+          {
+            "node": "Has Sender Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Sender Email?": {
+      "main": [
+        [
+          {
+            "node": "Email Sender (Rejected)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Sender (Rejected)": {
+      "main": [
+        [
+          {
+            "node": "Reject Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Payment": {
+      "main": [
+        [
+          {
+            "node": "Return Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Receipt Later": {
+      "main": [
+        [
+          {
+            "node": "Send Receipt Later Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 0,
+  "meta": null
+}

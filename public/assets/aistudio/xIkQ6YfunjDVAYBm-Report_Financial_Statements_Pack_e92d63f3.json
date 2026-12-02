@@ -1,0 +1,1212 @@
+{
+  "name": "Report – Financial Statements Pack",
+  "nodes": [
+    {
+      "id": "d8684dc0-cd30-4cfd-9163-a0d849020d1d",
+      "name": "When Called by Claudia",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "requester_email",
+              "type": "string"
+            },
+            {
+              "name": "year",
+              "type": "number"
+            },
+            {
+              "name": "as_of_month",
+              "type": "number"
+            },
+            {
+              "name": "include_current_month",
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "0fd8b27b-f1ea-41ff-9a80-d12f04afb340",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        224
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const OWNERS = ['cpiokole@gmail.com', 'krapawid61@gmail.com', 'kennethrapa61@gmail.com'];\nconst j = $input.first().json || {};\nconst email = String(j.requester_email || '').trim().toLowerCase();\nconst now = new Date(Date.now() + 10 * 3600 * 1000);\nconst curY = now.getUTCFullYear();\nconst curM = now.getUTCMonth() + 1;\nlet year = Number(j.year);\nif (!Number.isFinite(year) || year < 2000) year = curY;\nyear = Math.floor(year);\nlet m = Number(j.as_of_month);\nconst MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];\nfunction fail(code, message) { return [{ json: { valid: false, ok: false, error: { code: code, message: message } } }]; }\nif (!email || email.indexOf('@') < 1) return fail('invalid_request', 'requester_email is required.');\nif (OWNERS.indexOf(email) === -1) return fail('forbidden', 'Only CT HUB owners (Kenneth and Clark) can prepare financial statements.');\nif (year > curY) return fail('invalid_request', 'The year ' + year + ' has not started yet.');\nif (!Number.isFinite(m) || m < 1 || m > 12) {\n  if (year < curY) m = 12;\n  else m = Math.max(1, curM - 1);\n}\nm = Math.floor(m);\nif (year === curY && m >= curM) m = (j.include_current_month === true || String(j.include_current_month) === 'true') ? curM : Math.max(1, curM - 1);\nconst pad = function (n) { return (n < 10 ? '0' : '') + n; };\nconst lastDay = new Date(Date.UTC(year, m, 0)).getUTCDate();\nreturn [{ json: {\n  valid: true,\n  requester_email: email,\n  year: year,\n  as_of_month: m,\n  as_of_label: MONTHS[m - 1] + ' ' + year,\n  period_label: (m === 12 ? 'Year ended 31 December ' + year : 'Year to date ' + lastDay + ' ' + MONTHS[m - 1] + ' ' + year),\n  period_start: year + '-01-01',\n  period_end: year + '-' + pad(m) + '-' + pad(lastDay),\n  full_year: m === 12,\n  rental_query: 'Rental Income',\n  expenditure_query: 'Expenditure',\n} }];"
+      }
+    },
+    {
+      "id": "a39802cd-174f-42e8-9ecf-38ce5dfd99d9",
+      "name": "Request Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        496,
+        224
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "4f53a9cf-135a-4ce7-9c87-13efcad4b1c1",
+      "name": "Get Xero Year-to-Date Accounts",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        800,
+        128
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "XaiwIYADDECNQ4FN",
+          "cachedResultName": "Claudia Management Accounts (Xero)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Validate Request').first().json.requester_email }}",
+            "year": "={{ $('Validate Request').first().json.year }}",
+            "month": "={{ $('Validate Request').first().json.as_of_month }}",
+            "section": "all"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "year",
+              "displayName": "year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "month",
+              "displayName": "month",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "section",
+              "displayName": "section",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "848bfd10-6346-45fe-96c6-1bb38e1793ef",
+      "name": "Get Xero Rental Performance",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        128
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "QElmXO6QtlKnFG2D",
+          "cachedResultName": "Claudia Rental Performance Report"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Validate Request').first().json.requester_email }}",
+            "period": "year",
+            "year": "={{ $('Validate Request').first().json.year }}",
+            "month": 0
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "period",
+              "displayName": "period",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "year",
+              "displayName": "year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "month",
+              "displayName": "month",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "454e5635-59f6-434d-bf00-afb7f86b1650",
+      "name": "Get Xero Unpaid Invoices",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1248,
+        128
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "r4ELpbhgYwkFn5sZ",
+          "cachedResultName": "Tool: Unpaid Invoices Report (Current Year)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "year": "={{ $('Validate Request').first().json.year }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "year",
+              "displayName": "year",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ebccfd3b-365b-4e94-ae78-750d4baa35b5",
+      "name": "Get Xero Bank Accounts",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1472,
+        128
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "tBGnzUnphK8VXdss",
+          "cachedResultName": "Claudia Xero Contact and Invoice Search"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Validate Request').first().json.requester_email }}",
+            "search_type": "bank_accounts",
+            "query": "",
+            "status": "",
+            "max_results": 20
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "search_type",
+              "displayName": "search_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_results",
+              "displayName": "max_results",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c6386b6f-2564-4c57-880c-ec9e670fca8f",
+      "name": "Find Rental Income Sheets",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1328,
+        128
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "y6jqU6DTx0FFcLNv",
+          "cachedResultName": "Claudia Google Drive Search and Retrieval"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Validate Request').first().json.requester_email }}",
+            "action": "search",
+            "query": "={{ $('Validate Request').first().json.rental_query }}",
+            "file_id": "",
+            "mime_filter": "sheet",
+            "folder_name": "",
+            "max_results": 25,
+            "shared_by": "",
+            "sheet_name": "",
+            "max_chars": 0
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "file_id",
+              "displayName": "file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "mime_filter",
+              "displayName": "mime_filter",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "folder_name",
+              "displayName": "folder_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_results",
+              "displayName": "max_results",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "shared_by",
+              "displayName": "shared_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "sheet_name",
+              "displayName": "sheet_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_chars",
+              "displayName": "max_chars",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0a5c4eff-3d58-408f-9005-330237ece963",
+      "name": "Find Expenditure Sheet",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1552,
+        128
+      ],
+      "parameters": {
+        "mode": "once",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "y6jqU6DTx0FFcLNv",
+          "cachedResultName": "Claudia Google Drive Search and Retrieval"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Validate Request').first().json.requester_email }}",
+            "action": "search",
+            "query": "={{ $('Validate Request').first().json.expenditure_query }}",
+            "file_id": "",
+            "mime_filter": "sheet",
+            "folder_name": "",
+            "max_results": 25,
+            "shared_by": "",
+            "sheet_name": "",
+            "max_chars": 0
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "file_id",
+              "displayName": "file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "mime_filter",
+              "displayName": "mime_filter",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "folder_name",
+              "displayName": "folder_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_results",
+              "displayName": "max_results",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "shared_by",
+              "displayName": "shared_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "sheet_name",
+              "displayName": "sheet_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_chars",
+              "displayName": "max_chars",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fc80f42d-763a-4a85-847f-c57faeb6f1e8",
+      "name": "Find Bank Statements",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1776,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "mimeType = 'application/pdf' and trashed = false"
+            },
+            {
+              "name": "fields",
+              "value": "nextPageToken,files(id,name,mimeType,modifiedTime,parents,webViewLink)"
+            },
+            {
+              "name": "pageSize",
+              "value": "1000"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 10
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "247930ad-fcbc-4dce-835f-b231220bd4ac",
+      "name": "List Drive Folders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        320
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            },
+            {
+              "name": "fields",
+              "value": "nextPageToken,files(id,name,parents)"
+            },
+            {
+              "name": "pageSize",
+              "value": "1000"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 10
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9fb2a905-3496-4d01-8585-5c6eef550986",
+      "name": "List Clark Receipt Files",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2224,
+        320
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ \"mimeType != 'application/vnd.google-apps.folder' and trashed = false and createdTime >= '\" + ($('Validate Request').first().json.year - 1) + \"-11-30T14:00:00' and createdTime < '\" + ($('Validate Request').first().json.year + 1) + \"-01-31T14:00:00'\" }}"
+            },
+            {
+              "name": "fields",
+              "value": "nextPageToken,files(id,name,createdTime,parents,webViewLink,owners(emailAddress))"
+            },
+            {
+              "name": "pageSize",
+              "value": "1000"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 10
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "191a8b9d-8882-4c61-afe8-13402cb6ab36",
+      "name": "Get Receipt Dates",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2448,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "KI43BAU9s6Ln0z2p",
+          "cachedResultName": "Claudia Receipt Dates"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9c2d43e4-9dd1-4129-b907-daa52bb3ace1",
+      "name": "Pick Files to Read",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate Request').first().json;\nconst y = String(v.year);\nfunction files(name) {\n  try { const j = $(name).first().json || {}; return Array.isArray(j.files) ? j.files : []; } catch (e) { return []; }\n}\nconst picks = [];\nconst seen = {};\n// Rule from Kenneth: every file in the admin Drive is a CT document UNLESS it sits in a folder named after a different company.\nlet folderList = [];\ntry { $('List Drive Folders').all().forEach(function (it) { const fl = (it.json && Array.isArray(it.json.files)) ? it.json.files : []; fl.forEach(function (fo) { folderList.push(fo); }); }); } catch (e) { folderList = []; }\nconst folders = {};\nfolderList.forEach(function (fo) { if (fo && fo.id) folders[fo.id] = fo; });\nfunction isCtName(n) { return /(^|[^a-z])ct([^a-z]|$)|ct stationery|ct stationary|ct hub|ct group|ct office/i.test(n); }\nfunction isOtherCompany(n) {\n  const t = String(n || '').trim();\n  if (!t || isCtName(t)) return false;\n  if (/^la ?-/i.test(t)) return true;\n  return /(^|[^a-z])(ltd|limited|inc|incorporated|pty|llc|corporation|corp|company|trading as|enterprises?)([^a-z]|$)/i.test(t);\n}\nfunction otherCompanyFolder(f) {\n  let id = f.parent_folder_id || (Array.isArray(f.parents) ? f.parents[0] : null);\n  for (let depth = 0; id && folders[id] && depth < 6; depth++) {\n    const fo = folders[id];\n    if (isOtherCompany(fo.name)) return String(fo.name).trim();\n    id = Array.isArray(fo.parents) ? fo.parents[0] : null;\n  }\n  return null;\n}\nconst excluded = [];\nfunction add(f, role, maxChars) {\n  if (!f || !f.id || seen[f.id]) return;\n  const oc = otherCompanyFolder(f);\n  if (oc) { seen[f.id] = true; excluded.push({ name: f.name || '', role: role, folder: oc }); return; }\n  seen[f.id] = true;\n  picks.push({ json: { file_id: f.id, file_name: f.name || '', role: role, max_chars: maxChars } });\n}\nfiles('Find Rental Income Sheets').forEach(function (f) {\n  const n = String(f.name || '').toLowerCase();\n  if (n.indexOf(y) !== -1 && n.indexOf('rental income') !== -1) add(f, 'rental_income', 30000);\n});\nconst exp = files('Find Expenditure Sheet').filter(function (f) {\n  const n = String(f.name || '').toLowerCase();\n  return n.indexOf(y) !== -1 && n.indexOf('expenditure') !== -1;\n});\nfunction expScore(f) { const n = String(f.name || ''); return (isCtName(n) ? 2 : 0) + (/monthly/i.test(n) ? 1 : 0); }\nexp.sort(function (a, b) { return expScore(b) - expScore(a); });\nfor (let ei = 0; ei < exp.length; ei++) { const before = picks.length; add(exp[ei], 'expenditure', 30000); if (picks.length > before) break; }\n// Bank statements: every PDF inside the \"Bank Statement\" folder tree (no search cap). Year folders other than this year\n// and the year before (for the brought-forward balance) are skipped, and so are loose files not inside a year folder.\nconst stmtFiles = [];\ntry { $('Find Bank Statements').all().forEach(function (it) { const fl = (it.json && Array.isArray(it.json.files)) ? it.json.files : []; fl.forEach(function (f) { stmtFiles.push(f); }); }); } catch (e) {}\nfunction chainNames(f) { const out = []; let id = Array.isArray(f.parents) ? f.parents[0] : null; for (let d = 0; id && folders[id] && d < 8; d++) { out.push(String(folders[id].name || '').trim()); id = Array.isArray(folders[id].parents) ? folders[id].parents[0] : null; } return out; }\nconst yPrev = String(v.year - 1);\nconst stmtPicks = [];\nstmtFiles.forEach(function (f) {\n  const ch = chainNames(f);\n  if (!ch.some(function (c) { return /bank statement/i.test(c); })) return;\n  const yearFolder = ch.filter(function (c) { return /^[0-9]{4}$/.test(c); })[0] || null;\n  if (!yearFolder || (yearFolder !== y && yearFolder !== yPrev)) return;\n  const nm = String(f.name || '');\n  if (/financial statement|statement of account|property statement|policy/i.test(nm)) return;\n  const monthly = /^[A-Za-z]{3}[ ]?[0-9]{2}[ ]/.test(nm);\n  stmtPicks.push({ f: f, max: monthly ? 30000 : 2500, cur: yearFolder === y ? 0 : 1 });\n});\nstmtPicks.sort(function (a, b) { return a.cur - b.cur || String(a.f.name).localeCompare(String(b.f.name)); });\nstmtPicks.slice(0, 40).forEach(function (sp) { add(sp.f, 'bank_statement', sp.max); });\nif (picks.length === 0) picks.push({ json: { file_id: '', file_name: '', role: 'none', max_chars: 0 } });\npicks[0].json.excluded_other_company = excluded;\npicks[0].json.folders_checked = folderList.length;\npicks[0].json.bank_statement_pdfs_found = stmtPicks.length;\nreturn picks;"
+      }
+    },
+    {
+      "id": "e2d30b2e-45b1-43ce-9120-650ce2a88f77",
+      "name": "Read Drive Files",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2224,
+        128
+      ],
+      "parameters": {
+        "mode": "each",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "y6jqU6DTx0FFcLNv",
+          "cachedResultName": "Claudia Google Drive Search and Retrieval"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "requester_email": "={{ $('Validate Request').first().json.requester_email }}",
+            "action": "read",
+            "query": "",
+            "file_id": "={{ $json.file_id }}",
+            "mime_filter": "",
+            "folder_name": "",
+            "max_results": 1,
+            "shared_by": "",
+            "sheet_name": "",
+            "max_chars": "={{ $json.max_chars }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "requester_email",
+              "displayName": "requester_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "file_id",
+              "displayName": "file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "mime_filter",
+              "displayName": "mime_filter",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "folder_name",
+              "displayName": "folder_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_results",
+              "displayName": "max_results",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "shared_by",
+              "displayName": "shared_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "sheet_name",
+              "displayName": "sheet_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "max_chars",
+              "displayName": "max_chars",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            }
+          ],
+          "attemptToConvertTypes": false
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ebdd1ea6-5bc8-4395-bb5a-3904478ad698",
+      "name": "Build Financial Statements Pack",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1808,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate Request').first().json;\nconst Y = v.year;\nconst M = v.as_of_month;\nconst MON = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];\nconst MCAP = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];\nfunction r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }\nfunction k(n) {\n  if (n === null || n === undefined || !Number.isFinite(Number(n))) return 'n/a';\n  const x = r2(n); const neg = x < 0; const s = Math.abs(x).toFixed(2).split('.');\n  s[0] = s[0].replace(/[0-9](?=([0-9]{3})+$)/g, function (d) { return d + ','; });\n  return (neg ? '-K' : 'K') + s[0] + '.' + s[1];\n}\nfunction one(name) {\n  try { return $(name).first().json || {}; } catch (e) { return { ok: false, error: { message: 'did not run' } }; }\n}\nfunction num(cell) {\n  let s = String(cell === undefined || cell === null ? '' : cell).trim();\n  if (!s || s === '-') return 0;\n  let neg = false;\n  if (s.charAt(0) === '(' && s.charAt(s.length - 1) === ')') { neg = true; s = s.slice(1, -1); }\n  s = s.split(',').join('').split(' ').join('');\n  if (s === '-' || s === '') return 0;\n  if (s.charAt(0) === '-') { neg = !neg; s = s.slice(1); }\n  const n = parseFloat(s);\n  if (!Number.isFinite(n)) return 0;\n  return neg ? -n : n;\n}\nfunction isNum(cell) {\n  const s = String(cell || '').trim();\n  return /^[(]?-?[ ]*[0-9][0-9,]*([.][0-9]+)?[ ]*[)]?$/.test(s);\n}\nfunction parseCsv(text) {\n  const rows = []; let row = []; let cur = ''; let q = false;\n  for (let i = 0; i < text.length; i++) {\n    const c = text.charAt(i);\n    if (q) {\n      if (c === '\"') { if (text.charAt(i + 1) === '\"') { cur += '\"'; i++; } else q = false; }\n      else cur += c;\n    } else if (c === '\"') q = true;\n    else if (c === ',') { row.push(cur); cur = ''; }\n    else if (c === '\\n') { row.push(cur); rows.push(row); row = []; cur = ''; }\n    else if (c !== '\\r') cur += c;\n  }\n  row.push(cur); rows.push(row);\n  return rows;\n}\nfunction monthCols(row) {\n  const cols = {};\n  row.forEach(function (c, i) {\n    const t = String(c || '').trim().toLowerCase().slice(0, 3);\n    const idx = MON.indexOf(t);\n    if (idx !== -1 && cols[idx] === undefined && String(c).trim().length <= 9) cols[idx] = i;\n  });\n  return Object.keys(cols).length >= 6 ? cols : null;\n}\n\n// ---- BSP statement transaction parser (no AI) ----\nfunction parseBspTx(t, opening) {\n  const lines = String(t || '').split('\\n');\n  const out = []; let cur = null; let prev = opening; let stop = false; let unknown = 0;\n  const re = /^([0-9]{2}-[A-Za-z]{3}-[0-9]{4})[ ]+[0-9]{2}-[A-Za-z]{3}-[0-9]{4}[ ]+(.*?)[ ]+(-?[0-9][0-9,]*[.][0-9]{2})[ ]+(-?[0-9][0-9,]*[.][0-9]{2})[ ]*$/;\n  function close() {\n    if (!cur) return;\n    let dir = null;\n    if (Math.abs(prev - cur.amount - cur.balance) < 0.02) dir = 'out';\n    else if (Math.abs(prev + cur.amount - cur.balance) < 0.02) dir = 'in';\n    if (!dir) unknown++;\n    cur.dir = dir; prev = cur.balance; out.push(cur); cur = null;\n  }\n  lines.forEach(function (raw) {\n    if (stop) return;\n    const l = String(raw).trim();\n    if (/^Totals/i.test(l) || /^=====/.test(l)) { close(); stop = true; return; }\n    const m = l.match(re);\n    if (m) { close(); cur = { date: m[1].toUpperCase(), desc: m[2], amount: num(m[3]), balance: num(m[4]), parts: 0 }; return; }\n    if (cur && l && !/^[-]{5,}/.test(l) && !/^DATE VALUE/i.test(l) && cur.parts < 6) { cur.desc += ' ' + l; cur.parts++; }\n  });\n  close();\n  return { tx: out, unknown: unknown };\n}\nfunction classifyTx(desc, dir) {\n  const s = String(desc || '').toLowerCase();\n  const isIn = dir === 'in';\n  if (/loan|repayment|repaymnt/.test(s)) return isIn ? 'loan_receipts' : 'loan_repayments';\n  if (/director/.test(s)) return isIn ? 'director_receipts' : 'director_payments';\n  if (/bond/.test(s)) return isIn ? 'bonds_received' : 'bond_refunds';\n  if (/inward-001801001438|section 38, allotment|tisa to bsp|oth kina acc|30505410/.test(s) || (/ct stationery limited/.test(s) && /inward/.test(s))) return isIn ? 'transfers_from_other_ct_accounts' : 'transfers_to_other_ct_accounts';\n  if (!isIn && (/fee-|transfer fee|maintenance service|service charge|average balance charge/.test(s))) return 'bank_fees';\n  if (!isIn && /atm cash/.test(s)) return 'cash_withdrawals';\n  return isIn ? 'receipts_tenants_and_other' : 'payments_suppliers_staff_other';\n}\nconst TX_LABELS = {\n  receipts_tenants_and_other: 'Receipts from tenants and other deposits',\n  payments_suppliers_staff_other: 'Payments to suppliers, staff and other',\n  bank_fees: 'Bank fees and charges',\n  cash_withdrawals: 'ATM cash withdrawals',\n  bonds_received: 'Rental bonds received',\n  bond_refunds: 'Rental bonds refunded',\n  loan_receipts: 'Loan funds received',\n  loan_repayments: 'Loan repayments paid',\n  director_receipts: 'Receipts from directors',\n  director_payments: 'Directors refunds / payments to directors',\n  transfers_from_other_ct_accounts: 'Transfers in from other CT accounts (TISA / Kina)',\n  transfers_to_other_ct_accounts: 'Transfers out to other CT accounts (TISA / Kina)',\n};\n\nconst issues = [];\nconst gaps = [];\nconst filesRead = [];\nconst filesFailed = [];\nconst notFound = [];\n\n// ---------------- Xero ----------------\nconst ma = one('Get Xero Year-to-Date Accounts');\nconst rp = one('Get Xero Rental Performance');\nconst up = one('Get Xero Unpaid Invoices');\nconst ba = one('Get Xero Bank Accounts');\nconst xero = { available: {} };\nxero.available.management_accounts = ma.ok === true;\nxero.available.rental_performance = rp.ok === true;\nxero.available.unpaid_invoices = up.total_outstanding !== undefined;\nxero.available.bank_accounts = ba.ok !== false && !ba.error;\nif (!xero.available.management_accounts) issues.push('Xero year-to-date accounts could not be read: ' + ((ma.error && ma.error.message) || 'no result') + '.');\nif (!xero.available.rental_performance) issues.push('Xero rental performance could not be read: ' + ((rp.error && rp.error.message) || 'no result') + '.');\nif (!xero.available.unpaid_invoices) issues.push('Xero unpaid invoices report could not be read.');\n\nconst ytd = (ma.profit_and_loss && ma.profit_and_loss.ytd) || null;\nif (ytd) {\n  xero.month_profit_and_loss = (ma.profit_and_loss && ma.profit_and_loss.current) || null;\n  xero.ytd_profit_and_loss_raw = ytd;\n  xero.ytd_profit_and_loss = {\n    basis: 'Accrual - Xero invoices and bills dated ' + v.period_start + ' to ' + v.period_end + ' (amounts excluding GST)',\n    revenue: ytd.revenue || {},\n    total_revenue: r2(ytd.total_revenue),\n    direct_expenses: ytd.direct_expenses || {},\n    admin_expenses: ytd.admin_expenses || {},\n    accounts: ytd.accounts || {},\n    total_operating_expenses: r2(ytd.operating_expenses),\n    depreciation: r2(ytd.depreciation),\n    finance_costs: r2(ytd.finance_costs),\n    net_profit_before_tax: r2(ytd.net_profit_before_tax),\n  };\n}\nif (ma.receivables_ageing) xero.receivables = { total: r2(ma.receivables_ageing.total), ageing: ma.receivables_ageing.buckets || {}, tenant_arrears_total: r2(ma.summary && ma.summary.tenant_arrears_total) };\nif (ma.payables_ageing) xero.payables_total = r2(ma.payables_ageing.total);\nif (ma.rental_collection && ma.rental_collection.unreconciled) xero.unreconciled_items_in_month = ma.rental_collection.unreconciled;\nif (rp.totals) {\n  xero.rental_performance = {\n    basis: 'Rental invoices dated in ' + Y + ' on accounts 001, 469, 470 (invoice totals incl. GST). Collected = total minus amount still due.',\n    invoiced: r2(rp.totals.invoiced), collected: r2(rp.totals.collected), outstanding: r2(rp.totals.outstanding),\n    collection_rate_pct: rp.totals.collection_rate_pct, invoice_count: rp.totals.invoice_count, tenant_count: rp.totals.tenant_count,\n  };\n  const bm = (rp.by_month || []).slice(0, M);\n  xero.rental_performance.invoiced_to_as_of = r2(bm.reduce(function (a, b) { return a + (Number(b.invoiced) || 0); }, 0));\n  xero.rental_performance.collected_to_as_of = r2(bm.reduce(function (a, b) { return a + (Number(b.collected) || 0); }, 0));\n  xero.rental_performance.by_month = bm;\n}\nif (up.total_outstanding !== undefined) xero.unpaid_invoices_this_year = { count: up.invoice_count, total: r2(up.total_outstanding), overdue_count: up.overdue_count, overdue_total: r2(up.overdue_total), tenants: up.tenant_count };\nconst baList = ba.results || ba.accounts || ba.bank_accounts || [];\nxero.bank_accounts = Array.isArray(baList) ? baList.slice(0, 10).map(function (a) { return { name: a.name || a.Name || null, code: a.code || a.Code || null, last4: a.account_number_last4 || a.last4 || null }; }) : [];\n\n// ---------------- Drive ----------------\nconst picks = $('Pick Files to Read').all().map(function (i) { return i.json; });\nconst reads = $input.all().map(function (i) { return i.json || {}; });\nconst byId = {};\nreads.forEach(function (r, i) {\n  const id = (r.file && r.file.id) || (picks[i] && picks[i].file_id) || ('idx' + i);\n  byId[id] = r;\n});\n\nconst rental = { sheets: [], monthly_collected: new Array(12).fill(0), tenant_rows: 0, vacant_rows: 0, top_payers: [] };\nconst tenantTotals = {};\nconst expenditure = { sheet: null, categories: {}, categories_monthly: {}, monthly: new Array(12).fill(0), sheet_total: null };\nconst statements = [];\n\npicks.forEach(function (p) {\n  if (p.role === 'none') return;\n  const r = byId[p.file_id] || {};\n  const meta = { id: p.file_id, name: (r.file && r.file.name) || p.file_name, role: p.role, link: (r.file && r.file.webViewLink) || null, modified: (r.file && r.file.modifiedTime) || null };\n  if (r.ok !== true || !r.text) {\n    if (p.role !== 'bank_statement') filesFailed.push({ name: meta.name, role: p.role, reason: (r.error && r.error.message) || 'could not be read' });\n    return;\n  }\n  if (p.role === 'rental_income') {\n    const rows = parseCsv(r.text);\n    let h = -1, cols = null, nameCol = 1;\n    for (let i = 0; i < rows.length && h === -1; i++) {\n      const c = monthCols(rows[i]);\n      if (c) { h = i; cols = c; rows[i].forEach(function (cell, ci) { if (/tenant/i.test(String(cell))) nameCol = ci; }); }\n    }\n    if (h === -1) { filesFailed.push({ name: meta.name, role: p.role, reason: 'month columns (Jan-Dec) not found' }); return; }\n    const sheetMonths = new Array(12).fill(0);\n    let totalRowMonths = null;\n    for (let i = h + 1; i < rows.length; i++) {\n      const row = rows[i];\n      const label = String(row[nameCol] || '').trim();\n      if (/total/i.test(label) || /total/i.test(String(row[0] || ''))) {\n        totalRowMonths = MON.map(function (_, mi) { return cols[mi] === undefined ? 0 : num(row[cols[mi]]); });\n        break;\n      }\n      if (!label) continue;\n      rental.tenant_rows++;\n      if (/vacant/i.test(label)) rental.vacant_rows++;\n      let t = 0;\n      for (let mi = 0; mi < 12; mi++) {\n        if (cols[mi] === undefined) continue;\n        const val = num(row[cols[mi]]);\n        sheetMonths[mi] += val;\n        if (mi < M) t += val;\n      }\n      tenantTotals[label] = (tenantTotals[label] || 0) + t;\n    }\n    const used = totalRowMonths || sheetMonths;\n    for (let mi = 0; mi < 12; mi++) rental.monthly_collected[mi] += used[mi];\n    const ytdSheet = used.slice(0, M).reduce(function (a, b) { return a + b; }, 0);\n    const rowSum = sheetMonths.slice(0, M).reduce(function (a, b) { return a + b; }, 0);\n    if (totalRowMonths && Math.abs(ytdSheet - rowSum) > 1) issues.push('In \"' + meta.name + '\" the TOTAL PER MONTH row (' + k(ytdSheet) + ') does not equal the sum of tenant rows (' + k(rowSum) + ') for Jan-' + MCAP[M - 1] + '.');\n    meta.collected_to_as_of = r2(ytdSheet);\n    rental.sheets.push(meta);\n    filesRead.push(meta);\n  } else if (p.role === 'expenditure') {\n    const rows = parseCsv(r.text);\n    let h = -1, cols = null, labelCol = 1;\n    for (let i = 0; i < rows.length && h === -1; i++) {\n      const c = monthCols(rows[i]);\n      if (c) { h = i; cols = c; rows[i].forEach(function (cell, ci) { if (/expense/i.test(String(cell))) labelCol = ci; }); }\n    }\n    if (h === -1) { filesFailed.push({ name: meta.name, role: p.role, reason: 'month columns (Jan-Dec) not found' }); return; }\n    let last = null;\n    for (let i = h + 1; i < rows.length; i++) {\n      const row = rows[i];\n      const label = String(row[labelCol] || '').trim();\n      const vals = MON.map(function (_, mi) { return cols[mi] === undefined ? 0 : num(row[cols[mi]]); });\n      if (/total/i.test(label)) {\n        if (expenditure.sheet_total === null) expenditure.sheet_total = r2(vals.slice(0, M).reduce(function (a, b) { return a + b; }, 0));\n        continue;\n      }\n      let target = label || last;\n      if (!target) continue;\n      if (label) last = label;\n      if (!expenditure.categories[target]) expenditure.categories[target] = 0;\n      for (let mi = 0; mi < M; mi++) { expenditure.categories[target] += vals[mi]; expenditure.monthly[mi] += vals[mi]; }\n      if (!expenditure.categories_monthly[target]) expenditure.categories_monthly[target] = new Array(12).fill(0);\n      for (let mi = 0; mi < 12; mi++) expenditure.categories_monthly[target][mi] = r2(expenditure.categories_monthly[target][mi] + vals[mi]);\n    }\n    Object.keys(expenditure.categories).forEach(function (c) { expenditure.categories[c] = r2(expenditure.categories[c]); });\n    expenditure.sheet = meta;\n    filesRead.push(meta);\n  } else if (p.role === 'bank_statement') {\n    const t = r.text;\n    const mFrom = t.match(/Statement From[ ]*:[ ]*([0-9]{2}-[A-Za-z]{3}-[0-9]{4})[ ]*To[ ]*:[ ]*([0-9]{2}-[A-Za-z]{3}-[0-9]{4})/i);\n    const mOpen = t.match(/Opening Balance[ ]*:[ ]*(CREDIT|DEBIT)?[ ]*(-?[0-9][0-9,]*[.][0-9]{2})/i);\n    const mClose = t.match(/Closing Balance[ ]*:[ ]*(CREDIT|DEBIT)?[ ]*(-?[0-9][0-9,]*[.][0-9]{2})/i);\n    if (!mFrom || !mOpen || !mClose) return;\n    const mAcct = t.match(/Account No[ ]*:[ ]*([0-9]{6,})/i);\n    const mBank = t.match(/(BSP|KINA|TISA|ANZ|WESTPAC)[A-Z ]*/i);\n    function d(s) { const p2 = s.split('-'); return new Date(Date.UTC(Number(p2[2]), MON.indexOf(p2[1].toLowerCase()), Number(p2[0]))); }\n    function bal(mm) { const n = num(mm[2]); return (mm[1] && mm[1].toUpperCase() === 'DEBIT') ? -Math.abs(n) : n; }\n    statements.push({\n      file: meta.name, link: meta.link, bank: mBank ? mBank[1].toUpperCase() : null,\n      account_last4: mAcct ? mAcct[1].slice(-4) : null,\n      from: d(mFrom[1]), to: d(mFrom[2]), from_text: mFrom[1].toUpperCase(), to_text: mFrom[2].toUpperCase(),\n      opening: r2(bal(mOpen)), closing: r2(bal(mClose)),\n      parsed: parseBspTx(t, r2(bal(mOpen))), truncated: r.text_truncated === true,\n    });\n  }\n});\n\nif (!rental.sheets.length) notFound.push('Rental income sheet(s) for ' + Y + ' (searched Drive for \"' + v.rental_query + '\")');\nif (!expenditure.sheet) notFound.push('Monthly expenditure sheet for ' + Y + ' (searched Drive for \"' + v.expenditure_query + '\")');\n\nrental.collected_to_as_of = r2(rental.monthly_collected.slice(0, M).reduce(function (a, b) { return a + b; }, 0));\nrental.monthly_collected = rental.monthly_collected.map(r2);\nrental.top_payers = Object.keys(tenantTotals).map(function (n) { return { tenant: n, collected: r2(tenantTotals[n]) }; })\n  .sort(function (a, b) { return b.collected - a.collected; }).slice(0, 10);\nexpenditure.total_to_as_of = r2(Object.keys(expenditure.categories).reduce(function (a, c) { return a + expenditure.categories[c]; }, 0));\nif (expenditure.sheet_total !== null && Math.abs(expenditure.sheet_total - expenditure.total_to_as_of) > 1) issues.push('Expenditure sheet \"Total Expenses\" row (' + k(expenditure.sheet_total) + ') does not equal the sum of its category rows (' + k(expenditure.total_to_as_of) + ') for Jan-' + MCAP[M - 1] + '.');\nexpenditure.monthly = expenditure.monthly.map(r2);\n// ---------------- Clark's receipts: cross-check against the expenditure sheet (no AI, no file opening) ----------------\nconst receiptFiles = [];\ntry { $('List Clark Receipt Files').all().forEach(function (it) { const fl = (it.json && Array.isArray(it.json.files)) ? it.json.files : []; fl.forEach(function (f) { receiptFiles.push(f); }); }); } catch (e) {}\nconst folderNameById = {};\nconst folderParentById = {};\ntry { $('List Drive Folders').all().forEach(function (it) { const fl = (it.json && Array.isArray(it.json.files)) ? it.json.files : []; fl.forEach(function (fo) { if (fo && fo.id) { folderNameById[fo.id] = String(fo.name || '').trim(); folderParentById[fo.id] = Array.isArray(fo.parents) ? fo.parents[0] : null; } }); }); } catch (e) {}\nfunction folderChain(pid) { const parts = []; let id = pid; for (let d = 0; d < 8 && id && folderNameById[id] !== undefined; d++) { parts.unshift(folderNameById[id]); id = folderParentById[id]; } return parts; }\nconst receiptDateById = {};\ntry { $('Get Receipt Dates').all().forEach(function (it) { const r = it.json || {}; if (r.file_id) receiptDateById[r.file_id] = { payment_date: String(r.payment_date || ''), date_source: String(r.date_source || ''), ct_check: String(r.ct_check || ''), ct_note: String(r.ct_note || ''), duplicate_of: String(r.duplicate_of || '') }; }); } catch (e) {}\nconst MONTH_FOLDER = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[ ]?[0-9]*$|^[0-9]{2,4}$/i;\nconst receipts_check = {\n  source: \"All receipt files the admin Drive can see (Clark's shared folders, admin@ctgroup21.com folders such as Hardware suppliers, and other shared files). Amount is read from the file name (e.g. 'k1,000 epay hub ...'). Claudia's own folders and bank statement folders are skipped.\",\n  files_by_owner: {},\n  skipped_claudia_or_bank_folders: 0,\n  files_checked: receiptFiles.length,\n  expense_receipts_count: 0,\n  expense_receipts_total: 0,\n  by_month: [],\n  by_category: {},\n  flags: [],\n  not_in_sheet: [],\n  not_compared: {},\n  date_sources: {},\n  not_ct_count: 0,\n  not_ct_total: 0,\n  not_ct_receipts: [],\n  ct_not_checked_count: 0,\n  duplicate_uploads_skipped_count: 0,\n  duplicate_uploads_skipped_total: 0,\n  duplicate_uploads_skipped: [],\n  duplicate_note: 'Owner rule (Kenneth, 17 Nov 2026): a receipt with the same amount, payment date and time as another (or same amount, date and file name when no time is shown) is a duplicate upload and is NOT counted.',\n  ct_note: 'Every receipt is checked for the CT Stationery Ltd name or the CT BSP account ...5037. not_ct_receipts lists receipts without them (paid from another account or company, or unreadable) - they are flagged, not removed from the totals. ct_not_checked_count = receipts the background reader has not opened yet.',\n  date_note: 'date_sources counts how each receipt month was decided: receipt = payment date read from the receipt (Transfer When first), file_name = phone timestamp in the file name, drive_saved = date saved to Drive (receipt not read yet or no date on it).',\n  note: 'Cross-check only: expenses in the report come from the expenditure sheet, plus rent paid to the landlord (head lease) taken from the receipts when the sheet has no rent line. A receipt counts in the month it was paid (date read from the receipt; if not read yet, the phone timestamp in the file name, then the date saved to Drive). Rent received from tenants, loans, lending, transfers between accounts, bond refunds, advances, asset purchases and director (dr) payments are totalled under not_compared and are not compared.',\n};\n// Rent CT pays to its landlord (Pacific Palms Properties) for the building it sub-leases to tenants = head lease cost (an operating expense).\nconst HEAD_LEASE_LINE = 'Rent paid to landlord - Pacific Palms Properties (head lease)';\nconst headLease = { line_name: HEAD_LEASE_LINE, source: 'Receipts in Clark\\'s Drive folders for rent paid to Pacific Palms Properties (PPP) only - other rent payments are not landlord rent. Amount from the file name, month from the payment date on the receipt.', in_expenditure_sheet: null, added_to_expenses: false, total: 0, by_month: new Array(12).fill(0), count: 0, items: [] };\nconst sheetRentLine = Object.keys(expenditure.categories_monthly || {}).filter(function (n) { return /rent|lease|landlord/i.test(n) && !/income|receiv/i.test(n); })[0] || null;\nheadLease.in_expenditure_sheet = sheetRentLine;\nconst recMonth = new Array(12).fill(0);\nconst recCatMonth = {};\nconst recItems = [];\nconst seenReceipt = {};\nconst sheetNamesForRules = Object.keys(expenditure.categories_monthly || {});\nconst LINE_RULES = [\n  { re: /allowance|allow /, line: /allowance|staff/i },\n  { re: /labou?r|casual/, line: /labou?r|casual/i },\n  { re: /epay|easipay|electric|power|genset/, line: /electric|power/i },\n  { re: /fuel|refuel|lubric|diesel|petrol|puma|total energ/, line: /fuel/i },\n  { re: /vehicle|vehmain|transport|mitsub|nissan|bt50|toyrav/, line: /vehicle|transport/i },\n  { re: /statione|stationa|print/, line: /station|print/i },\n  { re: /communic|data top|telephone|internet/, line: /communic/i },\n  { re: /business dev/, line: /business dev/i },\n  { re: /rates|utility bill/, line: /rates|utilit/i },\n  { re: /material|hardware|plumb|tile|sand supp|timber|wooden|building supp|electrical wholesale|cement|paint/, line: /material/i },\n];\nfunction famOf(t) { for (let ri = 0; ri < LINE_RULES.length; ri++) { if (LINE_RULES[ri].re.test(t)) return 'r' + ri; } return ''; }\nfunction sheetLineFor(text) {\n  for (let ri = 0; ri < LINE_RULES.length; ri++) {\n    if (!LINE_RULES[ri].re.test(text)) continue;\n    for (let si = 0; si < sheetNamesForRules.length; si++) { if (LINE_RULES[ri].line.test(sheetNamesForRules[si])) return sheetNamesForRules[si]; }\n  }\n  return null;\n}\nreceiptFiles.forEach(function (f) {\n  const nm = String(f.name || '').trim();\n  const mt = nm.match(/^(?:pgk|k)[ ]?([0-9][0-9,]*(?:[.][0-9]{1,2})?)/i);\n  if (!mt) return;\n  const amt = Number(mt[1].replace(/,/g, ''));\n  if (!(amt > 0)) return;\n  const chain0 = folderChain(Array.isArray(f.parents) ? f.parents[0] : '');\n  if (chain0.some(function (c) { return /^claudia (uploads|files|reports|drive test)|bank statement/i.test(c.trim()); })) { receipts_check.skipped_claudia_or_bank_folders++; return; }\n  const ownerEmail = (Array.isArray(f.owners) && f.owners[0] && f.owners[0].emailAddress) ? String(f.owners[0].emailAddress).toLowerCase() : 'unknown';\n  const rest = nm.slice(mt[0].length);\n  let d = null; let dsrc = 'drive_saved';\n  const saved = receiptDateById[f.id];\n  if (saved && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(saved.payment_date)) { d = new Date(saved.payment_date + 'T00:00:00Z'); dsrc = saved.date_source === 'receipt_text' ? 'receipt' : (saved.date_source === 'file_name' ? 'file_name' : 'drive_saved'); }\n  if (!d) { const ts = nm.match(/(1[6-9][0-9]{11})/); if (ts) { d = new Date(Number(ts[1]) + 10 * 3600 * 1000); dsrc = 'file_name'; } }\n  if (!d) {\n    // Date written in the file name after the amount, e.g. 'k106.64 leo-h cqt 16.07.26.pdf' (day.month.year)\n    const dm = rest.match(/(^|[^0-9])([0-3]?[0-9])[./-]([01]?[0-9])[./-]((?:20)?[0-9]{2})([^0-9]|$)/);\n    if (dm) { let yy = Number(dm[4]); if (yy < 100) yy += 2000; const mm = Number(dm[3]); const dd = Number(dm[2]); if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) { d = new Date(Date.UTC(yy, mm - 1, dd)); dsrc = 'file_name'; } }\n  }\n  if (!d || isNaN(d.getTime())) { d = new Date(new Date(f.createdTime).getTime() + 10 * 3600 * 1000); dsrc = 'drive_saved'; }\n  if (isNaN(d.getTime()) || d.getUTCFullYear() !== Y) return;\n  if (saved && saved.duplicate_of) {\n    receipts_check.duplicate_uploads_skipped_count++;\n    receipts_check.duplicate_uploads_skipped_total = r2(receipts_check.duplicate_uploads_skipped_total + amt);\n    if (receipts_check.duplicate_uploads_skipped.length < 60) receipts_check.duplicate_uploads_skipped.push({ name: nm, amount: r2(amt), payment_date: d.toISOString().slice(0, 10), duplicate_of: saved.duplicate_of, link: f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view') });\n    return;\n  }\n  receipts_check.date_sources[dsrc] = (receipts_check.date_sources[dsrc] || 0) + 1;\n  receipts_check.files_by_owner[ownerEmail] = (receipts_check.files_by_owner[ownerEmail] || 0) + 1;\n  const mi = d.getUTCMonth();\n  if (mi >= M) return;\n  const pid = Array.isArray(f.parents) ? f.parents[0] : '';\n  const chain = folderChain(pid);\n  const folder = chain.join(' / ');\n  const lower = (nm + ' / ' + folder).toLowerCase();\n  const dupKey = nm.toLowerCase() + '|' + mi;\n  if (seenReceipt[dupKey]) return;\n  seenReceipt[dupKey] = true;\n  const ctc = saved ? saved.ct_check : '';\n  if (ctc === 'not_ct' || ctc === 'unreadable') {\n    receipts_check.not_ct_count++;\n    receipts_check.not_ct_total = r2(receipts_check.not_ct_total + amt);\n    if (receipts_check.not_ct_receipts.length < 60) receipts_check.not_ct_receipts.push({ name: nm, amount: r2(amt), month: mi + 1, payment_date: d.toISOString().slice(0, 10), reason: saved.ct_note, folder: folder, link: f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view') });\n  } else if (ctc !== 'ct') receipts_check.ct_not_checked_count++;\n  let bucket = null;\n  // Owner rule (Kenneth, 17 Nov 2026): landlord (head lease) rent = payments to Pacific Palms Properties ONLY.\n  const isHeadLease = !/bond/.test(lower) && !/income|receiv|from tenant/.test(lower) && /pacific[ _-]*palms?|(^|[^a-z])ppp([^a-z]|$)/.test(lower);\n  if (isHeadLease) {\n    headLease.total += amt; headLease.by_month[mi] += amt; headLease.count++;\n    if (headLease.items.length < 60) headLease.items.push({ name: nm, amount: r2(amt), month: mi + 1, payment_date: d.toISOString().slice(0, 10), folder: folder, link: f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view') });\n    return;\n  }\n  if (/rent(al)?[ _-]*(income|receiv)/.test(lower)) bucket = 'rent_received_from_tenants';\n  else if (/bond/.test(lower)) bucket = 'bond_refunds';\n  else if (/lend/.test(lower)) bucket = 'lending_to_others';\n  else if (/loan/.test(lower)) bucket = 'loan_repayments';\n  else if (/transfer|kina to|tisa to|to tisa|to kina/.test(lower)) bucket = 'transfers_between_accounts';\n  else if (/advance|funds received|refund register/.test(lower)) bucket = 'advances_and_staff_funds';\n  else if (/asset/.test(lower)) bucket = 'asset_purchases';\n  else if (/(^|[^a-z])dr([^a-z]|$)|director/.test(nm.toLowerCase()) || chain.some(function (c) { return /^dr$|director/i.test(c.trim()); })) bucket = 'director_payments';\n  if (bucket) { receipts_check.not_compared[bucket] = r2((receipts_check.not_compared[bucket] || 0) + amt); return; }\n  // Group by the sheet line it belongs to (rules below), otherwise by the folder under Payments.\n  let cat = '';\n  const sheetLine = sheetLineFor(folder.toLowerCase()) || sheetLineFor(nm.toLowerCase());\n  if (sheetLine) cat = sheetLine;\n  else {\n    const rootIdx = chain.findIndex(function (c) { return /^(payments?|receipts?-?)$/i.test(c.trim()); });\n    const pickFrom = rootIdx >= 0 && chain[rootIdx + 1] ? [chain[rootIdx + 1]] : chain.slice().reverse();\n    for (let ci = 0; ci < pickFrom.length; ci++) {\n      const cn = String(pickFrom[ci]).replace(/[.].*$/, '').replace(/[0-9]+[ ]*$/, '').replace(/[ ]+via$/i, '').trim();\n      if (cn && !MONTH_FOLDER.test(String(pickFrom[ci]).trim())) { cat = cn; break; }\n    }\n  }\n  if (!cat) cat = chain.length ? 'Other (' + chain[chain.length - 1] + ')' : 'Unfiled';\n  recMonth[mi] += amt;\n  if (!recCatMonth[cat]) recCatMonth[cat] = new Array(12).fill(0);\n  recCatMonth[cat][mi] += amt;\n  receipts_check.expense_receipts_count++;\n  receipts_check.expense_receipts_total += amt;\n  recItems.push({ name: nm, amount: r2(amt), month: mi + 1, payment_date: d.toISOString().slice(0, 10), date_from: dsrc, owner: ownerEmail, fam: famOf(folder.toLowerCase()) || famOf(nm.toLowerCase()) || cat.toLowerCase(), category: cat, folder: folder, link: f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view') });\n});\nreceipts_check.expense_receipts_total = r2(receipts_check.expense_receipts_total);\n// Same payment filed twice (Clark's copy + admin's copy): same amount, different owner, payment dates within 5 days.\nconst dupList = []; let dupTotal = 0; let dupCount = 0;\nconst byAmt = {};\nrecItems.forEach(function (r, ix) { const key = r.amount.toFixed(2); (byAmt[key] = byAmt[key] || []).push(ix); });\nconst dupFlag = {};\nObject.keys(byAmt).forEach(function (key) {\n  const arr = byAmt[key];\n  for (let i = 0; i < arr.length; i++) {\n    for (let j = i + 1; j < arr.length; j++) {\n      const a = recItems[arr[i]]; const b = recItems[arr[j]];\n      if (a.owner === b.owner || a.fam !== b.fam || dupFlag[arr[i]] || dupFlag[arr[j]]) continue;\n      const diff = Math.abs(new Date(a.payment_date).getTime() - new Date(b.payment_date).getTime()) / 86400000;\n      if (diff > 5) continue;\n      dupFlag[arr[i]] = true; dupFlag[arr[j]] = true; dupCount++; dupTotal += b.amount;\n      if (dupList.length < 60) dupList.push({ amount: b.amount, first: { name: a.name, folder: a.folder, payment_date: a.payment_date, owner: a.owner, link: a.link }, second: { name: b.name, folder: b.folder, payment_date: b.payment_date, owner: b.owner, link: b.link } });\n    }\n  }\n});\nreceipts_check.possible_duplicates_count = dupCount;\nreceipts_check.possible_duplicates_total = r2(dupTotal);\nreceipts_check.possible_duplicates = dupList;\nreceipts_check.expense_receipts_total_excl_possible_duplicates = r2(receipts_check.expense_receipts_total - dupTotal);\nif (dupCount) receipts_check.flags.push(dupCount + ' receipt(s) totalling ' + k(dupTotal) + ' look like the same payment filed by both Clark and admin (same amount, same expense type, dates within 5 days) - see possible_duplicates. They are still in the totals; check and delete one copy.');\nif (receipts_check.duplicate_uploads_skipped_count) receipts_check.flags.push(receipts_check.duplicate_uploads_skipped_count + ' duplicate upload(s) totalling ' + k(receipts_check.duplicate_uploads_skipped_total) + ' (same amount, payment date and time) were not counted - see duplicate_uploads_skipped.');\nconst sheetCm = expenditure.categories_monthly || {};\nconst sheetCatNames = Object.keys(sheetCm);\nfunction matchSheetCat(cat) {\n  if (sheetCatNames.indexOf(cat) !== -1) return cat;\n  const words = cat.toLowerCase().split(/[^a-z]+/).filter(function (x) { return x.length > 2; });\n  for (let i = 0; i < sheetCatNames.length; i++) {\n    const sn = sheetCatNames[i].toLowerCase();\n    for (let j = 0; j < words.length; j++) { if (sn.indexOf(words[j].replace(/s$/, '')) !== -1) return sheetCatNames[i]; }\n  }\n  return null;\n}\nconst gapKeys = {};\nfor (let mi = 0; mi < M; mi++) {\n  const rt = r2(recMonth[mi]);\n  const st = expenditure.sheet ? r2(expenditure.monthly[mi]) : null;\n  receipts_check.by_month.push({ month: mi + 1, label: MCAP[mi], receipts_total: rt, sheet_total: st, receipts_above_sheet: st === null ? null : r2(Math.max(0, rt - st)) });\n  if (st !== null && rt - st > 1) receipts_check.flags.push(MCAP[mi] + ' ' + Y + ': receipts in Drive total ' + k(rt) + ' but the expenditure sheet shows ' + k(st) + ' - about ' + k(rt - st) + ' of payments may be missing from the sheet.');\n}\nObject.keys(recCatMonth).forEach(function (cat) {\n  const tot = r2(recCatMonth[cat].slice(0, M).reduce(function (a, b) { return a + b; }, 0));\n  const sc = expenditure.sheet ? matchSheetCat(cat) : null;\n  receipts_check.by_category[cat] = { receipts_total: tot, sheet_line: sc };\n  if (!tot || !expenditure.sheet) return;\n  if (!sc) {\n    receipts_check.flags.push('Receipts in folder \"' + cat + '\" (' + k(tot) + ') have no matching line in the expenditure sheet.');\n    for (let mi = 0; mi < M; mi++) gapKeys[cat + '|' + mi] = true;\n    return;\n  }\n  for (let mi = 0; mi < M; mi++) {\n    const rv = r2(recCatMonth[cat][mi]);\n    const sv = r2(sheetCm[sc][mi]);\n    if (rv - sv > 1) {\n      receipts_check.flags.push(MCAP[mi] + ' ' + Y + ': \"' + cat + '\" receipts total ' + k(rv) + ' but the sheet line \"' + sc + '\" shows ' + k(sv) + '.');\n      gapKeys[cat + '|' + mi] = true;\n    }\n  }\n});\nif (!expenditure.sheet && recItems.length) receipts_check.flags.push('No expenditure sheet found, so receipts could not be compared.');\nreceipts_check.not_in_sheet = recItems.filter(function (r) { return gapKeys[r.category + '|' + (r.month - 1)]; }).slice(0, 60);\nif (receiptFiles.length === 0) receipts_check.flags.push(\"Could not list Clark's receipt files in Google Drive for \" + Y + '.');\nif (receipts_check.not_ct_count) receipts_check.flags.push(receipts_check.not_ct_count + ' receipt(s) totalling ' + k(receipts_check.not_ct_total) + ' do not show CT Stationery Ltd as the payer - see not_ct_receipts.');\nif (receipts_check.flags.length) issues.push(\"Receipts check: \" + receipts_check.flags.length + \" possible gap(s) between Clark's Drive receipts and the expenditure sheet (see receipts_check).\");\n// Add head-lease rent to expenses (from receipts) when the expenditure sheet has no rent line, so profit is not overstated.\nheadLease.total = r2(headLease.total);\nheadLease.by_month = headLease.by_month.map(r2);\nheadLease.total_to_as_of = r2(headLease.by_month.slice(0, M).reduce(function (a, b) { return a + b; }, 0));\n// A sheet line only counts as covering the head lease if its total is close to the rent receipts (at least 80%).\n// A small mixed line such as 'Rental/Rates/Utilities' (e.g. K900) does not cover K1m of landlord rent.\nconst sheetRentTotal = sheetRentLine ? r2((expenditure.categories_monthly[sheetRentLine] || []).slice(0, M).reduce(function (a, b) { return a + (Number(b) || 0); }, 0)) : 0;\nheadLease.sheet_line_found = sheetRentLine;\nheadLease.sheet_line_total = sheetRentTotal;\nheadLease.covered_by_sheet = !!(sheetRentLine && headLease.total_to_as_of > 0 && sheetRentTotal >= 0.8 * headLease.total_to_as_of);\nheadLease.in_expenditure_sheet = headLease.covered_by_sheet ? sheetRentLine : null;\nif (headLease.covered_by_sheet) {\n  for (let mi = 0; mi < M; mi++) {\n    const hv = headLease.by_month[mi]; const sv = r2((expenditure.categories_monthly[sheetRentLine] || [])[mi]);\n    if (hv - sv > 1) receipts_check.flags.push(MCAP[mi] + ' ' + Y + ': landlord rent receipts total ' + k(hv) + ' but the sheet line \"' + sheetRentLine + '\" shows ' + k(sv) + '.');\n  }\n}\nif (!headLease.covered_by_sheet && headLease.count && headLease.total_to_as_of > 0) {\n  headLease.added_to_expenses = true;\n  expenditure.categories_monthly[HEAD_LEASE_LINE] = headLease.by_month.slice();\n  expenditure.categories[HEAD_LEASE_LINE] = headLease.total_to_as_of;\n  for (let mi = 0; mi < M; mi++) expenditure.monthly[mi] = r2(expenditure.monthly[mi] + headLease.by_month[mi]);\n  expenditure.total_to_as_of = r2(expenditure.total_to_as_of + headLease.total_to_as_of);\n  expenditure.added_from_receipts = [{ line: HEAD_LEASE_LINE, amount: headLease.total_to_as_of, source: 'Clark\\'s rent payment receipts in Drive (not on the expenditure sheet)' }];\n  issues.push('Rent paid to the landlord (head lease) is not on the expenditure sheet. ' + k(headLease.total_to_as_of) + ' from ' + headLease.count + ' rent receipts has been added to expenses as its own line - please add a rent line to the sheet.' + (sheetRentLine ? ' The sheet line \"' + sheetRentLine + '\" (' + k(sheetRentTotal) + ') is too small to be the landlord rent, so it was kept as a separate expense.' : ''));\n}\nreceipts_check.head_lease_rent = headLease;\n\n// ---------------- Cash from bank statements ----------------\nconst yStart = Date.UTC(Y, 0, 1);\nconst yEnd = Date.UTC(Y, M, 0);\nconst cash = { accounts: [], note: 'Cash balances come only from printed bank statement balances. Nothing is estimated.' };\nconst byAcct = {};\nstatements.forEach(function (s) { const key = (s.bank || 'BANK') + ' ' + (s.account_last4 || '?'); (byAcct[key] = byAcct[key] || []).push(s); });\nObject.keys(byAcct).forEach(function (key) {\n  const list = byAcct[key];\n  const inYear = list.filter(function (s) { return s.to.getTime() >= yStart && s.from.getTime() <= yEnd; });\n  const priorEnd = list.filter(function (s) { return s.to.getTime() === yStart - 86400000; });\n  const firstInYear = inYear.slice().sort(function (a, b) { return a.from - b.from; })[0] || null;\n  const latest = inYear.slice().sort(function (a, b) { return b.to - a.to; })[0] || null;\n  let bf = null;\n  if (priorEnd.length) bf = { amount: priorEnd[0].closing, source: priorEnd[0].file + ' closing balance at ' + priorEnd[0].to_text };\n  else if (firstInYear && firstInYear.from.getTime() === yStart) bf = { amount: firstInYear.opening, source: firstInYear.file + ' opening balance at ' + firstInYear.from_text };\n  const acct = {\n    account: key,\n    statements_found: list.length,\n    statements_in_period: inYear.map(function (s) { return { file: s.file, from: s.from_text, to: s.to_text, opening: s.opening, closing: s.closing }; }),\n    balance_brought_forward: bf,\n    latest_closing: latest ? { amount: latest.closing, at: latest.to_text, source: latest.file } : null,\n    covers_period_end: latest ? latest.to.getTime() >= yEnd : false,\n  };\n  if (!bf) gaps.push('Opening (brought forward) cash for ' + key + ' at 1 January ' + Y + ': no statement found that starts on 01-JAN-' + Y + ' or ends on 31-DEC-' + (Y - 1) + '.');\n  if (latest && !acct.covers_period_end) gaps.push('Latest ' + key + ' statement found ends ' + latest.to_text + ', before the period end ' + v.period_end + '. Cash at period end needs the later statement(s).');\n  if (inYear.length) cash.accounts.push(acct);\n});\nif (!cash.accounts.length) {\n  notFound.push('Bank statements covering ' + Y + ' (listed PDFs in the Bank Statement folders; ' + statements.length + ' statement(s) read, none overlapping ' + Y + ')');\n  gaps.push('Cash at bank at ' + v.period_end + ': no bank statement for the period was found in Drive.');\n}\n// ---------------- Bank transaction analysis (every line of the BSP statements in the period) ----------------\nconst bankTx = { note: 'Built from every transaction line on the printed bank statements in the period (no AI). Loan schedules and loan payments are taken from the bank statements. Owner confirmed no asset transfer was made in the year.', accounts: [], categories: {}, loan_transactions: [], director_transactions: [], transfer_transactions: [], statements_partly_read: [], unclassified_direction_lines: 0 };\nObject.keys(TX_LABELS).forEach(function (c) { bankTx.categories[c] = { label: TX_LABELS[c], total: 0, count: 0 }; });\nconst seenStmt = {};\nstatements.forEach(function (s) {\n  if (!(s.to.getTime() >= yStart && s.from.getTime() <= yEnd)) return;\n  const sk = (s.bank || '') + '|' + (s.account_last4 || '') + '|' + s.from_text + '|' + s.to_text;\n  if (seenStmt[sk]) return; seenStmt[sk] = true;\n  const p = s.parsed || { tx: [], unknown: 0 };\n  let ins = 0, outs = 0;\n  p.tx.forEach(function (x) {\n    if (!x.dir) return;\n    if (x.dir === 'in') ins += x.amount; else outs += x.amount;\n    const c = classifyTx(x.desc, x.dir);\n    bankTx.categories[c].total += x.amount; bankTx.categories[c].count++;\n    const row = { date: x.date, description: x.desc.slice(0, 120), money_in: x.dir === 'in' ? r2(x.amount) : null, money_out: x.dir === 'out' ? r2(x.amount) : null, statement: s.file };\n    if (/^loan_/.test(c)) bankTx.loan_transactions.push(row);\n    else if (/^director_/.test(c)) bankTx.director_transactions.push(row);\n    else if (/^transfers_/.test(c) && x.amount >= 1000) bankTx.transfer_transactions.push(row);\n  });\n  bankTx.unclassified_direction_lines += p.unknown;\n  const check = r2((s.opening + ins - outs) - s.closing);\n  bankTx.accounts.push({ statement: s.file, account: (s.bank || 'BANK') + ' ' + (s.account_last4 || '?'), from: s.from_text, to: s.to_text, opening: s.opening, closing: s.closing, lines_read: p.tx.length, money_in: r2(ins), money_out: r2(outs), check_difference: check, fully_read: Math.abs(check) < 1 });\n  if (Math.abs(check) >= 1) bankTx.statements_partly_read.push(s.file + ' (' + s.from_text + ' to ' + s.to_text + '): lines read do not add up to the closing balance by ' + k(check) + (s.truncated ? ' - statement text was cut off at 30,000 characters' : ''));\n});\nObject.keys(bankTx.categories).forEach(function (c) { bankTx.categories[c].total = r2(bankTx.categories[c].total); });\nbankTx.loan_transactions = bankTx.loan_transactions.slice(0, 80);\nbankTx.director_transactions = bankTx.director_transactions.slice(0, 60);\nbankTx.transfer_transactions = bankTx.transfer_transactions.slice(0, 60);\nconst CT = bankTx.categories;\nbankTx.summary = {\n  operating_receipts: r2(CT.receipts_tenants_and_other.total),\n  operating_payments: r2(-(CT.payments_suppliers_staff_other.total + CT.bank_fees.total + CT.cash_withdrawals.total)),\n  rental_bonds_net: r2(CT.bonds_received.total - CT.bond_refunds.total),\n  loans_net: r2(CT.loan_receipts.total - CT.loan_repayments.total),\n  loan_repayments_paid: r2(CT.loan_repayments.total),\n  directors_net: r2(CT.director_receipts.total - CT.director_payments.total),\n  transfers_between_ct_accounts_net: r2(CT.transfers_from_other_ct_accounts.total - CT.transfers_to_other_ct_accounts.total),\n  fixed_asset_transfers: 0,\n};\nbankTx.summary.net_movement_from_lines = r2(bankTx.summary.operating_receipts + bankTx.summary.operating_payments + bankTx.summary.rental_bonds_net + bankTx.summary.loans_net + bankTx.summary.directors_net + bankTx.summary.transfers_between_ct_accounts_net);\nif (!bankTx.accounts.length) gaps.push('Bank transaction analysis: no BSP statement lines could be read for the period.');\nif (bankTx.statements_partly_read.length) gaps.push('Some bank statements were only partly read, so the bank analysis is incomplete: ' + bankTx.statements_partly_read.join('; '));\nif (!CT.loan_repayments.count && !CT.loan_receipts.count) gaps.push('No loan lines found in the BSP statement descriptions. Loans paid from the Kina or TISA accounts are not analysed (those statements use a column layout this pack cannot read line by line).');\ngaps.push('Kina account 30505410 and TISA statements are not analysed line by line - only BSP is. Loan schedules (opening/closing loan balances, interest vs principal) still need the accountant or the lender statements.');\n\ncash.total_latest_closing = cash.accounts.length ? r2(cash.accounts.reduce(function (a, c) { return a + (c.latest_closing ? c.latest_closing.amount : 0); }, 0)) : null;\n\n// ---------------- Reconciliations (Xero vs Drive) ----------------\nconst recon = [];\nfunction addRecon(item, xv, xs, dv, ds, note) {\n  const row = { item: item, xero: xv === null || xv === undefined ? null : r2(xv), xero_source: xs, drive: dv === null || dv === undefined ? null : r2(dv), drive_source: ds };\n  row.difference = (row.xero !== null && row.drive !== null) ? r2(row.xero - row.drive) : null;\n  row.status = row.difference === null ? 'cannot compare - one side missing' : (Math.abs(row.difference) < 1 ? 'agrees' : 'difference - needs explanation');\n  row.note = note;\n  recon.push(row);\n}\naddRecon('Rent collected Jan-' + MCAP[M - 1] + ' ' + Y,\n  xero.rental_performance ? xero.rental_performance.collected_to_as_of : null, 'Xero rental invoices dated Jan-' + MCAP[M - 1] + ', paid portion (incl. GST)',\n  rental.sheets.length ? rental.collected_to_as_of : null, 'Drive rental income sheets, monthly payment columns',\n  'Xero counts payments against invoices by invoice month; the Drive sheet records cash by month received. Timing and GST explain some difference.');\naddRecon('Rental income (revenue) Jan-' + MCAP[M - 1] + ' ' + Y,\n  ytd ? ytd.rental_income : null, 'Xero invoices on rental accounts, excl. GST (accrual)',\n  rental.sheets.length ? rental.collected_to_as_of : null, 'Drive rental income sheets (cash received)',\n  'Accrual revenue vs cash received. The gap is largely unpaid rent (arrears) and GST.');\naddRecon('Operating expenses Jan-' + MCAP[M - 1] + ' ' + Y,\n  ytd ? ytd.operating_expenses : null, 'Xero bills, spend money and expense-account lines (net of recoveries)',\n  expenditure.sheet ? expenditure.total_to_as_of : null, 'Drive monthly expenditure sheet',\n  'A large difference usually means supplier costs are recorded in the Drive sheet but not entered in Xero.');\nconst xElec = ytd && ytd.accounts ? Object.keys(ytd.accounts).filter(function (a) { return /445|light|power|electric/i.test(a); }).reduce(function (s, a) { return s + Number(ytd.accounts[a] || 0); }, 0) : null;\nconst dElec = expenditure.sheet ? Object.keys(expenditure.categories).filter(function (c) { return /electric|power/i.test(c); }).reduce(function (s, c) { return s + expenditure.categories[c]; }, 0) : null;\naddRecon('Electricity Jan-' + MCAP[M - 1] + ' ' + Y, xElec, 'Xero account 445 Light, Power, Heating (net of tenant recoveries)', dElec, 'Drive expenditure sheet \"Electricity\" line',\n  'Xero nets tenant electricity recharges against the cost; Drive shows the gross amount paid.');\naddRecon('Trade receivables (tenants)', xero.receivables ? xero.receivables.total : null, 'Xero outstanding sales invoices, all years', xero.unpaid_invoices_this_year ? xero.unpaid_invoices_this_year.total : null, 'Xero unpaid invoices dated ' + Y + ' only',\n  'Both from Xero. The difference is the arrears carried from invoices dated before ' + Y + '.');\naddRecon('Cash at bank at ' + v.period_end, null, 'Not available - Xero bank balances need report access', cash.total_latest_closing, 'Latest printed bank statement balance(s) in Drive',\n  'Cash can only be confirmed from bank statements. Check the statement date covers the period end.');\n\n// ---------------- Draft statement working ----------------\nconst draft = {\n  status: 'DRAFT - for accountant review. Not final, not lodged.',\n  period: v.period_label,\n  revenue: {\n    rental_income_accrual_xero: ytd ? r2(ytd.rental_income) : null,\n    other_income_xero: ytd ? r2(ytd.other_income) : null,\n    rent_cash_received_drive: rental.sheets.length ? rental.collected_to_as_of : null,\n  },\n  expenses_drive_by_category: expenditure.categories,\n  expenses_drive_total: expenditure.sheet ? expenditure.total_to_as_of : null,\n  expenses_xero_by_account: ytd ? ytd.accounts : {},\n  expenses_xero_total: ytd ? r2(ytd.operating_expenses) : null,\n  working_a_xero_only: ytd ? { revenue: r2(ytd.total_revenue), expenses: r2(ytd.operating_expenses), profit_before_tax: r2(ytd.net_profit_before_tax) } : null,\n  working_b_xero_revenue_less_drive_expenses: (ytd && expenditure.sheet) ? { revenue: r2(ytd.total_revenue), expenses: expenditure.total_to_as_of, profit_before_tax: r2(ytd.total_revenue - expenditure.total_to_as_of) } : null,\n  working_c_drive_cash_basis: (rental.sheets.length && expenditure.sheet) ? { revenue: rental.collected_to_as_of, expenses: expenditure.total_to_as_of, surplus: r2(rental.collected_to_as_of - expenditure.total_to_as_of) } : null,\n  balance_sheet_items: {\n    trade_receivables_xero: xero.receivables ? xero.receivables.total : null,\n    trade_payables_xero: xero.payables_total !== undefined ? xero.payables_total : null,\n    cash_at_bank_statements: cash.total_latest_closing,\n  },\n  needs_accountant_input: [\n    'Depreciation and the fixed asset register (property, vehicles, equipment)',\n    'Income tax expense and tax payable (no tax rate is applied in this pack)',\n    'Share capital, retained earnings and opening equity',\n    'Loan balances at year end and the interest/principal split (repayments seen in the bank statements are listed in bank_transaction_analysis); accruals, GST payable and other liabilities',\n    'Choice of working (A, B or C) and adjustments between Xero and the Drive records',\n  ],\n};\nif (!xero.payables_total) gaps.push('Trade payables show K0.00 in Xero - supplier bills appear not to be entered in Xero.');\n\n// ---------------- 2024 statement layout (same headings and line items as the Amended 2024 Financial Statements) ----------------\nconst ADMIN_RE = /business|communication|stationar|printing|allowance|staff|rates|office|telephone|internet|bank fee|subscription/i;\nconst adminLines = {}; const opLines = {};\nObject.keys(expenditure.categories).forEach(function (c) { const a = expenditure.categories[c]; if (!a) return; if (ADMIN_RE.test(c)) adminLines[c] = a; else opLines[c] = a; });\nfunction sumObj(o) { return r2(Object.keys(o).reduce(function (t, x) { return t + o[x]; }, 0)); }\nconst adminTot = expenditure.sheet ? sumObj(adminLines) : null;\nconst opTot = expenditure.sheet ? sumObj(opLines) : null;\nconst revAcc = ytd ? r2(ytd.rental_income) : null;\nconst totExp = (adminTot !== null && opTot !== null) ? r2(adminTot + opTot) : null;\nconst acct0 = cash.accounts[0] || null;\nconst cashBf = acct0 && acct0.balance_brought_forward ? acct0.balance_brought_forward.amount : null;\nconst cashCf = cash.total_latest_closing;\nconst cfReceipts = rental.sheets.length ? rental.collected_to_as_of : null;\nconst cfPayments = expenditure.sheet ? r2(-expenditure.total_to_as_of) : null;\nconst cfOperating = (cfReceipts !== null && cfPayments !== null) ? r2(cfReceipts + cfPayments) : null;\nconst netChange = (cashBf !== null && cashCf !== null) ? r2(cashCf - cashBf) : null;\nconst layout2024 = {\n  note: 'Same statements, headings and line items as the Amended 2024 Financial Statements. Statement of Comprehensive Income uses working B (Xero rental income, accrual; Drive expenditure sheet). Expenses split into Administrative and Operational by category name. Lines marked null are NOT AVAILABLE - needs accountant input.',\n  comprehensive_income: {\n    rental_income: revAcc,\n    administrative_expenses: adminTot, administrative_breakdown: adminLines,\n    operational_expenses: opTot, operational_breakdown: opLines,\n    depreciation: null,\n    total_expenditures_before_depreciation: totExp,\n    operating_profit_before_depreciation: (revAcc !== null && totExp !== null) ? r2(revAcc - totExp) : null,\n    other_comprehensive_income: 0,\n    income_tax_expense: null,\n    net_profit_after_tax: null,\n  },\n  changes_in_equity: { opening_balance_1_january: null, net_profit_for_period: null, closing_balance: null, note: 'Needs the audited 31 December ' + (Y - 1) + ' equity, depreciation and tax from the accountant.' },\n  financial_position: {\n    cash_and_cash_at_bank: cashCf, cash_source: acct0 && acct0.latest_closing ? acct0.latest_closing.source + ' at ' + acct0.latest_closing.at : null,\n    loans_receivable: null,\n    trade_receivables_additional_line: xero.receivables ? xero.receivables.total : null,\n    property_plant_equipment: null,\n    trade_and_other_creditors: null, creditors_note: 'Xero shows K' + (xero.payables_total || 0) + ' payables because supplier bills are not entered in Xero.',\n    provisions: null, shareholder_loans_payable: null,\n    issued_capital: 1, retained_earnings: null, current_year_earnings: null,\n  },\n  cash_flows: {\n    receipts: cfReceipts, receipts_source: 'Drive rental income sheets (cash received)',\n    payment_to_suppliers_and_employees: cfPayments, payments_source: 'Drive monthly expenditure sheet',\n    rental_bonds: null,\n    net_cash_from_operating_before_bonds: cfOperating,\n    rental_bonds_net_per_bank: bankTx.accounts.length ? bankTx.summary.rental_bonds_net : null,\n    loans_received_per_bank: bankTx.accounts.length ? r2(CT.loan_receipts.total) : null,\n    loan_repayments_per_bank: bankTx.accounts.length ? r2(-CT.loan_repayments.total) : null,\n    directors_net_per_bank: bankTx.accounts.length ? bankTx.summary.directors_net : null,\n    transfers_between_ct_accounts_net: bankTx.accounts.length ? bankTx.summary.transfers_between_ct_accounts_net : null,\n    purchase_or_transfer_of_fixed_assets: 0, fixed_assets_note: 'Owner confirmed no asset transfer was made in the year. Capital works paid through the bank (e.g. glass panels, construction) are inside supplier payments - accountant to decide if any should be capitalised.',\n    related_party_loans: null, shareholder_loans: null,\n    bank_basis_operating_receipts: bankTx.accounts.length ? bankTx.summary.operating_receipts : null,\n    bank_basis_operating_payments: bankTx.accounts.length ? bankTx.summary.operating_payments : null,\n    bank_basis_net_movement: bankTx.accounts.length ? bankTx.summary.net_movement_from_lines : null,\n    cash_brought_forward: cashBf, cash_carried_forward: cashCf,\n    net_change_in_cash_per_bank: netChange,\n    unexplained_movement: (netChange !== null && cfOperating !== null) ? r2(netChange - cfOperating) : null,\n    unexplained_note: 'Difference between the bank movement and (rent sheet less expenditure sheet). See bank_transaction_analysis: it breaks the bank movement into receipts, payments, bonds, loan repayments, directors refunds and transfers between CT accounts. No asset transfer was made (owner confirmed).',\n  },\n};\n\nconst out = {\n  ok: true,\n  statement_2024_layout: layout2024,\n  status: 'draft',\n  company: 'CT Stationery Limited (trading as CT HUB)',\n  year: Y, as_of_month: M, period_label: v.period_label, period_start: v.period_start, period_end: v.period_end,\n  currency: 'PGK',\n  template_note: 'Lay this out in the exact 2024 Financial Statements layout (Directors report, Accountants statement, Statement of Comprehensive Income, Changes in Equity, Financial Position, Cash Flows, Notes) with 2024 figures as comparatives.',\n  xero: xero,\n  drive: { rental_income: rental, expenditure: expenditure, cash: cash },\n  reconciliations: recon,\n  receipts_check: receipts_check,\n  head_lease_rent: headLease,\n  bank_transaction_analysis: bankTx,\n  draft_statement_working: draft,\n  data_issues: issues,\n  gaps: gaps,\n  files_read: filesRead.concat(cash.accounts.length ? statements.filter(function (s) { return s.to.getTime() >= yStart - 86400000 && s.from.getTime() <= yEnd; }).map(function (s) { return { name: s.file, role: 'bank_statement', link: s.link }; }) : []),\n  files_failed: filesFailed,\n  files_searched_not_found: notFound,\n  files_excluded_other_company: (picks[0] && picks[0].excluded_other_company) || [],\n  drive_rule: 'All admin Drive files are treated as CT Stationery Limited (CT HUB) documents, except files inside a folder named after a different company (e.g. Ltd/Limited/Inc names or LA- tenant folders).',\n};\n\n// ---------------- report_text ----------------\nconst L = [];\nL.push('DRAFT FINANCIAL STATEMENTS WORKING PACK - CT Stationery Limited (trading as CT HUB)');\nL.push('DRAFT - for accountant review. Not final, not lodged. ' + v.period_label + '. Currency PGK.');\nL.push('');\nL.push('1. SOURCES CHECKED');\nL.push('Xero: year-to-date accounts ' + (xero.available.management_accounts ? 'read' : 'NOT read') + '; rental performance ' + (xero.available.rental_performance ? 'read' : 'NOT read') + '; unpaid invoices ' + (xero.available.unpaid_invoices ? 'read' : 'NOT read') + '; bank accounts ' + (xero.available.bank_accounts ? 'read' : 'NOT read') + '.');\nL.push('Drive files read: ' + (out.files_read.length ? out.files_read.map(function (f) { return f.name; }).join('; ') : 'none') + '.');\nL.push('');\nL.push('2. REVENUE');\nL.push('Rental income per Xero (accrual, excl. GST): ' + (ytd ? k(ytd.rental_income) : 'n/a'));\nL.push('Other income per Xero: ' + (ytd ? k(ytd.other_income) : 'n/a'));\nL.push('Rent cash received per Drive sheets: ' + (rental.sheets.length ? k(rental.collected_to_as_of) : 'n/a'));\nrental.sheets.forEach(function (s) { L.push('  - ' + s.name + ': ' + k(s.collected_to_as_of)); });\nif (xero.rental_performance) L.push('Xero rent invoiced Jan-' + MCAP[M - 1] + ' (incl. GST): ' + k(xero.rental_performance.invoiced_to_as_of) + ', collected ' + k(xero.rental_performance.collected_to_as_of));\nL.push('');\nL.push('3. EXPENSES');\nL.push('Per Drive expenditure sheet (Jan-' + MCAP[M - 1] + '): ' + (expenditure.sheet ? k(expenditure.total_to_as_of) : 'n/a'));\nObject.keys(expenditure.categories).forEach(function (c) { if (expenditure.categories[c] !== 0) L.push('  - ' + c + ': ' + k(expenditure.categories[c]) + (c === HEAD_LEASE_LINE && headLease.added_to_expenses ? ' (from rent receipts - not on the sheet)' : '')); });\nL.push('Per Xero (net of recoveries): ' + (ytd ? k(ytd.operating_expenses) : 'n/a'));\nif (ytd) Object.keys(ytd.accounts || {}).forEach(function (a) { if (!/rental income/i.test(a)) L.push('  - ' + a + ': ' + k(ytd.accounts[a])); });\nL.push('');\nL.push('4. DRAFT PROFIT WORKINGS (before depreciation and tax)');\nif (draft.working_a_xero_only) L.push('A. Xero only: revenue ' + k(draft.working_a_xero_only.revenue) + ' less expenses ' + k(draft.working_a_xero_only.expenses) + ' = ' + k(draft.working_a_xero_only.profit_before_tax));\nif (draft.working_b_xero_revenue_less_drive_expenses) L.push('B. Xero revenue less Drive expenses: ' + k(draft.working_b_xero_revenue_less_drive_expenses.revenue) + ' less ' + k(draft.working_b_xero_revenue_less_drive_expenses.expenses) + ' = ' + k(draft.working_b_xero_revenue_less_drive_expenses.profit_before_tax));\nif (draft.working_c_drive_cash_basis) L.push('C. Drive cash basis: rent received ' + k(draft.working_c_drive_cash_basis.revenue) + ' less expenses paid ' + k(draft.working_c_drive_cash_basis.expenses) + ' = ' + k(draft.working_c_drive_cash_basis.surplus));\nL.push('The accountant should choose the basis. No depreciation or tax has been applied.');\nL.push('');\nL.push('5. BALANCE SHEET ITEMS AVAILABLE');\nL.push('Trade receivables (Xero, all years): ' + (xero.receivables ? k(xero.receivables.total) : 'n/a'));\nif (xero.receivables) L.push('  Ageing: ' + Object.keys(xero.receivables.ageing).map(function (b) { return b + ' ' + k(xero.receivables.ageing[b]); }).join('; '));\nL.push('Trade payables (Xero): ' + (xero.payables_total !== undefined ? k(xero.payables_total) : 'n/a'));\nif (cash.accounts.length) cash.accounts.forEach(function (a) {\n  L.push('Cash ' + a.account + ': brought forward ' + (a.balance_brought_forward ? k(a.balance_brought_forward.amount) + ' (' + a.balance_brought_forward.source + ')' : 'not found') + '; latest closing ' + (a.latest_closing ? k(a.latest_closing.amount) + ' at ' + a.latest_closing.at + ' (' + a.latest_closing.source + ')' : 'not found'));\n});\nelse L.push('Cash at bank: no bank statement for the period found - needs accountant input.');\nL.push('Needs accountant input: ' + draft.needs_accountant_input.join('; ') + '.');\nL.push('');\nL.push('5A. BANK TRANSACTION ANALYSIS (BSP statement lines, ' + bankTx.accounts.length + ' statement(s))');\nObject.keys(CT).forEach(function (c) { if (CT[c].count) L.push('- ' + CT[c].label + ': ' + k(CT[c].total) + ' (' + CT[c].count + ' lines)'); });\nL.push('Net movement from statement lines: ' + k(bankTx.summary.net_movement_from_lines) + '. Fixed asset transfers: K0.00 (owner confirmed none).');\nbankTx.loan_transactions.slice(0, 25).forEach(function (x) { L.push('  Loan: ' + x.date + ' ' + (x.money_out !== null ? 'paid ' + k(x.money_out) : 'received ' + k(x.money_in)) + ' - ' + x.description); });\nif (bankTx.statements_partly_read.length) L.push('Partly read: ' + bankTx.statements_partly_read.join('; '));\nL.push('');\nL.push('6. XERO vs DRIVE RECONCILIATION');\nrecon.forEach(function (rc) { L.push('- ' + rc.item + ': Xero ' + k(rc.xero) + ' | Drive ' + k(rc.drive) + ' | difference ' + k(rc.difference) + ' - ' + rc.status + '. ' + rc.note); });\nL.push('');\nL.push('7. DATA ISSUES');\n(issues.length ? issues : ['none found']).forEach(function (s) { L.push('- ' + s); });\nL.push('');\nL.push('8. GAPS');\n(gaps.length ? gaps : ['none']).forEach(function (s) { L.push('- ' + s); });\nL.push('');\nL.push('9. FILES SEARCHED FOR BUT NOT FOUND OR NOT READABLE');\nout.files_excluded_other_company.forEach(function (x) { L.push('- Skipped (other company folder \"' + x.folder + '\"): ' + x.name); });\nconst nf = notFound.concat(filesFailed.map(function (f) { return f.name + ' (' + f.reason + ')'; }));\n(nf.length ? nf : ['none']).forEach(function (s) { L.push('- ' + s); });\nout.report_text = L.join('\\n');\nreturn [{ json: out }];"
+      }
+    },
+    {
+      "id": "f3aa9a1f-577c-4d52-aeb1-5e8e3c72cc79",
+      "name": "Return Request Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        912,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const j = $input.first().json || {};\nreturn [{ json: { ok: false, error: j.error || { code: 'invalid_request', message: 'The request could not be read.' } } }];"
+      }
+    }
+  ],
+  "connections": {
+    "When Called by Claudia": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Request Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Valid?": {
+      "main": [
+        [
+          {
+            "node": "Get Xero Year-to-Date Accounts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Request Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Xero Year-to-Date Accounts": {
+      "main": [
+        [
+          {
+            "node": "Get Xero Rental Performance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Xero Rental Performance": {
+      "main": [
+        [
+          {
+            "node": "Get Xero Unpaid Invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Xero Unpaid Invoices": {
+      "main": [
+        [
+          {
+            "node": "Get Xero Bank Accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Xero Bank Accounts": {
+      "main": [
+        [
+          {
+            "node": "Find Rental Income Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Rental Income Sheets": {
+      "main": [
+        [
+          {
+            "node": "Find Expenditure Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Expenditure Sheet": {
+      "main": [
+        [
+          {
+            "node": "Find Bank Statements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Bank Statements": {
+      "main": [
+        [
+          {
+            "node": "List Drive Folders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Drive Folders": {
+      "main": [
+        [
+          {
+            "node": "List Clark Receipt Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Clark Receipt Files": {
+      "main": [
+        [
+          {
+            "node": "Get Receipt Dates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Receipt Dates": {
+      "main": [
+        [
+          {
+            "node": "Pick Files to Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Files to Read": {
+      "main": [
+        [
+          {
+            "node": "Read Drive Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Drive Files": {
+      "main": [
+        [
+          {
+            "node": "Build Financial Statements Pack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 0,
+  "meta": null
+}

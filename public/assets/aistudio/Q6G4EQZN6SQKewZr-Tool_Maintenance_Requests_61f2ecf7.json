@@ -1,0 +1,880 @@
+{
+  "name": "Tool – Maintenance Requests",
+  "nodes": [
+    {
+      "id": "e8a61b5c-c2bf-4692-88ba-a3619f585b24",
+      "name": "When Called by Claudia",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "requester_email",
+              "type": "string"
+            },
+            {
+              "name": "requester_role",
+              "type": "string"
+            },
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "issue",
+              "type": "string"
+            },
+            {
+              "name": "location",
+              "type": "string"
+            },
+            {
+              "name": "priority",
+              "type": "string"
+            },
+            {
+              "name": "request_id",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "note",
+              "type": "string"
+            },
+            {
+              "name": "photo_document_id",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "af330084-0788-474d-8ad7-e909993ae3d3",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        352
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const OWNERS = ['cpiokole@gmail.com', 'krapawid61@gmail.com', 'kennethrapa61@gmail.com'];\nconst tz = 'Pacific/Port_Moresby';\nconst j = $input.first().json || {};\nconst s = (v) => String(v === null || v === undefined ? '' : v).trim();\nconst email = s(j.requester_email).toLowerCase();\nconst role = s(j.requester_role).toLowerCase();\nconst action = s(j.action).toLowerCase();\nconst isOwner = OWNERS.includes(email);\nconst isMgmt = isOwner || role === 'management';\nconst fail = (code, message) => [{ json: { route: 'error', ok: false, error: { code: code, message: message } } }];\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return fail('invalid_request', 'A valid requester_email is required.');\nconst STATUSES = ['open', 'in_progress', 'completed', 'cancelled'];\nconst base = { requester_email: email, is_management: isMgmt, action: action };\nif (action === 'create') {\n  const issue = s(j.issue);\n  if (issue.length < 3 || issue.length > 2000) return fail('invalid_request', 'Please describe the issue (3 to 2000 characters).');\n  let priority = s(j.priority).toLowerCase();\n  if (!['low', 'normal', 'urgent'].includes(priority)) priority = 'normal';\n  const now = DateTime.now().setZone(tz);\n  const ymd = now.toFormat('yyyy-MM-dd');\n  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';\n  let rand = '';\n  for (let i = 0; i < 6; i++) rand += chars[Math.floor(Math.random() * chars.length)];\n  const requestId = 'MR-' + now.toFormat('yyyyMMdd') + '-' + rand;\n  const where = 'EmailAddress==\"' + email.replace(/\"/g, '') + '\"';\n  return [{ json: Object.assign({}, base, {\n    route: 'create', issue: issue, location: s(j.location).slice(0, 200), priority: priority,\n    photo_document_id: s(j.photo_document_id).slice(0, 100), request_id: requestId, date: ymd,\n    xero_url: 'https://api.xero.com/api.xro/2.0/Contacts?where=' + encodeURIComponent(where)\n  }) }];\n}\nif (action === 'list') {\n  let status = s(j.status).toLowerCase();\n  if (!STATUSES.includes(status)) status = '';\n  return [{ json: Object.assign({}, base, { route: 'list', status_filter: status }) }];\n}\nif (action === 'update_status') {\n  if (!isMgmt) return fail('forbidden', 'Only CT HUB management can change the status of a maintenance request.');\n  const requestId = s(j.request_id).toUpperCase();\n  if (!/^MR-\\d{8}-[A-Z0-9]{6}$/.test(requestId)) return fail('invalid_request', 'request_id must look like MR-YYYYMMDD-XXXXXX.');\n  const status = s(j.status).toLowerCase();\n  if (!STATUSES.includes(status)) return fail('invalid_request', 'status must be one of: open, in_progress, completed, cancelled.');\n  return [{ json: Object.assign({}, base, { route: 'update', request_id: requestId, status: status, note: s(j.note).slice(0, 1000) }) }];\n}\nreturn fail('invalid_request', 'action must be create, list or update_status.');"
+      }
+    },
+    {
+      "id": "c8d564b5-2e6e-41a4-8177-794de9dd8b9b",
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        496,
+        320
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "create",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "create"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "list",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "list"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "update",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "update"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "error",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "error"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "7de9b15d-72fc-4c55-af11-b55a9c657549",
+      "name": "Find Tenant in Xero",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.xero_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "xeroOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xero-tenant-id",
+              "value": "3e301715-456b-4c47-90fa-a626b06d9b70"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "xeroOAuth2Api": {
+          "id": "skU1YEBs78E5efEl",
+          "name": "Xero account"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "eae21ab1-e229-434a-b769-29b9f7528758",
+      "name": "Build New Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const tz = 'Pacific/Port_Moresby';\nconst v = $('Validate Request').first().json;\nconst list = [];\nfor (const it of $input.all()) {\n  const x = it.json || {};\n  if (Array.isArray(x.Contacts)) { for (const c of x.Contacts) list.push(c); }\n  else if (x.ContactID) list.push(x);\n}\nconst c = list.find((x) => x && x.ContactStatus !== 'ARCHIVED') || list[0] || null;\nconst contactName = c && c.Name ? c.Name : v.requester_email;\nconst contactId = c && c.ContactID ? c.ContactID : '';\nconst now = DateTime.now().setZone(tz);\nconst label = { low: 'Low', normal: 'Normal', urgent: 'URGENT' }[v.priority] || 'Normal';\nconst lines = [\n  'A new maintenance request was logged through Claudia.',\n  '',\n  'Request ID: ' + v.request_id,\n  'Tenant: ' + contactName,\n  'Email: ' + v.requester_email,\n  'Location: ' + (v.location || 'Not given'),\n  'Priority: ' + label,\n  'Date: ' + now.toFormat('d LLL yyyy, h:mm a'),\n  '',\n  'Issue:',\n  v.issue\n];\nif (v.photo_document_id) lines.push('', 'Photo document: ' + v.photo_document_id);\nlines.push('', 'Ask Claudia to update the status, e.g. \"set ' + v.request_id + ' to in_progress\".', '', 'Claudia at CT HUB');\nreturn [{ json: {\n  request_id: v.request_id, contact_name: contactName, contact_id: contactId, email_address: v.requester_email,\n  issue: v.issue, location: v.location, priority: v.priority, photo_document_id: v.photo_document_id,\n  status: 'open', date: v.date, timestamp: now.toISO(), updated_at: now.toISO(),\n  subject: (v.priority === 'urgent' ? '[URGENT] ' : '') + 'New maintenance request ' + v.request_id + ' – ' + contactName,\n  body: lines.join('\\n')\n} }];"
+      }
+    },
+    {
+      "id": "f9f8ea60-bf08-47ee-9eee-089a57213de0",
+      "name": "Save Request",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1248,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "request_id": "={{ $json.request_id }}",
+            "contact_name": "={{ $json.contact_name }}",
+            "contact_id": "={{ $json.contact_id }}",
+            "email_address": "={{ $json.email_address }}",
+            "issue": "={{ $json.issue }}",
+            "location": "={{ $json.location }}",
+            "priority": "={{ $json.priority }}",
+            "photo_document_id": "={{ $json.photo_document_id }}",
+            "status": "open",
+            "note": "",
+            "date": "={{ $json.date }}",
+            "timestamp": "={{ $json.timestamp }}",
+            "updated_at": "={{ $json.updated_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "request_id",
+              "displayName": "request_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contact_name",
+              "displayName": "contact_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "contact_id",
+              "displayName": "contact_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "email_address",
+              "displayName": "email_address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "issue",
+              "displayName": "issue",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "priority",
+              "displayName": "priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "photo_document_id",
+              "displayName": "photo_document_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "78e407cb-416f-4235-b926-b34eb2466303",
+      "name": "Email Management",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1472,
+        128
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "propertymanager@ctgroup21.com",
+        "subject": "={{ $('Build New Request').first().json.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Build New Request').first().json.body }}",
+        "options": {
+          "senderName": "Claudia at CT HUB",
+          "appendAttribution": false,
+          "ccList": "cpiokole@gmail.com"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "ecEXKgNxvZzBvJSV",
+          "name": "Gmail account"
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "webhookId": "93259ba7-ea59-4aab-8344-8791a12ed970"
+    },
+    {
+      "id": "7b5328d5-99ab-4b00-a155-648c3562128f",
+      "name": "Create Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $('Build New Request').first().json;\nconst g = $input.first().json || {};\nreturn [{ json: { ok: true, action: 'create', management_notified: !g.error, request: {\n  request_id: r.request_id, issue: r.issue, location: r.location, priority: r.priority,\n  status: 'open', date: r.date, contact_name: r.contact_name\n} } }];"
+      }
+    },
+    {
+      "id": "d6068013-fe6e-46e8-806a-5cb4da6b93e9",
+      "name": "Get Requests",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        320
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "5753ecb1-f06c-4922-901f-1ec78a962635",
+      "name": "Format List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const v = $('Validate Request').first().json;\nlet rows = $input.all().map((i) => i.json).filter((r) => r && Object.keys(r).length > 0 && (r.issue || r.request_id));\nif (!v.is_management) rows = rows.filter((r) => String(r.email_address || '').trim().toLowerCase() === v.requester_email);\nif (v.status_filter) rows = rows.filter((r) => String(r.status || '').toLowerCase() === v.status_filter);\nconst when = (r) => new Date(r.timestamp || r.createdAt || r.date || 0).getTime() || 0;\nrows.sort((a, b) => when(b) - when(a));\nconst total = rows.length;\nconst requests = rows.slice(0, 50).map((r) => ({\n  request_id: r.request_id || ('row-' + r.id),\n  issue: r.issue || '',\n  location: r.location || '',\n  priority: r.priority || 'normal',\n  status: r.status || 'open',\n  date: r.date ? String(r.date).slice(0, 10) : '',\n  contact_name: r.contact_name || '',\n  note: r.note || '',\n  updated_at: r.updated_at || ''\n}));\nreturn [{ json: { ok: true, action: 'list', count: requests.length, total_matches: total, requests: requests } }];"
+      }
+    },
+    {
+      "id": "154cdbc8-2802-4098-aa63-7e429c0c3cf8",
+      "name": "Find Request",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        608
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.request_id }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 5
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "f6d2e36b-6a46-4252-a045-5c85c390f302",
+      "name": "Check Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        608
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const tz = 'Pacific/Port_Moresby';\nconst v = $('Validate Request').first().json;\nconst r = $input.all().map((i) => i.json).find((x) => x && x.request_id === v.request_id);\nif (!r) return [{ json: { found: false, ok: false, error: { code: 'not_found', message: 'No maintenance request ' + v.request_id + ' was found.' } } }];\nconst now = DateTime.now().setZone(tz);\nconst note = v.note || r.note || '';\nconst tenantEmail = String(r.email_address || '').trim().toLowerCase();\nconst label = { open: 'Open', in_progress: 'In progress', completed: 'Completed', cancelled: 'Cancelled' }[v.status];\nconst lines = [\n  'Dear ' + (r.contact_name || 'tenant') + ',',\n  '',\n  'Your maintenance request ' + v.request_id + ' has been updated.',\n  '',\n  'Issue: ' + (r.issue || ''),\n  'New status: ' + label\n];\nif (v.note) lines.push('Note: ' + v.note);\nlines.push('', 'Kind regards,', 'Claudia', 'CT HUB Assistant');\nreturn [{ json: {\n  found: true, request_id: v.request_id, status: v.status, note: note, updated_at: now.toISO(),\n  tenant_email: /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(tenantEmail) ? tenantEmail : '',\n  subject: 'Maintenance request ' + v.request_id + ' – ' + label,\n  body: lines.join('\\n'),\n  request: {\n    request_id: v.request_id, issue: r.issue || '', location: r.location || '', priority: r.priority || 'normal',\n    status: v.status, date: r.date ? String(r.date).slice(0, 10) : '', contact_name: r.contact_name || ''\n  }\n} }];"
+      }
+    },
+    {
+      "id": "65f1dd46-da6b-4550-a6ee-fa4c2cb12504",
+      "name": "Request Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1248,
+        608
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.found }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "48c21776-1ecf-4ed2-baef-d16b3779407f",
+      "name": "Update Status",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1472,
+        512
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "Ct8MwreoTV5csbVQ",
+          "cachedResultName": "Maintenance Requests"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "request_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.request_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status }}",
+            "note": "={{ $json.note }}",
+            "updated_at": "={{ $json.updated_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "142dd1f4-ddf5-459d-9c68-3cbef5503618",
+      "name": "Email Tenant Update",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1696,
+        512
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Check Request').first().json.tenant_email }}",
+        "subject": "={{ $('Check Request').first().json.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Check Request').first().json.body }}",
+        "options": {
+          "senderName": "Claudia at CT HUB",
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "ecEXKgNxvZzBvJSV",
+          "name": "Gmail account"
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "webhookId": "3aab7042-50e4-493b-98ba-f4d89cebb842"
+    },
+    {
+      "id": "a87a689e-df91-465d-95a8-aa1f44eb43e6",
+      "name": "Update Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        512
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c = $('Check Request').first().json;\nconst g = $input.first().json || {};\nreturn [{ json: { ok: true, action: 'update_status', tenant_notified: !!c.tenant_email && !g.error, request: c.request } }];"
+      }
+    },
+    {
+      "id": "f248b0bc-3903-4e20-b697-5a73731d6b36",
+      "name": "Not Found Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        704
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c = $input.first().json;\nreturn [{ json: { ok: false, action: 'update_status', error: c.error } }];"
+      }
+    },
+    {
+      "id": "bcedaa9d-12a9-45e2-a4f4-d5b0f15888fe",
+      "name": "Invalid Request Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        352
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const j = $input.first().json;\nreturn [{ json: { ok: false, error: j.error } }];"
+      }
+    }
+  ],
+  "connections": {
+    "When Called by Claudia": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Route Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Action": {
+      "main": [
+        [
+          {
+            "node": "Find Tenant in Xero",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Requests",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Find Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invalid Request Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Tenant in Xero": {
+      "main": [
+        [
+          {
+            "node": "Build New Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build New Request": {
+      "main": [
+        [
+          {
+            "node": "Save Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Request": {
+      "main": [
+        [
+          {
+            "node": "Email Management",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Management": {
+      "main": [
+        [
+          {
+            "node": "Create Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Requests": {
+      "main": [
+        [
+          {
+            "node": "Format List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Request": {
+      "main": [
+        [
+          {
+            "node": "Check Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Request": {
+      "main": [
+        [
+          {
+            "node": "Request Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Found?": {
+      "main": [
+        [
+          {
+            "node": "Update Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not Found Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Status": {
+      "main": [
+        [
+          {
+            "node": "Email Tenant Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Tenant Update": {
+      "main": [
+        [
+          {
+            "node": "Update Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 0,
+  "meta": null
+}

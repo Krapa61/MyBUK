@@ -1,0 +1,809 @@
+{
+  "name": "Job – Bank Statement Reconciliation",
+  "nodes": [
+    {
+      "id": "e5b86cbe-fb02-40cd-af18-ef26faa198df",
+      "name": "Every Hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c73701fc-71f8-44a6-8655-38600f0516cb",
+      "name": "List Statement Folders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        272,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "('1O3CGs_eNF8-84Ms02YTTvE_tuvOBaYGt' in parents or '10UpcL0tzvBci9ZHeBHbnPLmdSDBPwhzZ' in parents) and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name)"
+            },
+            {
+              "name": "pageSize",
+              "value": "200"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "2e5ce3ac-a9bb-4fa7-bbcf-c21a9f8fc8ff",
+      "name": "Build Statement Search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const ids = ['1O3CGs_eNF8-84Ms02YTTvE_tuvOBaYGt', '10UpcL0tzvBci9ZHeBHbnPLmdSDBPwhzZ'];\nconst names = {};\n$input.all().forEach(function (it) { const fl = (it.json && Array.isArray(it.json.files)) ? it.json.files : []; fl.forEach(function (f) { if (f && f.id && ids.indexOf(f.id) === -1) { ids.push(f.id); names[f.id] = f.name; } }); });\nconst parts = ids.map(function (id) { return \"'\" + id + \"' in parents\"; });\nreturn [{ json: { q: \"trashed = false and mimeType = 'application/pdf' and (\" + parts.join(' or ') + \")\", folder_count: ids.length } }];"
+      }
+    },
+    {
+      "id": "b9ff2bf3-2a16-409d-b44f-ba6542e0c172",
+      "name": "List Statement PDFs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.q }}"
+            },
+            {
+              "name": "fields",
+              "value": "files(id,name,modifiedTime,parents)"
+            },
+            {
+              "name": "pageSize",
+              "value": "1000"
+            },
+            {
+              "name": "supportsAllDrives",
+              "value": "true"
+            },
+            {
+              "name": "includeItemsFromAllDrives",
+              "value": "true"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "22cbde22-ae79-491a-a803-fab1c83c6800",
+      "name": "Get Lines Already Read",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        944,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "y92nzemDU09nUrGJ",
+          "cachedResultName": "Claudia Bank Statement Lines"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "60681840-56dd-4644-87b1-1d53644cd820",
+      "name": "Pick New Statements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1168,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const MAXF = 8;\nconst readAt = {};\n$('Get Lines Already Read').all().forEach(function (it) {\n  const r = it.json || {};\n  if (!r.statement_file_id) return;\n  const t = String(r.read_at || '');\n  if (!readAt[r.statement_file_id] || t > readAt[r.statement_file_id]) readAt[r.statement_file_id] = t;\n});\nconst files = [];\n$('List Statement PDFs').all().forEach(function (it) { const fl = (it.json && Array.isArray(it.json.files)) ? it.json.files : []; fl.forEach(function (f) { files.push(f); }); });\nfiles.sort(function (a, b) { return String(b.modifiedTime).localeCompare(String(a.modifiedTime)); });\nconst out = [];\nfor (let i = 0; i < files.length && out.length < MAXF; i++) {\n  const f = files[i];\n  if (!f || !f.id) continue;\n  const last = readAt[f.id];\n  if (last && String(f.modifiedTime || '') <= last) continue;\n  out.push({ json: { file_id: f.id, file_name: f.name, modified_time: f.modifiedTime || '' } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "1274a036-f568-4b12-81f1-3dfe388e7994",
+      "name": "Download Statement",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1392,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{ $json.file_id }}?alt=media&supportsAllDrives=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "eXNfBDDge7nPnxAk",
+          "name": "Google Drive account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e73edc5c-1fda-409a-8153-a0da3eceb5bd",
+      "name": "Extract Statement Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        1616,
+        128
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {
+          "joinPages": true,
+          "maxPages": 80
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "54e8b915-30e1-464b-a22b-f977ae0280e0",
+      "name": "Parse Statement Lines",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const picks = $('Pick New Statements').all();\nconst texts = $input.all();\nconst NL = String.fromCharCode(10);\nconst AMT = /^-?[0-9][0-9,]*[.][0-9]{2}$/;\nconst KDATE = /^[0-9]{2}[/][0-9]{2}[/][0-9]{2,4}$/;\nconst MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];\nfunction num(s) { return Number(String(s).replace(/,/g, '')) || 0; }\nfunction r2(n) { return Math.round(n * 100) / 100; }\nfunction pad(n) { return (n < 10 ? '0' : '') + n; }\nconst now = new Date().toISOString();\nconst out = [];\npicks.forEach(function (pi, i) {\n  const p = pi.json;\n  const t = String((texts[i] && texts[i].json && texts[i].json.text) || '');\n  let count = 0; let bank = ''; let acct = ''; let reason = '';\n  function add(iso, desc, amt, dir, bal) {\n    count++;\n    const big = Math.abs(amt) >= 2;\n    out.push({ json: {\n      line_key: p.file_id + '#' + p.modified_time + '#' + count,\n      bank: bank, account: acct, txn_date: iso, description: String(desc || '').replace(/[ ]+/g, ' ').trim().slice(0, 200),\n      amount: r2(amt), direction: dir, balance: r2(bal),\n      statement_file_id: p.file_id, statement_file_name: p.file_name,\n      match_status: (dir === 'out' && big) ? 'no_receipt' : 'n/a', matched_receipt_file_id: '', match_note: '', read_at: now,\n    } });\n  }\n  if (/Kina Bank Limited/i.test(t)) {\n    bank = 'KINA';\n    const ma = t.match(/A[/]C:[ ]*([0-9]{6,})/i); acct = ma ? ma[1] : '';\n    let prev = null;\n    t.split(/Page [0-9]+ Of [0-9]+/i).forEach(function (pg) {\n      const ls = pg.split(NL).map(function (l) { return l.trim(); }).filter(function (l) { return l; });\n      let k = 0; const descs = [];\n      while (k < ls.length && !AMT.test(ls[k])) {\n        const l = ls[k];\n        if (/^[0-9]{3} /.test(l) || /^B[/]F/i.test(l)) descs.push(l.replace(/^[0-9]{3} /, ''));\n        else if (descs.length) descs[descs.length - 1] += ' ' + l;\n        k++;\n      }\n      const amts = []; while (k < ls.length && AMT.test(ls[k])) { amts.push(num(ls[k])); k++; }\n      const dates = []; while (k < ls.length && KDATE.test(ls[k])) { dates.push(ls[k]); k++; }\n      const N = dates.length;\n      if (!N || amts.length < N) return;\n      const bals = amts.slice(amts.length - N);\n      for (let j = 0; j < N; j++) {\n        const desc = descs[j] || '';\n        const bal = bals[j];\n        if (prev === null || /^B[/]F/i.test(desc)) { prev = bal; continue; }\n        const amt = r2(bal - prev); prev = bal;\n        if (Math.abs(amt) < 0.005) continue;\n        const dp = dates[j].split('/');\n        const yy = dp[2].length === 2 ? '20' + dp[2] : dp[2];\n        add(yy + '-' + dp[1] + '-' + dp[0], desc, amt, amt < 0 ? 'out' : 'in', bal);\n      }\n    });\n    if (!count) reason = 'Kina statement found but no lines could be read';\n  } else if (/Statement From/i.test(t) && /Opening Balance/i.test(t)) {\n    bank = 'BSP';\n    const mA = t.match(/Account No[ ]*:[ ]*([0-9]{6,})/i); acct = mA ? mA[1] : '';\n    const mO = t.match(/Opening Balance[ ]*:[ ]*(CREDIT|DEBIT)?[ ]*(-?[0-9][0-9,]*[.][0-9]{2})/i);\n    let prev = mO ? num(mO[2]) * ((mO[1] && mO[1].toUpperCase() === 'DEBIT') ? -1 : 1) : null;\n    const re = /^([0-9]{2})-([A-Za-z]{3})-([0-9]{4})[ ]+[0-9]{2}-[A-Za-z]{3}-[0-9]{4}[ ]+(.*?)[ ]+(-?[0-9][0-9,]*[.][0-9]{2})[ ]+(-?[0-9][0-9,]*[.][0-9]{2})[ ]*$/;\n    let cur = null; let stop = false;\n    function close() {\n      if (!cur) return;\n      let dir = 'unknown'; let signed = cur.amount;\n      if (prev !== null && Math.abs(prev - cur.amount - cur.balance) < 0.02) { dir = 'out'; signed = -cur.amount; }\n      else if (prev !== null && Math.abs(prev + cur.amount - cur.balance) < 0.02) { dir = 'in'; }\n      prev = cur.balance;\n      add(cur.iso, cur.desc, signed, dir, cur.balance);\n      cur = null;\n    }\n    t.split(NL).forEach(function (raw) {\n      if (stop) return;\n      const l = String(raw).trim();\n      if (/^Totals/i.test(l) || /^=====/.test(l)) { close(); stop = true; return; }\n      const m = l.match(re);\n      if (m) { close(); cur = { iso: m[3] + '-' + pad(MON.indexOf(m[2].toLowerCase()) + 1) + '-' + m[1], desc: m[4], amount: num(m[5]), balance: num(m[6]), parts: 0 }; return; }\n      if (cur && l && !/^[-]{5,}/.test(l) && !/^DATE VALUE/i.test(l) && cur.parts < 6) { cur.desc += ' ' + l; cur.parts++; }\n    });\n    close();\n    if (!count) reason = 'BSP statement found but no lines could be read';\n  } else {\n    reason = t ? 'Not a BSP or Kina statement layout (TISA or other) - not read' : 'Could not read text from this PDF';\n  }\n  if (!count) {\n    out.push({ json: {\n      line_key: p.file_id + '#' + p.modified_time + '#none', bank: bank || 'UNKNOWN', account: acct, txn_date: '', description: reason,\n      amount: 0, direction: 'none', balance: 0, statement_file_id: p.file_id, statement_file_name: p.file_name,\n      match_status: 'n/a', matched_receipt_file_id: '', match_note: '', read_at: now,\n    } });\n  }\n});\nreturn out;"
+      }
+    },
+    {
+      "id": "6cb75dc4-56a0-400e-92a7-28fc155c97d6",
+      "name": "Save Statement Lines",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2064,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "y92nzemDU09nUrGJ",
+          "cachedResultName": "Claudia Bank Statement Lines"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "line_key": "={{ $json.line_key }}",
+            "bank": "={{ $json.bank }}",
+            "account": "={{ $json.account }}",
+            "txn_date": "={{ $json.txn_date }}",
+            "description": "={{ $json.description }}",
+            "amount": "={{ $json.amount }}",
+            "direction": "={{ $json.direction }}",
+            "balance": "={{ $json.balance }}",
+            "statement_file_id": "={{ $json.statement_file_id }}",
+            "statement_file_name": "={{ $json.statement_file_name }}",
+            "match_status": "={{ $json.match_status }}",
+            "matched_receipt_file_id": "={{ $json.matched_receipt_file_id }}",
+            "match_note": "={{ $json.match_note }}",
+            "read_at": "={{ $json.read_at }}"
+          },
+          "schema": [
+            {
+              "id": "line_key",
+              "displayName": "line_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "bank",
+              "displayName": "bank",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "account",
+              "displayName": "account",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "txn_date",
+              "displayName": "txn_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "direction",
+              "displayName": "direction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "balance",
+              "displayName": "balance",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "statement_file_id",
+              "displayName": "statement_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "statement_file_name",
+              "displayName": "statement_file_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "match_status",
+              "displayName": "match_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matched_receipt_file_id",
+              "displayName": "matched_receipt_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "match_note",
+              "displayName": "match_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "read_at",
+              "displayName": "read_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "optimizeBulk": true
+        }
+      }
+    },
+    {
+      "id": "b095b84d-1450-4161-b118-3f946167afae",
+      "name": "Get Statement Lines",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        272,
+        416
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "y92nzemDU09nUrGJ",
+          "cachedResultName": "Claudia Bank Statement Lines"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "af9d750c-4638-4a49-bf3f-1edc19077b45",
+      "name": "Get Receipt Rows",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        416
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "KI43BAU9s6Ln0z2p",
+          "cachedResultName": "Claudia Receipt Dates"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c571968a-23c4-440b-b832-f637d6d93268",
+      "name": "Match Receipts to Bank Lines",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        416
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const DAY = 86400000;\nconst BANKNAME = { KINA: 'Kina', BSP: 'BSP' };\nfunction dt(iso) { const p = String(iso || '').slice(0, 10).split('-'); if (p.length < 3) return null; const t = Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])); return isNaN(t) ? null : t; }\nfunction s(v) { return v === null || v === undefined ? '' : String(v); }\nconst all = $('Get Statement Lines').all().map(function (i) { return i.json || {}; }).filter(function (r) { return r && r.id !== undefined; });\nall.sort(function (a, b) { return Number(a.id) - Number(b.id); });\nconst seen = {}; const lines = []; const dups = []; const cover = {};\nall.forEach(function (r) {\n  if (r.direction !== 'out' && r.direction !== 'in' && r.direction !== 'unknown') return;\n  const t = dt(r.txn_date); if (t === null) return;\n  const bk = s(r.bank);\n  if (!cover[bk]) cover[bk] = { min: t, max: t }; else { if (t < cover[bk].min) cover[bk].min = t; if (t > cover[bk].max) cover[bk].max = t; }\n  const key = bk + '|' + s(r.account) + '|' + s(r.txn_date) + '|' + Number(r.amount).toFixed(2) + '|' + Number(r.balance).toFixed(2);\n  if (seen[key]) { dups.push(r); return; }\n  seen[key] = true; r._t = t; lines.push(r);\n});\nlet covMin = null; let covMax = null;\nObject.keys(cover).forEach(function (b) { if (covMin === null || cover[b].min < covMin) covMin = cover[b].min; if (covMax === null || cover[b].max > covMax) covMax = cover[b].max; });\nconst banksText = Object.keys(cover).length ? Object.keys(cover).map(function (b) { return BANKNAME[b] || b; }).join(' / ') : 'bank';\nconst byCents = {};\nlines.forEach(function (r) { const a = Math.abs(Number(r.amount) || 0); if (a < 2) return; const c = Math.round(a * 100); if (!byCents[c]) byCents[c] = []; byCents[c].push(r); });\nconst recs = $('Get Receipt Rows').all().map(function (i) { return i.json || {}; }).filter(function (r) { return r && r.file_id; });\nconst pairs = [];\nrecs.forEach(function (rc) {\n  const t = dt(rc.payment_date); const a = Number(rc.amount) || 0;\n  if (t === null || a < 2) return;\n  (byCents[Math.round(a * 100)] || []).forEach(function (ln) {\n    const dd = (ln._t - t) / DAY;\n    if (dd < -3 || dd > 7) return;\n    pairs.push({ rc: rc, ln: ln, sc: (ln.direction === 'in' ? 50 : 0) + Math.abs(dd) + (dd < 0 ? 0.5 : 0) });\n  });\n});\npairs.sort(function (a, b) { return a.sc - b.sc; });\nconst recMatch = {}; const lineMatch = {};\npairs.forEach(function (p) { if (recMatch[p.rc.file_id] || lineMatch[p.ln.id]) return; recMatch[p.rc.file_id] = p.ln; lineMatch[p.ln.id] = p.rc; });\nconst out = [];\nrecs.forEach(function (rc) {\n  const base = s(rc.text_ct_check) || (s(rc.statement_match) ? '' : s(rc.ct_check)) || 'unreadable';\n  let ct; let note; let sm;\n  const ln = recMatch[rc.file_id];\n  if (ln) {\n    const where = 'CT Stationery Ltd ' + (BANKNAME[ln.bank] || ln.bank) + ' account ' + s(ln.account);\n    const desc = s(ln.description).slice(0, 60);\n    ct = 'ct';\n    if (ln.direction === 'in') { note = 'Received into ' + where + ' on ' + ln.txn_date + ' (\"' + desc + '\")'; sm = 'matched_in'; }\n    else { note = 'Paid from ' + where + ' on ' + ln.txn_date + ' (\"' + desc + '\")'; sm = 'matched_out'; }\n  } else {\n    const t = dt(rc.payment_date);\n    const covered = t !== null && covMin !== null && t >= covMin && t <= covMax;\n    if (base === 'ct') {\n      ct = 'ct'; sm = covered ? 'not_on_statements' : 'no_statement_yet';\n      note = 'CT Stationery Ltd name or account on the receipt, but no matching line on the ' + banksText + ' statements' + (covered ? '' : ' (no statement in Drive yet for this date)');\n    } else if (covered) {\n      ct = 'not_ct'; sm = 'not_on_statements';\n      note = 'Not found on the ' + banksText + ' statements and no CT account on the receipt - likely paid from a personal or other account, or from TISA (no TISA statements in Drive)';\n    } else {\n      ct = base === 'unreadable' ? 'unreadable' : 'not_ct'; sm = 'no_statement_yet';\n      note = 'No CT bank statement in Drive yet for ' + (s(rc.payment_date) || 'this date') + ' - checked again when the statement is uploaded';\n    }\n  }\n  if (ct !== s(rc.ct_check) || note !== s(rc.ct_note) || sm !== s(rc.statement_match) || base !== s(rc.text_ct_check)) {\n    out.push({ json: { kind: 'receipt', id: rc.id, ct_check: ct, ct_note: note, statement_match: sm, text_ct_check: base } });\n  }\n});\nlines.forEach(function (ln) {\n  const rc = lineMatch[ln.id];\n  let st = 'n/a'; let rid = ''; let note = '';\n  if (rc) { st = 'matched'; rid = s(rc.file_id); note = 'Receipt: ' + s(rc.file_name).slice(0, 80); }\n  else if (ln.direction === 'out' && Math.abs(Number(ln.amount) || 0) >= 2) st = 'no_receipt';\n  if (st !== s(ln.match_status) || rid !== s(ln.matched_receipt_file_id) || note !== s(ln.match_note)) out.push({ json: { kind: 'line', id: ln.id, match_status: st, matched_receipt_file_id: rid, match_note: note } });\n});\ndups.forEach(function (ln) { if (s(ln.match_status) !== 'duplicate') out.push({ json: { kind: 'line', id: ln.id, match_status: 'duplicate', matched_receipt_file_id: '', match_note: 'Same line already read from another statement file' } }); });\nreturn out;"
+      }
+    },
+    {
+      "id": "b13c919c-be61-48d0-99c5-938bd50529ce",
+      "name": "Receipt Update?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        944,
+        416
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "receipt",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "b78939a7-41f9-4275-ae17-c9265f5a2159",
+      "name": "Update Receipt Flag",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1168,
+        320
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "KI43BAU9s6Ln0z2p",
+          "cachedResultName": "Claudia Receipt Dates"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ct_check": "={{ $json.ct_check }}",
+            "ct_note": "={{ $json.ct_note }}",
+            "statement_match": "={{ $json.statement_match }}",
+            "text_ct_check": "={{ $json.text_ct_check }}"
+          },
+          "schema": [
+            {
+              "id": "ct_check",
+              "displayName": "ct_check",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ct_note",
+              "displayName": "ct_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "statement_match",
+              "displayName": "statement_match",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "text_ct_check",
+              "displayName": "text_ct_check",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "10c8bc52-f870-43f1-93d4-9aac7fb97347",
+      "name": "Update Statement Line",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1168,
+        512
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "y92nzemDU09nUrGJ",
+          "cachedResultName": "Claudia Bank Statement Lines"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "match_status": "={{ $json.match_status }}",
+            "matched_receipt_file_id": "={{ $json.matched_receipt_file_id }}",
+            "match_note": "={{ $json.match_note }}"
+          },
+          "schema": [
+            {
+              "id": "match_status",
+              "displayName": "match_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matched_receipt_file_id",
+              "displayName": "matched_receipt_file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "match_note",
+              "displayName": "match_note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Every Hour": {
+      "main": [
+        [
+          {
+            "node": "List Statement Folders",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Statement Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Statement Folders": {
+      "main": [
+        [
+          {
+            "node": "Build Statement Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Statement Search": {
+      "main": [
+        [
+          {
+            "node": "List Statement PDFs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Statement PDFs": {
+      "main": [
+        [
+          {
+            "node": "Get Lines Already Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Lines Already Read": {
+      "main": [
+        [
+          {
+            "node": "Pick New Statements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick New Statements": {
+      "main": [
+        [
+          {
+            "node": "Download Statement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Statement": {
+      "main": [
+        [
+          {
+            "node": "Extract Statement Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Statement Text": {
+      "main": [
+        [
+          {
+            "node": "Parse Statement Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Statement Lines": {
+      "main": [
+        [
+          {
+            "node": "Save Statement Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Statement Lines": {
+      "main": [
+        [
+          {
+            "node": "Get Receipt Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Receipt Rows": {
+      "main": [
+        [
+          {
+            "node": "Match Receipts to Bank Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Receipts to Bank Lines": {
+      "main": [
+        [
+          {
+            "node": "Receipt Update?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receipt Update?": {
+      "main": [
+        [
+          {
+            "node": "Update Receipt Flag",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Statement Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 0,
+  "meta": null
+}
