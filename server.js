@@ -62,8 +62,8 @@ import {
   ThinkingLevel,
   Type
 } from "@google/genai";
-var PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || "gemini-4-hydrogen";
-var FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-3.1-flash-lite";
+var PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || "gemini-flash-lite-latest";
+var FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-3.5-flash-lite";
 var GeminiServiceError = class extends Error {
   constructor(statusCode, message) {
     super(message);
