@@ -1,8 +1,12 @@
-import React, { useState } from 'react';
-import { ShieldCheck, BookOpenCheck, FolderSync, BrainCircuit, Check } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ShieldCheck, BookOpenCheck, FolderSync, BrainCircuit, Check, Briefcase } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { ClaudiaRingMark } from './Formatters';
 import { mybukApi, type Organization, type SubscriptionPlan } from '../services/mybukApi';
+import {
+  BUSINESS_INDUSTRY_TEMPLATES,
+  buildIndustryPreparationBundle,
+} from '../lib/industryTemplates';
 
 export function SignInScreen({
   onSignIn,
@@ -39,7 +43,7 @@ export function SignInScreen({
             Full financial control for growing businesses, built around a verified Trial Balance.
           </h1>
           <p className="text-gray-300 text-base leading-relaxed max-w-2xl">
-            Manage General Ledger, invoicing, expenses, PNG-compliant payroll, GST & PAYE taxation, fixed assets, loans, and financial statements in one independent workspace — while storing every original receipt and invoice inside your own Google Drive.
+            Manage General Ledger, invoicing, expenses, PNG-compliant payroll, GST & PAYE taxation, fixed assets, loans, and financial statements in one independent workspace — while automatically mapping your MyBUK and MyBUK AI folders inside your own Google Drive.
           </p>
 
           <div className="grid sm:grid-cols-2 gap-4 pt-2">
@@ -55,19 +59,19 @@ export function SignInScreen({
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <FolderSync className="w-4 h-4 text-[#f5a623]" />
-                Client-Owned Google Drive
+                Auto-Mapped Google Drive & MyBUK AI
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Your MyBUK folder is created automatically when you sign up and expands as you create invoices, receipts, and reports.
+                Signing in with your email maps your MyBUK and MyBUK AI Drive folders and prepares industry-specific folders automatically.
               </p>
             </div>
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <BrainCircuit className="w-4 h-4 text-[#f5a623]" />
-                AI Accountant & OCR
+                Jasper · MyBUK AI (Drive + Cloud)
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Extract invoice details and draft balanced adjustments with clear Actual vs Estimate distinctions and user approval.
+                Your Business Admin reads files in MyBUK AI together with Cloud Firestore records to answer questions and prepare reports.
               </p>
             </div>
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
@@ -87,7 +91,7 @@ export function SignInScreen({
             <div className="space-y-1">
               <h2 className="font-display text-xl font-semibold text-white">Sign in to MyBUK</h2>
               <p className="text-sm text-gray-400">
-                Authenticate with Google to access your businesses and automatically initialize your MyBUK Google Drive workspace.
+                Sign in with your Google email to access your books and automatically map your MyBUK & MyBUK AI Google Drive workspace.
               </p>
             </div>
 
@@ -107,7 +111,7 @@ export function SignInScreen({
             </div>
 
             <div className="border-t border-gray-700 pt-4 text-xs text-gray-400 space-y-1">
-              <div>Least-privilege access: MyBUK only manages files it creates inside your MyBUK folder and sends invoices when you explicitly approve.</div>
+              <div>Google Drive integration: MyBUK automatically maps your MyBUK workspace, reads your MyBUK AI folder for reports, and sends invoices only when you approve.</div>
             </div>
           </div>
         </div>
@@ -140,8 +144,20 @@ export function BusinessOnboardingForm({
   const [gstRegistered, setGstRegistered] = useState(true);
   const [fiscalYearStartMonth, setFiscalYearStartMonth] = useState(1);
   const [subscriptionPlan, setSubscriptionPlan] = useState('business');
+  const [selectedBusinessTypes, setSelectedBusinessTypes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const industryPreview = useMemo(
+    () => buildIndustryPreparationBundle(selectedBusinessTypes),
+    [selectedBusinessTypes]
+  );
+
+  const toggleBusinessType = (id: string) => {
+    setSelectedBusinessTypes((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,6 +178,7 @@ export function BusinessOnboardingForm({
         accountingBasis,
         fiscalYearStartMonth,
         subscriptionPlan,
+        businessTypes: selectedBusinessTypes,
       });
       onCreated(res.organization);
     } catch (err: any) {
@@ -302,6 +319,75 @@ export function BusinessOnboardingForm({
         />
         <span>Business is GST Registered (enables 10% Input/Output GST tracking)</span>
       </label>
+
+      <div className="space-y-2.5 pt-1">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
+            <Briefcase className="w-3.5 h-3.5 text-[#f5a623]" />
+            <span>Type of Business / Industry (select all that apply)</span>
+          </div>
+          <span className="text-[11px] text-gray-400">
+            {selectedBusinessTypes.length === 0
+              ? 'Optional — tailors ledger & Drive'
+              : `${selectedBusinessTypes.length} selected`}
+          </span>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
+          {BUSINESS_INDUSTRY_TEMPLATES.map((tpl) => {
+            const checked = selectedBusinessTypes.includes(tpl.id);
+            return (
+              <label
+                key={tpl.id}
+                className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                  checked
+                    ? 'border-[#f5a623] bg-[#f5a623]/10'
+                    : 'border-gray-700 bg-[#1c1f24] hover:border-gray-600'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleBusinessType(tpl.id)}
+                  className="mt-0.5 rounded border-gray-600 bg-[#1c1f24] text-[#f5a623] accent-[#f5a623] focus:ring-[#f5a623]"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white leading-snug">{tpl.label}</div>
+                  <div className="text-[11px] text-gray-400 leading-snug mt-0.5">{tpl.description}</div>
+                </div>
+              </label>
+            );
+          })}
+        </div>
+
+        {selectedBusinessTypes.length > 0 && (
+          <div className="bg-[#1c1f24] border border-[#f5a623]/40 rounded-xl p-3.5 space-y-2 text-xs">
+            <div className="font-semibold text-[#f5a623]">
+              Industry Workspace Preview · {industryPreview.industrySummary}
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2 text-[11px] text-gray-300">
+              <div>
+                <span className="text-gray-400 font-medium">Chart of Accounts additions:</span>{' '}
+                {industryPreview.coaAdditions.map((a) => `${a.code} ${a.name}`).join(', ')}
+              </div>
+              <div>
+                <span className="text-gray-400 font-medium">Google Drive subfolders:</span>{' '}
+                MyBUK AI + {industryPreview.driveSubfolders.join(', ')}
+              </div>
+              {industryPreview.starterInventory.length > 0 && (
+                <div>
+                  <span className="text-gray-400 font-medium">Starter Inventory SKUs (0 bal):</span>{' '}
+                  {industryPreview.starterInventory.map((i) => i.name).join(', ')}
+                </div>
+              )}
+              <div>
+                <span className="text-gray-400 font-medium">Tax & AI readiness:</span>{' '}
+                {industryPreview.taxNotes[0]}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {Object.keys(plans).length > 0 && (
         <div className="space-y-2">

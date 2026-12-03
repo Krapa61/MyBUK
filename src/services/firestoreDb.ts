@@ -35,6 +35,11 @@ import {
   validateJournalLines,
   type JournalLineInput,
 } from '../lib/accountingPure';
+import {
+  buildIndustryPreparationBundle,
+  formatIndustrySummary,
+} from '../lib/industryTemplates';
+import type { DriveAiFolderReadResult } from '../lib/workspaceClient';
 import type {
   Account,
   AgeingReport,
@@ -549,6 +554,7 @@ export const firestoreDbApi = {
     accountingBasis?: 'accrual' | 'cash';
     fiscalYearStartMonth?: number;
     subscriptionPlan?: string;
+    businessTypes?: string[];
   }): Promise<{ organization: Organization }> => {
     const { uid, dbUser } = await ensureSyncedUser();
     const name = String(body?.name || '').trim();
@@ -565,6 +571,11 @@ export const firestoreDbApi = {
     const fiscalYearStartMonth = Math.min(12, Math.max(1, Math.trunc(Number(body?.fiscalYearStartMonth) || 1)));
     const planKey = String(body?.subscriptionPlan || 'starter');
     const subscriptionPlan = SUBSCRIPTION_PLANS[planKey] ? planKey : 'starter';
+    const businessTypes = Array.isArray(body?.businessTypes)
+      ? body.businessTypes.map((t) => String(t).trim()).filter(Boolean).slice(0, 12)
+      : [];
+    const industryBundle = buildIndustryPreparationBundle(businessTypes);
+    const industrySummary = industryBundle.industrySummary;
 
     const orgId = nextNumericId();
     const orgDocId = String(orgId);
@@ -582,7 +593,10 @@ export const firestoreDbApi = {
       fiscalYearStartMonth,
       subscriptionPlan,
       subscriptionStatus: 'active',
+      businessTypes,
+      industrySummary,
       driveRootFolderId: '',
+      driveAiFolderId: '',
       driveConnectedEmail: '',
       ownerUid: uid,
       createdByUserId: Math.trunc(dbUser.id),
@@ -613,8 +627,13 @@ export const firestoreDbApi = {
       createdAt: serverTimestamp(),
     });
 
+    const seenCoaCodes = new Set<string>();
+    const createdAccIdByCode = new Map<string, number>();
+
     for (const acc of DEFAULT_COA_TEMPLATE) {
+      seenCoaCodes.add(acc.code);
       const accId = nextNumericId();
+      createdAccIdByCode.set(acc.code, accId);
       batch.set(doc(db, 'organizations', orgDocId, 'accounts', String(accId)), {
         id: accId,
         organizationId: orgId,
@@ -633,14 +652,43 @@ export const firestoreDbApi = {
       });
     }
 
-    for (const tax of buildDefaultTaxConfigs(orgId, gstRegistered)) {
-      const taxId = nextNumericId();
-      batch.set(doc(db, 'organizations', orgDocId, 'taxConfigs', String(taxId)), {
-        id: taxId,
-        ...tax,
+    for (const indAcc of industryBundle.coaAdditions) {
+      if (seenCoaCodes.has(indAcc.code)) continue;
+      seenCoaCodes.add(indAcc.code);
+      const accId = nextNumericId();
+      createdAccIdByCode.set(indAcc.code, accId);
+      batch.set(doc(db, 'organizations', orgDocId, 'accounts', String(accId)), {
+        id: accId,
+        organizationId: orgId,
+        code: indAcc.code,
+        name: indAcc.name,
+        accountType: indAcc.accountType,
+        subType: indAcc.subType,
+        normalBalance: indAcc.normalBalance,
+        taxCode: gstRegistered ? indAcc.taxCode : 'NONE',
+        description: indAcc.description,
+        isSystem: false,
+        isActive: true,
+        openingDebitCents: 0,
+        openingCreditCents: 0,
         createdAt: serverTimestamp(),
       });
     }
+
+    const defaultTaxes = buildDefaultTaxConfigs(orgId, gstRegistered);
+    defaultTaxes.forEach((tax, idx) => {
+      const taxId = nextNumericId();
+      const extraNote =
+        idx === 0 && industryBundle.taxNotes.length > 0
+          ? `${tax.notes} ${industryBundle.taxNotes.join(' ')}`.slice(0, 1950)
+          : tax.notes;
+      batch.set(doc(db, 'organizations', orgDocId, 'taxConfigs', String(taxId)), {
+        id: taxId,
+        ...tax,
+        notes: extraNote,
+        createdAt: serverTimestamp(),
+      });
+    });
 
     for (const period of buildDefaultPeriods(orgId)) {
       const periodId = nextNumericId();
@@ -655,6 +703,25 @@ export const firestoreDbApi = {
       });
     }
 
+    const invAccId = createdAccIdByCode.get('1200') ?? null;
+    const cogsAccId = createdAccIdByCode.get('5000') ?? null;
+    for (const item of industryBundle.starterInventory) {
+      const itemId = nextNumericId();
+      batch.set(doc(db, 'organizations', orgDocId, 'inventoryItems', String(itemId)), {
+        id: itemId,
+        organizationId: orgId,
+        sku: item.sku,
+        name: item.name,
+        valuationMethod: item.valuationMethod,
+        quantityOnHand: 0,
+        unitCostCents: 0,
+        sellingPriceCents: amountToCents(item.defaultSellingPricePgk),
+        inventoryAccountId: invAccId,
+        cogsAccountId: cogsAccId,
+        createdAt: serverTimestamp(),
+      });
+    }
+
     addAuditLogToBatch(batch, orgDocId, {
       organizationId: orgId,
       entityType: 'organization',
@@ -662,8 +729,18 @@ export const firestoreDbApi = {
       action: 'organization_created',
       requestedByUserId: dbUser.id,
       approvedByUserId: dbUser.id,
-      afterJson: { name, currency, country, accountingBasis, gstRegistered },
-      outcome: 'Business initialized with Chart of Accounts, Tax Rules, and Accounting Periods',
+      afterJson: {
+        name,
+        currency,
+        country,
+        accountingBasis,
+        gstRegistered,
+        businessTypes,
+        industrySummary,
+        addedCoaCount: industryBundle.coaAdditions.length,
+        starterInventoryCount: industryBundle.starterInventory.length,
+      },
+      outcome: `Business initialized for ${industrySummary} with tailored Chart of Accounts, Tax Rules, Inventory Templates, and Accounting Periods`,
     });
 
     await wrapFs(OperationType.CREATE, `organizations/${orgDocId}`, () => batch.commit());
@@ -681,7 +758,10 @@ export const firestoreDbApi = {
         fiscalYearStartMonth,
         subscriptionPlan,
         subscriptionStatus: 'active',
+        businessTypes,
+        industrySummary,
         driveRootFolderId: '',
+        driveAiFolderId: '',
         driveConnectedEmail: '',
         memberRole: 'owner',
       },
@@ -721,9 +801,20 @@ export const firestoreDbApi = {
       patch.subscriptionPlan = body.subscriptionPlan;
       auditPatch.subscriptionPlan = patch.subscriptionPlan;
     }
+    if (Array.isArray(body?.businessTypes)) {
+      const cleanTypes = body.businessTypes.map((t) => String(t).trim()).filter(Boolean).slice(0, 12);
+      patch.businessTypes = cleanTypes;
+      patch.industrySummary = formatIndustrySummary(cleanTypes);
+      auditPatch.businessTypes = cleanTypes;
+      auditPatch.industrySummary = patch.industrySummary;
+    }
     if (typeof body?.driveRootFolderId === 'string') {
       patch.driveRootFolderId = body.driveRootFolderId.trim();
       auditPatch.driveRootFolderId = patch.driveRootFolderId;
+    }
+    if (typeof body?.driveAiFolderId === 'string') {
+      patch.driveAiFolderId = body.driveAiFolderId.trim();
+      auditPatch.driveAiFolderId = patch.driveAiFolderId;
     }
     if (typeof body?.driveConnectedEmail === 'string') {
       patch.driveConnectedEmail = body.driveConnectedEmail.trim().toLowerCase();
@@ -752,6 +843,104 @@ export const firestoreDbApi = {
         ...serializeSnap<any>(updatedSnap),
         memberRole: role,
       } as Organization,
+    };
+  },
+
+  applyIndustrySetup: async (orgId: number, businessTypes: string[]): Promise<{
+    organization: Organization;
+    addedAccountsCount: number;
+    addedInventoryCount: number;
+  }> => {
+    const { dbUser, orgDocId, org, role } = await getOrgAccess(orgId, ADMIN_ROLES);
+    const cleanTypes = businessTypes.map((t) => String(t).trim()).filter(Boolean).slice(0, 12);
+    const bundle = buildIndustryPreparationBundle(cleanTypes);
+
+    const [existingAccounts, existingInventory] = await Promise.all([
+      fetchOrgSubcollection<Account>(orgDocId, 'accounts'),
+      fetchOrgSubcollection<any>(orgDocId, 'inventoryItems'),
+    ]);
+
+    const existingCodes = new Set(existingAccounts.map((a) => String(a.code)));
+    const existingSkus = new Set(existingInventory.map((i) => String(i.sku)));
+    const invAcc = existingAccounts.find((a) => a.code === '1200');
+    const cogsAcc = existingAccounts.find((a) => a.code === '5000');
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'organizations', orgDocId), {
+      businessTypes: cleanTypes,
+      industrySummary: bundle.industrySummary,
+      updatedAt: serverTimestamp(),
+    });
+
+    let addedAccountsCount = 0;
+    for (const acc of bundle.coaAdditions) {
+      if (existingCodes.has(acc.code)) continue;
+      existingCodes.add(acc.code);
+      addedAccountsCount++;
+      const accId = nextNumericId();
+      batch.set(doc(db, 'organizations', orgDocId, 'accounts', String(accId)), {
+        id: accId,
+        organizationId: Math.trunc(orgId),
+        code: acc.code,
+        name: acc.name,
+        accountType: acc.accountType,
+        subType: acc.subType,
+        normalBalance: acc.normalBalance,
+        taxCode: org.gstRegistered ? acc.taxCode : 'NONE',
+        description: acc.description,
+        isSystem: false,
+        isActive: true,
+        openingDebitCents: 0,
+        openingCreditCents: 0,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    let addedInventoryCount = 0;
+    for (const item of bundle.starterInventory) {
+      if (existingSkus.has(item.sku)) continue;
+      existingSkus.add(item.sku);
+      addedInventoryCount++;
+      const itemId = nextNumericId();
+      batch.set(doc(db, 'organizations', orgDocId, 'inventoryItems', String(itemId)), {
+        id: itemId,
+        organizationId: Math.trunc(orgId),
+        sku: item.sku,
+        name: item.name,
+        valuationMethod: item.valuationMethod,
+        quantityOnHand: 0,
+        unitCostCents: 0,
+        sellingPriceCents: amountToCents(item.defaultSellingPricePgk),
+        inventoryAccountId: invAcc?.id ?? null,
+        cogsAccountId: cogsAcc?.id ?? null,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'organization',
+      entityId: orgDocId,
+      action: 'industry_setup_applied',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: {
+        businessTypes: cleanTypes,
+        industrySummary: bundle.industrySummary,
+        addedAccountsCount,
+        addedInventoryCount,
+      },
+      outcome: `Prepared industry workspace (${bundle.industrySummary}): +${addedAccountsCount} accounts, +${addedInventoryCount} catalog items`,
+    });
+
+    await wrapFs(OperationType.UPDATE, `organizations/${orgDocId}`, () => batch.commit());
+    const updatedSnap = await wrapFs(OperationType.GET, `organizations/${orgDocId}`, () =>
+      getDoc(doc(db, 'organizations', orgDocId))
+    );
+    return {
+      organization: { ...serializeSnap<any>(updatedSnap), memberRole: role } as Organization,
+      addedAccountsCount,
+      addedInventoryCount,
     };
   },
 
@@ -2869,7 +3058,14 @@ export const firestoreDbApi = {
     return { conversations };
   },
 
-  sendAiChat: async (orgId: number, body: { question: string; conversationId?: number | null }) => {
+  sendAiChat: async (
+    orgId: number,
+    body: {
+      question: string;
+      conversationId?: number | null;
+      driveAiContext?: DriveAiFolderReadResult | null;
+    }
+  ) => {
     const { uid, dbUser, orgDocId, org } = await getOrgAccess(orgId);
     const question = String(body?.question || '').trim();
     const conversationId = body?.conversationId ? Number(body.conversationId) : null;
@@ -2877,12 +3073,40 @@ export const firestoreDbApi = {
       throw new Error('Please enter a financial question.');
     }
 
-    const [tb, invRows, journals, configs, budgetRows] = await Promise.all([
+    const [
+      tb,
+      invRows,
+      journals,
+      configs,
+      budgetRows,
+      cloudDocs,
+      bankAccounts,
+      bankTxs,
+      employees,
+      payrollRuns,
+      fixedAssets,
+      liabilities,
+      inventoryItems,
+      contacts,
+      existingConvsSnap,
+    ] = await Promise.all([
       computeTrialBalanceForOrg(orgDocId),
       fetchOrgSubcollection<any>(orgDocId, 'invoices'),
       fetchOrgSubcollection<any>(orgDocId, 'journals'),
       fetchOrgSubcollection<any>(orgDocId, 'taxConfigs'),
       fetchOrgSubcollection<any>(orgDocId, 'budgets'),
+      fetchOrgSubcollection<any>(orgDocId, 'documents'),
+      fetchOrgSubcollection<any>(orgDocId, 'bankAccounts'),
+      fetchOrgSubcollection<any>(orgDocId, 'bankTransactions'),
+      fetchOrgSubcollection<any>(orgDocId, 'employees'),
+      fetchOrgSubcollection<any>(orgDocId, 'payrollRuns'),
+      fetchOrgSubcollection<any>(orgDocId, 'fixedAssets'),
+      fetchOrgSubcollection<any>(orgDocId, 'liabilities'),
+      fetchOrgSubcollection<any>(orgDocId, 'inventoryItems'),
+      fetchOrgSubcollection<any>(orgDocId, 'contacts'),
+      wrapFs(OperationType.LIST, `organizations/${orgDocId}/aiConversations`, () =>
+        getDocs(query(collection(db, 'organizations', orgDocId, 'aiConversations'), where('userUid', '==', uid), limit(2)))
+      ),
     ]);
 
     const statements = computeFinancialStatementsFromTb(tb);
@@ -2912,13 +3136,53 @@ export const firestoreDbApi = {
     const priorMsgs: Array<{ role: 'user' | 'assistant'; content: string; createdAt: string; draftAction?: Record<string, any> }> =
       existingConv?.messagesJson || [];
 
+    const isFirstConversation = !existingConv && existingConvsSnap.empty;
+
+    const rentKeywords = /rent|lease|tenant|tenancy|property/i;
+    const rentalInvoices = invRows.filter(
+      (i) =>
+        i.direction === 'sales' &&
+        (rentKeywords.test(String(i.notes || '')) ||
+          rentKeywords.test(String(i.invoiceNumber || '')) ||
+          rentKeywords.test(String(i.contactName || '')) ||
+          (Array.isArray(i.lines) && i.lines.some((l: any) => rentKeywords.test(String(l.description || '')))))
+    );
+    const rentalCollectedCents = rentalInvoices.reduce((sum, i) => sum + Number(i.paidCents || 0), 0);
+    const rentalBilledCents = rentalInvoices.reduce((sum, i) => sum + Number(i.totalCents || 0), 0);
+
     const aiRes = await callServerAi<{ reply: any }>('/ai/chat', {
       organizationName: org.name,
       currency: org.currency,
       accountingBasis: org.accountingBasis,
       country: org.country,
+      businessTypes: org.businessTypes || [],
+      industrySummary: org.industrySummary || formatIndustrySummary(org.businessTypes),
+      organizationProfile: {
+        id: org.id,
+        name: org.name,
+        legalName: org.legalName,
+        tinNumber: org.tinNumber,
+        gstRegistered: org.gstRegistered,
+        country: org.country,
+        currency: org.currency,
+        accountingBasis: org.accountingBasis,
+        fiscalYearStartMonth: org.fiscalYearStartMonth,
+        subscriptionPlan: org.subscriptionPlan,
+        driveConnectedEmail: org.driveConnectedEmail,
+      },
+      isFirstConversation,
       question,
       history: priorMsgs.map((m) => ({ role: m.role, content: m.content })),
+      driveAiContext: body?.driveAiContext
+        ? {
+            connected: body.driveAiContext.connected,
+            folderUrl: body.driveAiContext.folderUrl,
+            folderNames: body.driveAiContext.folderNames,
+            fetchedAt: body.driveAiContext.fetchedAt,
+            workspaceFiles: (body.driveAiContext.workspaceFiles || []).slice(0, 20),
+            files: (body.driveAiContext.files || []).slice(0, 15),
+          }
+        : null,
       financialContext: {
         trialBalance: tb,
         statements,
@@ -2927,6 +3191,62 @@ export const firestoreDbApi = {
         recentJournals,
         taxConfigs: configs,
         budgetsCount: budgetRows.length,
+        budgets: budgetRows.slice(0, 40),
+        cloudDocuments: cloudDocs.slice(0, 25).map((d) => ({
+          id: d.id,
+          fileName: d.fileName,
+          docCategory: d.docCategory,
+          fiscalYear: d.fiscalYear,
+          extractionStatus: d.extractionStatus,
+          extractedDataJson: d.extractedDataJson,
+          driveWebViewLink: d.driveWebViewLink,
+        })),
+        operationsSummary: {
+          contactsCount: contacts.length,
+          contactsSample: contacts.slice(0, 25).map((c) => ({
+            name: c.name,
+            contactType: c.contactType,
+            email: c.email,
+            phone: c.phone,
+          })),
+          rentalSummary: {
+            rentalInvoicesCount: rentalInvoices.length,
+            rentalBilled: rentalBilledCents / 100,
+            rentalCollected: rentalCollectedCents / 100,
+          },
+          openInvoicesCount: invRows.filter((i) => !['paid', 'void'].includes(i.status)).length,
+          recentInvoices: invRows.slice(0, 20).map((i) => ({
+            invoiceNumber: i.invoiceNumber,
+            direction: i.direction,
+            contactName: i.contactName,
+            issueDate: i.issueDate,
+            dueDate: i.dueDate,
+            status: i.status,
+            total: Number(i.totalCents || 0) / 100,
+            paid: Number(i.paidCents || 0) / 100,
+          })),
+          bankAccountsCount: bankAccounts.length,
+          unmatchedBankTransactionsCount: bankTxs.filter((t) => t.status === 'unmatched').length,
+          activeEmployeesCount: employees.filter((e) => e.status === 'active').length,
+          latestPayrollRun: payrollRuns[0]
+            ? {
+                payDate: payrollRuns[0].payDate,
+                totalGross: Number(payrollRuns[0].totalGrossCents || 0) / 100,
+                totalPaye: Number(payrollRuns[0].totalPayeCents || 0) / 100,
+                totalNet: Number(payrollRuns[0].totalNetCents || 0) / 100,
+                status: payrollRuns[0].status,
+              }
+            : null,
+          activeAssetsCount: fixedAssets.filter((a) => a.status === 'active').length,
+          activeLoansCount: liabilities.filter((l) => l.status === 'active').length,
+          inventoryItems: inventoryItems.slice(0, 25).map((it) => ({
+            sku: it.sku,
+            name: it.name,
+            quantityOnHand: it.quantityOnHand,
+            unitCost: Number(it.unitCostCents || 0) / 100,
+            sellingPrice: Number(it.sellingPriceCents || 0) / 100,
+          })),
+        },
       },
     });
     const aiResult = aiRes.reply;

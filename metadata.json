@@ -1,6 +1,6 @@
 {
   "name": "MyBUK",
-  "description": "An intelligent business assistant that can answer questions, manage approved business workflows, and access connected services through n8n.",
+  "description": "Independent Google Cloud AI-powered double-entry accounting, Trial Balance control, payroll, IRC taxation, Cloud Firestore ledger, and Google Drive workspace for SMEs.",
   "requestFramePermissions": [
     "camera"
   ],

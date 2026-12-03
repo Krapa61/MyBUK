@@ -40,6 +40,14 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || data[field] is map;
     }
 
+    function isOptStringList(data, field, maxItems) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is list
+          && data[field].size() <= maxItems
+          && (data[field].size() == 0 || data[field][0] is string));
+    }
+
     // ---- Organization RBAC Helpers (Master Gate) ----
     function memberPath(orgDocId, uid) {
       return /databases/$(database)/documents/organizations/$(orgDocId)/members/$(uid);
@@ -141,8 +149,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency',
           'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
-          'driveRootFolderId', 'driveConnectedEmail', 'ownerUid', 'createdByUserId',
-          'createdAt', 'updatedAt'
+          'businessTypes', 'industrySummary', 'driveRootFolderId', 'driveAiFolderId', 'driveConnectedEmail',
+          'ownerUid', 'createdByUserId', 'createdAt', 'updatedAt'
         ])
         && data.id is int && data.id > 0
         && data.name is string && data.name.size() > 0 && data.name.size() <= 200
@@ -155,7 +163,10 @@ service cloud.firestore {
         && data.fiscalYearStartMonth is int && data.fiscalYearStartMonth >= 1 && data.fiscalYearStartMonth <= 12
         && data.subscriptionPlan in ['starter', 'business', 'professional', 'accountant', 'enterprise']
         && data.subscriptionStatus in ['active', 'past_due', 'cancelled']
+        && isOptStringList(data, 'businessTypes', 12)
+        && isOptString(data, 'industrySummary', 300)
         && isOptString(data, 'driveRootFolderId', 256)
+        && isOptString(data, 'driveAiFolderId', 256)
         && isOptString(data, 'driveConnectedEmail', 320)
         && data.ownerUid is string && data.ownerUid.size() > 0
         && isOptInt(data, 'createdByUserId')
@@ -634,7 +645,7 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency',
           'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
-          'driveRootFolderId', 'driveConnectedEmail', 'updatedAt'
+          'businessTypes', 'industrySummary', 'driveRootFolderId', 'driveAiFolderId', 'driveConnectedEmail', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -905,7 +916,7 @@ service cloud.firestore {
       match /inventoryItems/{itemId} {
         allow get: if isOrgMember(orgDocId) && isValidId(itemId);
         allow list: if isOrgMember(orgDocId);
-        allow create: if isOrgWriter(orgDocId)
+        allow create: if (isOrgWriter(orgDocId) || isOrgBootstrapOwner(orgDocId))
           && isValidId(itemId)
           && isValidInventoryItem(request.resource.data)
           && request.resource.data.createdAt == request.time;

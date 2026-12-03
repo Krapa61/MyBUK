@@ -65,12 +65,17 @@ export function createMyBukRouter(): express.Router {
       const currency = String(req.body?.currency || 'PGK').trim();
       const accountingBasis = String(req.body?.accountingBasis || 'accrual').trim();
       const country = String(req.body?.country || 'Papua New Guinea').trim();
+      const businessTypes = Array.isArray(req.body?.businessTypes) ? req.body.businessTypes : [];
+      const industrySummary = String(req.body?.industrySummary || 'General SME').trim();
+      const organizationProfile = req.body?.organizationProfile || null;
+      const isFirstConversation = Boolean(req.body?.isFirstConversation);
       const question = String(req.body?.question || '').trim();
       const history = Array.isArray(req.body?.history) ? req.body.history : [];
+      const driveAiContext = req.body?.driveAiContext || null;
       const financialContext = req.body?.financialContext;
 
       if (!question || !financialContext) {
-        res.status(400).json({ error: 'Financial question and verified context are required.' });
+        res.status(400).json({ error: 'Question and workspace context are required.' });
         return;
       }
 
@@ -79,8 +84,13 @@ export function createMyBukRouter(): express.Router {
         currency,
         accountingBasis,
         country,
+        businessTypes,
+        industrySummary,
+        organizationProfile,
+        isFirstConversation,
         question,
         history,
+        driveAiContext,
         financialContext,
       });
 
@@ -88,12 +98,12 @@ export function createMyBukRouter(): express.Router {
     } catch (error: any) {
       const status = error instanceof GeminiServiceError ? error.statusCode : 500;
       if (status === 503 || status === 429) {
-        console.warn('AI Accountant chat temporarily unavailable:', error?.message);
+        console.warn('Jasper AI chat temporarily unavailable:', error?.message);
       } else {
-        console.error('AI Accountant chat failed:', error);
+        console.error('Jasper AI chat failed:', error);
       }
       res.status(status).json({
-        error: error?.message || 'AI Accountant is temporarily unavailable.',
+        error: error?.message || 'Jasper is temporarily unavailable.',
       });
     }
   });

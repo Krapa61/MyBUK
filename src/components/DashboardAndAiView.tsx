@@ -14,6 +14,10 @@ import {
   MessageSquare,
   Copy,
   Check,
+  Briefcase,
+  FolderSync,
+  RefreshCw,
+  ExternalLink,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -21,6 +25,12 @@ import {
   type FinancialStatementsReport,
   type Organization,
 } from '../services/mybukApi';
+import { getWorkspaceAccessToken } from '../lib/firebase';
+import { buildIndustryPreparationBundle } from '../lib/industryTemplates';
+import {
+  readMyBukAiDriveFolder,
+  type DriveAiFolderReadResult,
+} from '../lib/workspaceClient';
 import { ClaudiaRingMark, ConfirmActionModal, StatusTag, formatMoney } from './Formatters';
 
 export type NavSection =
@@ -131,13 +141,16 @@ export function DashboardView({
     },
   ];
 
+  const industryBundle = buildIndustryPreparationBundle(org.businessTypes);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">Financial Overview</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            {org.name} · {org.country} · Currency {org.currency} · {org.accountingBasis.toUpperCase()} Basis
+            {org.name}
+            {org.industrySummary ? ` · ${org.industrySummary}` : ''} · {org.country} · Currency {org.currency} · {org.accountingBasis.toUpperCase()} Basis
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -164,6 +177,45 @@ export function DashboardView({
           </button>
         </div>
       </div>
+
+      {industryBundle.templates.length > 0 && (
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Briefcase className="w-4 h-4 text-[#f5a623] shrink-0" />
+              <div>
+                <div className="text-sm font-semibold text-white">
+                  Prepared Industry Workspace · {industryBundle.industrySummary}
+                </div>
+                <div className="text-xs text-gray-400 mt-0.5">
+                  Tailored Chart of Accounts ({industryBundle.coaAdditions.length} industry GL accounts), Google Drive subfolders ({industryBundle.driveSubfolders.join(', ')}), and MyBUK AI guidance are active.
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('coa')}
+                className="px-3 py-1.5 text-xs font-medium text-gray-200 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] rounded-lg transition"
+              >
+                Chart of Accounts
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('ai')}
+                className="px-3 py-1.5 text-xs font-semibold text-[#f5a623] bg-[#f5a623]/10 border border-[#f5a623]/40 hover:bg-[#f5a623]/20 rounded-lg transition"
+              >
+                Ask Jasper (MyBUK AI)
+              </button>
+            </div>
+          </div>
+          {industryBundle.taxNotes.length > 0 && (
+            <div className="text-xs text-gray-300 bg-[#1c1f24] border border-gray-800 rounded-lg px-3 py-2">
+              {industryBundle.taxNotes[0]}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Trial Balance Integrity Gate Banner */}
       <div
@@ -442,9 +494,13 @@ function FormattedAssistantMessage({ content }: { content: string }) {
 
 export function AiAccountantView({
   org,
+  driveConnected = false,
+  onConnectDrive,
   onJournalPosted,
 }: {
   org: Organization;
+  driveConnected?: boolean;
+  onConnectDrive?: () => void;
   onJournalPosted: () => void;
 }) {
   const [conversations, setConversations] = useState<any[]>([]);
@@ -457,9 +513,36 @@ export function AiAccountantView({
   const [postingDraft, setPostingDraft] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [driveAiSnapshot, setDriveAiSnapshot] = useState<DriveAiFolderReadResult | null>(null);
+  const [driveSyncing, setDriveSyncing] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const industryBundle = buildIndustryPreparationBundle(org.businessTypes);
+
+  const syncMyBukAiDrive = async (forceRefresh = false): Promise<DriveAiFolderReadResult | null> => {
+    const token = getWorkspaceAccessToken();
+    if (!token) {
+      setDriveAiSnapshot(null);
+      return null;
+    }
+    setDriveSyncing(true);
+    try {
+      const snap = await readMyBukAiDriveFolder({
+        accessToken: token,
+        aiFolderId: org.driveAiFolderId || undefined,
+        rootFolderId: org.driveRootFolderId || undefined,
+        forceRefresh,
+      });
+      setDriveAiSnapshot(snap);
+      return snap;
+    } catch {
+      return null;
+    } finally {
+      setDriveSyncing(false);
+    }
+  };
 
   const loadConversations = async () => {
     try {
@@ -478,6 +561,10 @@ export function AiAccountantView({
     setOptimisticUserMsg(null);
     void loadConversations();
   }, [org.id]);
+
+  useEffect(() => {
+    void syncMyBukAiDrive(false);
+  }, [org.id, org.driveAiFolderId, org.driveRootFolderId, driveConnected]);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
@@ -504,9 +591,16 @@ export function AiAccountantView({
       textareaRef.current.style.height = 'auto';
     }
     try {
+      let latestDriveContext = driveAiSnapshot;
+      const token = getWorkspaceAccessToken();
+      if (token && (!latestDriveContext || !latestDriveContext.connected)) {
+        latestDriveContext = await syncMyBukAiDrive(false);
+      }
+
       const res = await mybukApi.sendAiChat(org.id, {
         question: q,
         conversationId: activeConvId,
+        driveAiContext: latestDriveContext,
       });
       setOptimisticUserMsg(null);
       setActiveConvId(res.conversation.id);
@@ -519,7 +613,7 @@ export function AiAccountantView({
     } catch (err: any) {
       setOptimisticUserMsg(null);
       setQuestion(q);
-      setError(err?.message || 'AI Accountant could not answer right now.');
+      setError(err?.message || 'Jasper could not respond right now.');
     } finally {
       setBusy(false);
     }
@@ -542,7 +636,7 @@ export function AiAccountantView({
     try {
       await mybukApi.createJournal(org.id, {
         entryDate: pendingDraft.entryDate || new Date().toISOString().slice(0, 10),
-        description: pendingDraft.description || 'AI Accountant Approved Adjustment',
+        description: pendingDraft.description || 'Jasper Approved Journal Adjustment',
         entryType: pendingDraft.entryType || 'adjusting',
         sourceModule: 'ai_accountant',
         status: 'posted',
@@ -564,6 +658,11 @@ export function AiAccountantView({
 
   const quickPrompts = [
     {
+      title: 'Prepare Report (MyBUK AI + Cloud)',
+      prompt: `Prepare a comprehensive financial and operational report for ${org.name} (${industryBundle.industrySummary}) reading all files in our MyBUK AI Google Drive folder together with our Cloud Firestore ledger.`,
+    },
+    ...industryBundle.aiQuickPrompts,
+    {
       title: 'Trial Balance & Cash Health',
       prompt: 'Review our current Trial Balance and summarize business performance and cash position.',
     },
@@ -572,14 +671,15 @@ export function AiAccountantView({
       prompt: 'Calculate our estimated PNG GST liability and explain what supporting documents we should verify.',
     },
     {
-      title: 'Draft Accrual Journal',
-      prompt: 'Prepare a balanced adjusting journal entry to accrue PGK 2,500 in monthly utilities expense.',
-    },
-    {
       title: 'Receivables Ageing Risk',
       prompt: 'Analyse our Accounts Receivable ageing and highlight overdue customer risk.',
     },
-  ];
+  ].slice(0, 4);
+
+  const hasScopeError = Boolean(
+    driveAiSnapshot?.error &&
+      /insufficient|scope|permission|403|unauthorized|401/i.test(driveAiSnapshot.error)
+  );
 
   return (
     <div className="flex h-[calc(100vh-8.5rem)] min-h-[580px] bg-[#1c1f24] border border-gray-700/80 rounded-2xl overflow-hidden">
@@ -661,7 +761,7 @@ export function AiAccountantView({
       {/* Main Chat Canvas */}
       <div className="flex-1 flex flex-col min-w-0 bg-[#1c1f24]">
         {/* Top Minimal Header */}
-        <div className="px-4 py-3 border-b border-gray-800 flex items-center justify-between gap-3 bg-[#1c1f24]">
+        <div className="px-4 py-3 border-b border-gray-800 flex flex-wrap items-center justify-between gap-3 bg-[#1c1f24]">
           <div className="flex items-center gap-2.5 min-w-0">
             {!sidebarOpen && (
               <button
@@ -676,30 +776,71 @@ export function AiAccountantView({
             <ClaudiaRingMark size={24} />
             <div className="min-w-0">
               <h1 className="font-display text-sm font-semibold text-white truncate">
-                MyBUK AI Accountant
+                Jasper · MyBUK AI
               </h1>
               <div className="flex items-center gap-1.5 text-[11px] text-gray-400 truncate">
-                <span>{org.currency}</span>
+                <span>Business Admin</span>
                 <span aria-hidden="true">·</span>
-                <span className="capitalize">{org.accountingBasis} basis</span>
+                <span>{industryBundle.industrySummary}</span>
                 <span aria-hidden="true">·</span>
-                <span>Trial Balance grounded</span>
+                <span>Google Cloud AI + MyBUK AI Drive</span>
               </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveConvId(null);
-              setOptimisticUserMsg(null);
-              setError('');
-              textareaRef.current?.focus();
-            }}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium text-gray-300 hover:text-white hover:bg-[#2b2f36] border border-gray-700/80 transition flex items-center gap-1.5 shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#f5a623]" /> New chat
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {driveAiSnapshot?.connected ? (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/50 border border-emerald-700/60 text-[11px] text-emerald-300">
+                <FolderSync className="w-3.5 h-3.5 shrink-0" />
+                {driveAiSnapshot.folderUrl ? (
+                  <a
+                    href={driveAiSnapshot.folderUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:underline inline-flex items-center gap-1 font-medium"
+                  >
+                    MyBUK AI: {driveAiSnapshot.files.length} file{driveAiSnapshot.files.length === 1 ? '' : 's'}
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : (
+                  <span>MyBUK AI: {driveAiSnapshot.files.length} file(s)</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void syncMyBukAiDrive(true)}
+                  disabled={driveSyncing}
+                  title="Refresh MyBUK AI folder"
+                  className="p-0.5 text-emerald-300 hover:text-white transition"
+                >
+                  <RefreshCw className={`w-3 h-3 ${driveSyncing ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            ) : (
+              onConnectDrive && (
+                <button
+                  type="button"
+                  onClick={onConnectDrive}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#f5a623] bg-[#f5a623]/10 border border-[#f5a623]/40 hover:bg-[#f5a623]/20 flex items-center gap-1.5 transition"
+                >
+                  <FolderSync className="w-3.5 h-3.5" />
+                  {hasScopeError ? 'Grant MyBUK AI Read Access' : 'Connect MyBUK AI Drive'}
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveConvId(null);
+                setOptimisticUserMsg(null);
+                setError('');
+                textareaRef.current?.focus();
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-gray-300 hover:text-white hover:bg-[#2b2f36] border border-gray-700/80 transition flex items-center gap-1.5 shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#f5a623]" /> New chat
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Centered Message Stream */}
@@ -710,10 +851,12 @@ export function AiAccountantView({
                 <div className="flex flex-col items-center gap-3">
                   <ClaudiaRingMark size={44} />
                   <h2 className="font-display text-xl font-semibold text-white">
-                    What can I check in your books today?
+                    {conversations.length === 0
+                      ? "Hey! I'm Jasper, your Business Admin. What can I do for you today?"
+                      : 'Hey! What can I do for you today?'}
                   </h2>
-                  <p className="text-sm text-gray-400 max-w-lg">
-                    Ask about profitability, cash flow, Trial Balance variances, PNG IRC GST/PAYE obligations, or request a balanced draft journal entry for review.
+                  <p className="text-sm text-gray-400 max-w-md">
+                    Ask Jasper directly or start with a quick request below.
                   </p>
                 </div>
 
@@ -752,13 +895,14 @@ export function AiAccountantView({
                     </div>
                     <div className="flex-1 min-w-0 space-y-3">
                       <div className="flex items-center gap-2 text-[11px] text-gray-400">
-                        <span className="font-semibold text-gray-200">AI Accountant</span>
-                        {m.draftAction?.classificationTag && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>Figures: {m.draftAction.classificationTag}</span>
-                          </>
-                        )}
+                        <span className="font-semibold text-gray-200">Jasper</span>
+                        {m.draftAction?.classificationTag &&
+                          m.draftAction.classificationTag !== 'Conversational' && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Figures: {m.draftAction.classificationTag}</span>
+                            </>
+                          )}
                       </div>
 
                       <FormattedAssistantMessage content={m.content} />
@@ -849,14 +993,14 @@ export function AiAccountantView({
                   <ClaudiaRingMark size={24} />
                 </div>
                 <div className="space-y-1.5 pt-1">
-                  <div className="text-[11px] font-semibold text-gray-200">AI Accountant</div>
+                  <div className="text-[11px] font-semibold text-gray-200">Jasper</div>
                   <div className="flex items-center gap-2 text-xs text-gray-400">
                     <span className="inline-flex gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#f5a623] animate-pulse" />
                       <span className="w-1.5 h-1.5 rounded-full bg-[#f5a623] animate-pulse [animation-delay:150ms]" />
                       <span className="w-1.5 h-1.5 rounded-full bg-[#f5a623] animate-pulse [animation-delay:300ms]" />
                     </span>
-                    <span>Analysing verified Trial Balance and ledger context...</span>
+                    <span>Jasper is checking your workspace...</span>
                   </div>
                 </div>
               </div>
@@ -902,7 +1046,7 @@ export function AiAccountantView({
                     void handleSend();
                   }
                 }}
-                placeholder="Message MyBUK AI Accountant..."
+                placeholder="Message Jasper..."
                 className="w-full resize-none bg-transparent text-sm text-gray-100 placeholder-gray-400 focus:outline-none max-h-[180px] leading-relaxed"
               />
               <div className="flex items-center justify-between pt-2">

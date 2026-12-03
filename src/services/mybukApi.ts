@@ -1,4 +1,5 @@
 import { firestoreDbApi } from './firestoreDb';
+import type { DriveAiFolderReadResult } from '../lib/workspaceClient';
 
 export type OrgRole = 'owner' | 'admin' | 'accountant' | 'bookkeeper' | 'finance_officer' | 'auditor';
 
@@ -22,7 +23,10 @@ export interface Organization {
   fiscalYearStartMonth: number;
   subscriptionPlan: string;
   subscriptionStatus: string;
+  businessTypes?: string[];
+  industrySummary?: string;
   driveRootFolderId: string;
+  driveAiFolderId?: string;
   driveConnectedEmail: string;
   memberRole: OrgRole;
 }
@@ -186,9 +190,12 @@ export const mybukApi = {
     accountingBasis?: 'accrual' | 'cash';
     fiscalYearStartMonth?: number;
     subscriptionPlan?: string;
+    businessTypes?: string[];
   }) => firestoreDbApi.createOrg(body),
   updateOrgSettings: (orgId: number, body: Partial<Organization>) =>
     firestoreDbApi.updateOrgSettings(orgId, body),
+  applyIndustrySetup: (orgId: number, businessTypes: string[]) =>
+    firestoreDbApi.applyIndustrySetup(orgId, businessTypes),
 
   getMembers: (orgId: number) => firestoreDbApi.getMembers(orgId),
   addMember: (orgId: number, body: { email: string; role: OrgRole }) =>
@@ -312,8 +319,14 @@ export const mybukApi = {
   }) => firestoreDbApi.registerDocument(orgId, body),
 
   getAiConversations: (orgId: number) => firestoreDbApi.getAiConversations(orgId),
-  sendAiChat: (orgId: number, body: { question: string; conversationId?: number | null }) =>
-    firestoreDbApi.sendAiChat(orgId, body),
+  sendAiChat: (
+    orgId: number,
+    body: {
+      question: string;
+      conversationId?: number | null;
+      driveAiContext?: DriveAiFolderReadResult | null;
+    }
+  ) => firestoreDbApi.sendAiChat(orgId, body),
 
   getAuditLogs: (orgId: number) => firestoreDbApi.getAuditLogs(orgId),
 };

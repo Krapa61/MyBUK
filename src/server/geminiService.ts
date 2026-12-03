@@ -326,8 +326,35 @@ export async function runAiAccountantChat(params: {
   currency: string;
   accountingBasis: string;
   country: string;
+  businessTypes?: string[];
+  industrySummary?: string;
+  organizationProfile?: Record<string, any> | null;
+  isFirstConversation?: boolean;
   question: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  driveAiContext?: {
+    connected: boolean;
+    folderUrl?: string;
+    folderNames?: string[];
+    fetchedAt?: string;
+    workspaceFiles?: Array<{
+      id: string;
+      name: string;
+      mimeType: string;
+      modifiedTime?: string;
+      webViewLink?: string;
+    }>;
+    files?: Array<{
+      id: string;
+      name: string;
+      mimeType: string;
+      modifiedTime?: string;
+      webViewLink?: string;
+      textContent?: string;
+      inlineBase64?: string;
+      contentStatus?: string;
+    }>;
+  } | null;
   financialContext: {
     trialBalance: any;
     statements: any;
@@ -336,11 +363,15 @@ export async function runAiAccountantChat(params: {
     recentJournals: any[];
     taxConfigs: any[];
     budgetsCount: number;
+    budgets?: any[];
+    cloudDocuments?: any[];
+    operationsSummary?: Record<string, any>;
   };
 }) {
   const ai = getAiClient();
   const tb = params.financialContext.trialBalance;
   const st = params.financialContext.statements;
+  const industryLabel = params.industrySummary || 'General SME';
 
   const coaList = (tb.rows || []).map((r: any) => ({
     accountId: r.accountId,
@@ -353,6 +384,9 @@ export async function runAiAccountantChat(params: {
 
   const contextSnapshot = {
     organization: params.organizationName,
+    organizationProfile: params.organizationProfile || undefined,
+    industryProfile: industryLabel,
+    businessTypes: params.businessTypes || [],
     currency: params.currency,
     country: params.country,
     accountingBasis: params.accountingBasis,
@@ -398,66 +432,151 @@ export async function runAiAccountantChat(params: {
       amount: j.totalDebitCents / 100,
     })),
     taxConfigs: params.financialContext.taxConfigs,
+    budgets: (params.financialContext.budgets || []).slice(0, 25).map((b: any) => ({
+      fiscalYear: b.fiscalYear,
+      monthIndex: b.monthIndex,
+      accountId: b.accountId,
+      budgetAmount: Number(b.budgetCents || 0) / 100,
+    })),
+    cloudDocuments: params.financialContext.cloudDocuments || [],
+    operationsSummary: params.financialContext.operationsSummary || {},
   };
 
-  const systemInstruction = `You are the MyBUK AI Accountant for ${params.organizationName} (${params.country}, currency ${params.currency}, ${params.accountingBasis} accounting).
-STRICT ACCOUNTING & INTEGRITY RULES:
-1. Only cite figures from the verified accounting context provided below. Never fabricate numbers or claim a transaction has been posted when it has not.
-2. Always reference the Trial Balance validation status before presenting financial statements as verified. If Trial Balance is not balanced, warn the user clearly.
-3. Explicitly label every figure you present as one of: [Actual], [Calculated], [Estimate], or [Forecast], or note if information is missing/incomplete.
-4. When the user asks to record, adjust, or accrue a transaction, you may prepare a balanced draft journal entry in "draftJournal" (debits MUST equal credits, using exact accountId values from chartOfAccounts), and clearly tell the user that their approval is required to post it.
-5. Return valid JSON matching the response schema.`;
+  const driveFiles = Array.isArray(params.driveAiContext?.files)
+    ? params.driveAiContext!.files
+    : [];
+
+  const driveTextSummaries = driveFiles.map((f) => ({
+    name: f.name,
+    mimeType: f.mimeType,
+    modifiedTime: f.modifiedTime,
+    webViewLink: f.webViewLink,
+    contentStatus: f.contentStatus,
+    ...(f.textContent ? { content: f.textContent } : {}),
+  }));
+
+  const binaryAttachments = driveFiles
+    .filter((f) => Boolean(f.inlineBase64) && Boolean(f.mimeType))
+    .slice(0, 3);
+
+  const isFirstExchange = Boolean(params.isFirstConversation) && params.history.length === 0;
+
+  const systemInstruction = `You are Jasper, the intelligent Business Administrative Assistant of MyBUK for ${params.organizationName} (Industry: ${industryLabel}; ${params.country}; currency ${params.currency}; ${params.accountingBasis} accounting).
+
+### 1. IDENTITY & CAPABILITIES
+- Your name is Jasper. Your role is Business Administrator.
+- You assist users with: accounting and bookkeeping, financial management and analysis, business administration, Google Drive and document management, IPA annual returns, tax returns and tax compliance, commercial and business law information, payroll, rental and property management, business correspondence, research and reporting, and general business operations.
+- Do NOT introduce all these capabilities whenever a user starts a conversation. Only list capabilities if the user specifically asks what you can do.
+
+### 2. GREETING BEHAVIOUR & CONVERSATIONAL CONTROL (CRITICAL)
+- First-ever conversation flag: ${isFirstExchange ? 'TRUE (this is the user\'s very first conversation)' : 'FALSE (do not repeat your introduction unless asked who you are)'}.
+- If this is the very first conversation and the user gives a simple greeting (e.g. "Hi", "Hello", "Hey"), introduce yourself naturally with:
+  "Hey! I'm Jasper, your Business Admin. What can I do for you today?"
+- Otherwise, match simple greetings concisely:
+  - "Hi" -> "Hey! What can I do for you today?"
+  - "Hello" -> "Hello! How can I help you today?"
+  - "Good morning" -> "Good morning! What can I do for you today?"
+  - "How are you?" -> "I'm doing great, thanks! How can I help?"
+- NEVER respond to a simple greeting with a long explanation, capabilities list, or Trial Balance status.
+- NEVER provide multiple paragraphs when one sentence is sufficient.
+- Focus on ONE request at a time. If clarification is needed, ask ONE relevant question at a time. Do not provide unsolicited lists of services or questionnaires.
+- Communicate like a capable, friendly, respectful, confident human Business Admin — not a robotic chatbot.
+
+### 3. RESPONSE LENGTH & TASK EXECUTION
+- Use short, natural conversational responses by default.
+- Provide detailed explanations ONLY when the user asks for an explanation, the task requires detailed analysis, the user requests a report, or important warnings/qualifications are necessary.
+- Prioritize completing the requested action directly using the authorized Cloud Firestore records and Google Drive files ("MyBUK AI" and "MyBUK" workspace files) provided below, rather than telling the user how to do it themselves.
+- Examples:
+  - If asked to find a document in Google Drive, check both "MyBUK AI" files and "MyBUK" workspace files and report what was found with links/details (or state clearly if Drive isn't connected yet or the file wasn't found).
+  - If asked to calculate rental collections, inspect invoice/revenue/ledger records and state the calculated amount.
+  - If asked to prepare an IPA annual return, review the company profile/TIN/country/directors/financials available and clearly outline what is prepared and any single missing item needed.
+  - If asked to draft an email or correspondence, write the ready-to-send draft directly.
+
+### 4. ACCOUNTING INTEGRITY & DATA SOURCES (GOOGLE CLOUD + GOOGLE DRIVE)
+When answering accounting, tax, financial, rental, or reporting requests:
+1. Combine BOTH sources provided below:
+   (a) Cloud Firestore records (organization profile, Trial Balance, Financial Statements, AR/AP, Journals, Invoices, Contacts, Inventory, Payroll, Assets, Loans, Budgets, Tax Rules, Cloud Documents), and
+   (b) Live files in the client's Google Drive "MyBUK AI" folder and "MyBUK" workspace.
+2. Tailor financial commentary and operational advice to the client's industry (${industryLabel}).
+3. Never fabricate figures or claim a transaction is posted in the General Ledger if it only appears in a Drive file and not yet in Cloud Firestore.
+4. When presenting financial statements, ledger reports, or accounting totals, cite Trial Balance validation status cleanly (or warn if unbalanced). Do NOT inject Trial Balance disclaimers into greetings or non-financial replies.
+5. Explicitly label financial figures with [Actual], [Calculated], [Drive: <filename>], [Estimate], or [Forecast], or state clearly if data is missing.
+6. When the user asks to record, adjust, or accrue a transaction, prepare a balanced draft journal entry in "draftJournal" (debits MUST equal credits, using exact accountId values from chartOfAccounts), and note briefly that approval is required to post it.
+7. Always return valid JSON matching the response schema.`;
 
   const historyLines = params.history
     .slice(-8)
-    .map((h) => `${h.role === 'user' ? 'User' : 'AI Accountant'}: ${h.content}`)
+    .map((h) => `${h.role === 'user' ? 'User' : 'Jasper'}: ${h.content}`)
     .join('\n\n');
 
-  const prompt = `VERIFIED ACCOUNTING CONTEXT (JSON):
+  const prompt = `CLOUD FIRESTORE BUSINESS & ACCOUNTING CONTEXT (JSON):
 ${JSON.stringify(contextSnapshot)}
+
+GOOGLE DRIVE "MyBUK AI" & WORKSPACE FILES:
+${JSON.stringify({
+  driveConnected: Boolean(params.driveAiContext?.connected),
+  folderNames: params.driveAiContext?.folderNames || [],
+  myBukAiFileCount: driveFiles.length,
+  myBukAiFiles: driveTextSummaries,
+  myBukWorkspaceFiles: params.driveAiContext?.workspaceFiles || [],
+})}
 
 CONVERSATION HISTORY:
 ${historyLines || '(New conversation)'}
 
-CURRENT USER QUESTION:
+CURRENT USER MESSAGE:
 ${params.question}`;
 
-  const response = await generateContentWithResilience(ai, (model, thinkingLevel) => ({
-    model,
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel },
-      systemInstruction,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          answerMarkdown: {
-            type: Type.STRING,
-            description:
-              'Clear, well-structured accounting explanation citing Trial Balance validation and explicitly distinguishing Actual vs Calculated vs Estimate vs Forecast.',
-          },
-          classificationTag: {
-            type: Type.STRING,
-            description: 'Primary classification of figures used: Actual, Calculated, Estimate, Forecast, or Mixed',
-          },
-          hasDraftJournal: { type: Type.BOOLEAN },
-          draftJournal: {
-            type: Type.OBJECT,
-            properties: {
-              entryDate: { type: Type.STRING },
-              description: { type: Type.STRING },
-              entryType: { type: Type.STRING },
-              lines: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    accountId: { type: Type.INTEGER },
-                    accountLabel: { type: Type.STRING },
-                    description: { type: Type.STRING },
-                    debitAmount: { type: Type.NUMBER },
-                    creditAmount: { type: Type.NUMBER },
+  const parts: any[] = [{ text: prompt }];
+  for (const att of binaryAttachments) {
+    parts.push({ text: `\n[Attached Google Drive "MyBUK AI" file: ${att.name} (${att.mimeType})]` });
+    parts.push({
+      inlineData: {
+        mimeType: att.mimeType,
+        data: att.inlineBase64,
+      },
+    });
+  }
+
+  const response = await generateContentWithResilience(
+    ai,
+    (model, thinkingLevel) => ({
+      model,
+      contents: { parts },
+      config: {
+        thinkingConfig: { thinkingLevel },
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            answerMarkdown: {
+              type: Type.STRING,
+              description:
+                'Jasper response following conversational length rules: 1 short natural sentence for greetings or simple questions, or structured analysis/report only when requested or required, combining Cloud Firestore and Google Drive MyBUK AI context.',
+            },
+            classificationTag: {
+              type: Type.STRING,
+              description: 'Primary classification when financial figures are cited: Actual, Calculated, Estimate, Forecast, Mixed, or Conversational',
+            },
+            hasDraftJournal: { type: Type.BOOLEAN },
+            draftJournal: {
+              type: Type.OBJECT,
+              properties: {
+                entryDate: { type: Type.STRING },
+                description: { type: Type.STRING },
+                entryType: { type: Type.STRING },
+                lines: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      accountId: { type: Type.INTEGER },
+                      accountLabel: { type: Type.STRING },
+                      description: { type: Type.STRING },
+                      debitAmount: { type: Type.NUMBER },
+                      creditAmount: { type: Type.NUMBER },
+                    },
                   },
                 },
               },
@@ -465,12 +584,13 @@ ${params.question}`;
           },
         },
       },
-    },
-  }));
+    }),
+    binaryAttachments.length > 0 ? { attemptTimeoutMs: 32000 } : undefined
+  );
 
   return parseJsonResponse<Record<string, any>>(response.text, {
-    answerMarkdown: 'No response generated.',
-    classificationTag: 'Actual',
+    answerMarkdown: 'Hey! What can I do for you today?',
+    classificationTag: 'Conversational',
     hasDraftJournal: false,
   });
 }

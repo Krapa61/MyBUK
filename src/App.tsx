@@ -31,8 +31,8 @@ import {
   signOutMyBuk,
 } from './lib/firebase';
 import {
+  autoMapClientDriveWorkspace,
   clearDriveFolderCache,
-  ensureMyBukRootFolder,
   syncDriveFolderInteraction,
 } from './lib/workspaceClient';
 import {
@@ -80,7 +80,7 @@ const NAV_GROUPS: Array<{
     heading: 'Overview & AI',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-      { id: 'ai', label: 'AI Accountant', icon: BrainCircuit },
+      { id: 'ai', label: 'Jasper · MyBUK AI', icon: BrainCircuit },
     ],
   },
   {
@@ -135,6 +135,7 @@ export default function App() {
   const [signedInUid, setSignedInUid] = useState<string | null>(null);
   const [driveConnected, setDriveConnected] = useState(false);
   const [autoDriveRootId, setAutoDriveRootId] = useState('');
+  const [autoDriveAiId, setAutoDriveAiId] = useState('');
   const [autoDriveEmail, setAutoDriveEmail] = useState('');
   const [signInBusy, setSignInBusy] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -311,38 +312,57 @@ export default function App() {
   useEffect(() => {
     if (!activeOrg?.id) return;
     const token = getWorkspaceAccessToken();
-    if (!token && !autoDriveRootId) return;
+    const targetEmail = dbUser?.email || autoDriveEmail || activeOrg.driveConnectedEmail || '';
 
     if (token) {
-      void syncDriveFolderInteraction({
+      void autoMapClientDriveWorkspace({
+        accessToken: token,
+        userEmail: targetEmail,
         org: activeOrg,
-        folderPath: ['Business Documents', activeOrg.name],
         existingRootId: autoDriveRootId || undefined,
-        onRootSynced: (rootFolderId, updatedOrg) => {
-          setAutoDriveRootId(rootFolderId);
-          if (updatedOrg) {
-            handleOrgUpdated(updatedOrg);
-          } else if (!activeOrg.driveRootFolderId && rootFolderId) {
+        existingAiFolderId: autoDriveAiId || undefined,
+      })
+        .then((mapped) => {
+          setAutoDriveRootId(mapped.rootFolderId);
+          setAutoDriveAiId(mapped.aiFolderId);
+
+          const needsRootUpdate = Boolean(mapped.rootFolderId && activeOrg.driveRootFolderId !== mapped.rootFolderId);
+          const needsAiUpdate = Boolean(mapped.aiFolderId && activeOrg.driveAiFolderId !== mapped.aiFolderId);
+          const needsEmailUpdate = Boolean(targetEmail && activeOrg.driveConnectedEmail !== targetEmail);
+
+          if (needsRootUpdate || needsAiUpdate || needsEmailUpdate) {
             void mybukApi
               .updateOrgSettings(activeOrg.id, {
-                driveRootFolderId: rootFolderId,
-                ...(autoDriveEmail ? { driveConnectedEmail: autoDriveEmail } : {}),
+                ...(needsRootUpdate ? { driveRootFolderId: mapped.rootFolderId } : {}),
+                ...(needsAiUpdate ? { driveAiFolderId: mapped.aiFolderId } : {}),
+                ...(needsEmailUpdate ? { driveConnectedEmail: targetEmail } : {}),
               })
               .then((r) => handleOrgUpdated({ ...activeOrg, ...r.organization }))
               .catch(() => {});
           }
-        },
-      });
-    } else if (!activeOrg.driveRootFolderId && autoDriveRootId) {
+        })
+        .catch(() => {
+          // Non-blocking auto-map
+        });
+    } else if ((!activeOrg.driveRootFolderId && autoDriveRootId) || (!activeOrg.driveAiFolderId && autoDriveAiId)) {
       void mybukApi
         .updateOrgSettings(activeOrg.id, {
-          driveRootFolderId: autoDriveRootId,
-          ...(autoDriveEmail ? { driveConnectedEmail: autoDriveEmail } : {}),
+          ...(autoDriveRootId && !activeOrg.driveRootFolderId ? { driveRootFolderId: autoDriveRootId } : {}),
+          ...(autoDriveAiId && !activeOrg.driveAiFolderId ? { driveAiFolderId: autoDriveAiId } : {}),
+          ...(targetEmail ? { driveConnectedEmail: targetEmail } : {}),
         })
         .then((r) => handleOrgUpdated({ ...activeOrg, ...r.organization }))
         .catch(() => {});
     }
-  }, [activeOrg?.id, activeOrg?.driveRootFolderId, driveConnected, autoDriveRootId]);
+  }, [
+    activeOrg?.id,
+    activeOrg?.driveRootFolderId,
+    activeOrg?.driveAiFolderId,
+    activeOrg?.businessTypes?.length,
+    driveConnected,
+    autoDriveRootId,
+    autoDriveAiId,
+  ]);
 
   const loadCurrentUser = async () => {
     setAuthError('');
@@ -369,16 +389,21 @@ export default function App() {
       setDriveConnected(Boolean(res.workspaceAccessToken));
       if (res.workspaceAccessToken) {
         try {
-          const root = await ensureMyBukRootFolder(
-            res.workspaceAccessToken,
-            activeOrg?.driveRootFolderId || autoDriveRootId || undefined
-          );
-          setAutoDriveRootId(root.rootFolderId);
+          const mapped = await autoMapClientDriveWorkspace({
+            accessToken: res.workspaceAccessToken,
+            userEmail: res.user.email || '',
+            org: activeOrg,
+            existingRootId: activeOrg?.driveRootFolderId || autoDriveRootId || undefined,
+            existingAiFolderId: activeOrg?.driveAiFolderId || autoDriveAiId || undefined,
+          });
+          setAutoDriveRootId(mapped.rootFolderId);
+          setAutoDriveAiId(mapped.aiFolderId);
           setAutoDriveEmail(res.user.email || '');
-          if (activeOrg?.id && !activeOrg.driveRootFolderId && root.rootFolderId) {
+          if (activeOrg?.id && (mapped.rootFolderId || mapped.aiFolderId)) {
             mybukApi
               .updateOrgSettings(activeOrg.id, {
-                driveRootFolderId: root.rootFolderId,
+                ...(mapped.rootFolderId ? { driveRootFolderId: mapped.rootFolderId } : {}),
+                ...(mapped.aiFolderId ? { driveAiFolderId: mapped.aiFolderId } : {}),
                 ...(res.user.email ? { driveConnectedEmail: res.user.email } : {}),
               })
               .then((r) => handleOrgUpdated({ ...activeOrg, ...r.organization }))
@@ -402,6 +427,7 @@ export default function App() {
     setSignedInUid(null);
     setDriveConnected(false);
     setAutoDriveRootId('');
+    setAutoDriveAiId('');
     setAutoDriveEmail('');
     setAuthError('');
   };
@@ -460,15 +486,39 @@ export default function App() {
               setAuthError('');
               setOrganizations([created]);
               setActiveOrgId(created.id);
-              void syncDriveFolderInteraction({
-                org: created,
-                folderPath: ['Business Documents', created.name],
-                existingRootId: autoDriveRootId || undefined,
-                onRootSynced: (rootId, upd) => {
-                  setAutoDriveRootId(rootId);
-                  if (upd) handleOrgUpdated(upd);
-                },
-              });
+              const token = getWorkspaceAccessToken();
+              if (token) {
+                void autoMapClientDriveWorkspace({
+                  accessToken: token,
+                  userEmail: dbUser?.email || autoDriveEmail,
+                  org: created,
+                  existingRootId: autoDriveRootId || undefined,
+                  existingAiFolderId: autoDriveAiId || undefined,
+                })
+                  .then((mapped) => {
+                    setAutoDriveRootId(mapped.rootFolderId);
+                    setAutoDriveAiId(mapped.aiFolderId);
+                    void mybukApi
+                      .updateOrgSettings(created.id, {
+                        driveRootFolderId: mapped.rootFolderId,
+                        driveAiFolderId: mapped.aiFolderId,
+                        ...(dbUser?.email ? { driveConnectedEmail: dbUser.email } : {}),
+                      })
+                      .then((r) => handleOrgUpdated({ ...created, ...r.organization }))
+                      .catch(() => {});
+                  })
+                  .catch(() => {});
+              } else {
+                void syncDriveFolderInteraction({
+                  org: created,
+                  folderPath: ['Business Documents', created.name],
+                  existingRootId: autoDriveRootId || undefined,
+                  onRootSynced: (rootId, upd) => {
+                    setAutoDriveRootId(rootId);
+                    if (upd) handleOrgUpdated(upd);
+                  },
+                });
+              }
             }}
           />
         </main>
@@ -589,8 +639,11 @@ export default function App() {
               Connect Drive & Gmail
             </button>
           ) : (
-            <span className="hidden md:inline-block text-xs text-emerald-400 font-medium whitespace-nowrap">
-              Drive & Gmail Connected
+            <span
+              title={`Mapped Drive Email: ${autoDriveEmail || activeOrg.driveConnectedEmail || dbUser?.email || ''}`}
+              className="hidden md:inline-block text-xs text-emerald-400 font-medium whitespace-nowrap"
+            >
+              Drive & MyBUK AI Mapped
             </span>
           )}
 
@@ -664,7 +717,12 @@ export default function App() {
           )}
 
           {activeNav === 'ai' && (
-            <AiAccountantView org={activeOrg} onJournalPosted={refreshAll} />
+            <AiAccountantView
+              org={activeOrg}
+              driveConnected={driveConnected}
+              onConnectDrive={() => void handleGoogleSignIn(true)}
+              onJournalPosted={refreshAll}
+            />
           )}
 
           {activeNav === 'trial_balance' && (
@@ -816,6 +874,7 @@ export default function App() {
               documents={documents}
               driveConnected={driveConnected}
               autoDriveRootId={autoDriveRootId}
+              autoDriveAiId={autoDriveAiId}
               onDriveConnected={() => setDriveConnected(true)}
               onOrgUpdated={handleOrgUpdated}
               onRefresh={refreshAll}
@@ -833,6 +892,7 @@ export default function App() {
                 setActiveOrgId(created.id);
               }}
               onOrgUpdated={handleOrgUpdated}
+              onRefresh={refreshAll}
             />
           )}
         </main>

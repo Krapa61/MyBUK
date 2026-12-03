@@ -23,6 +23,7 @@ import {
 import { getWorkspaceAccessToken, signInWithGoogle } from '../lib/firebase';
 import {
   MYBUK_TOP_FOLDERS,
+  autoMapClientDriveWorkspace,
   ensureInteractionFolder,
   ensureMyBukDriveHierarchy,
   getDriveFolderUrl,
@@ -30,6 +31,10 @@ import {
   syncDriveFolderInteraction,
   uploadFileToDrive,
 } from '../lib/workspaceClient';
+import {
+  BUSINESS_INDUSTRY_TEMPLATES,
+  buildIndustryPreparationBundle,
+} from '../lib/industryTemplates';
 import { Modal } from './Modal';
 import { ConfirmActionModal, StatusTag, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
 import { BusinessOnboardingForm } from './OnboardingAuthScreen';
@@ -519,6 +524,7 @@ export function DocumentsDriveView({
   documents,
   driveConnected,
   autoDriveRootId,
+  autoDriveAiId,
   onDriveConnected,
   onOrgUpdated,
   onRefresh,
@@ -527,6 +533,7 @@ export function DocumentsDriveView({
   documents: any[];
   driveConnected: boolean;
   autoDriveRootId?: string;
+  autoDriveAiId?: string;
   onDriveConnected: () => void;
   onOrgUpdated: (org: Organization) => void;
   onRefresh: () => void;
@@ -541,10 +548,11 @@ export function DocumentsDriveView({
   const [trackedFolders, setTrackedFolders] = useState(() => getTrackedDriveFolders());
 
   const effectiveRootId = org.driveRootFolderId || autoDriveRootId || '';
+  const effectiveAiId = org.driveAiFolderId || autoDriveAiId || '';
 
   useEffect(() => {
     setTrackedFolders(getTrackedDriveFolders());
-  }, [documents.length, effectiveRootId, driveConnected]);
+  }, [documents.length, effectiveRootId, effectiveAiId, driveConnected]);
 
   const handleInitDriveFolders = async () => {
     setBusy(true);
@@ -558,13 +566,18 @@ export function DocumentsDriveView({
         onDriveConnected();
       }
       if (!token) throw new Error('Google Drive authorization was not granted.');
-      const hierarchy = await ensureMyBukDriveHierarchy(token, effectiveRootId || undefined);
+      const hierarchy = await ensureMyBukDriveHierarchy(
+        token,
+        effectiveRootId || undefined,
+        org.businessTypes
+      );
       const updated = await mybukApi.updateOrgSettings(org.id, {
         driveRootFolderId: hierarchy.rootFolderId,
+        ...(hierarchy.aiFolderId ? { driveAiFolderId: hierarchy.aiFolderId } : {}),
       });
       onOrgUpdated({ ...org, ...updated.organization });
       setTrackedFolders(getTrackedDriveFolders());
-      setNotice('Verified MyBUK folder tree (11 categories + Financial Records 2025–2027) in your Google Drive.');
+      setNotice('Verified MyBUK folder tree, MyBUK AI folder, and industry subfolders in your Google Drive.');
     } catch (err: any) {
       setError(err?.message || 'Failed to initialize Google Drive folders.');
     } finally {
@@ -665,6 +678,16 @@ export function DocumentsDriveView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {effectiveAiId && (
+            <a
+              href={getDriveFolderUrl(effectiveAiId)}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3.5 py-2 text-xs font-semibold text-emerald-300 bg-emerald-950/50 border border-emerald-700/70 hover:border-emerald-500 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              Open MyBUK AI Folder <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
           {effectiveRootId && (
             <a
               href={getDriveFolderUrl(effectiveRootId)}
@@ -831,6 +854,7 @@ export function SettingsAndAuditView({
   onSelectOrg,
   onOrgCreated,
   onOrgUpdated,
+  onRefresh,
 }: {
   org: Organization;
   organizations: Organization[];
@@ -838,12 +862,14 @@ export function SettingsAndAuditView({
   onSelectOrg: (orgId: number) => void;
   onOrgCreated: (org: Organization) => void;
   onOrgUpdated: (org: Organization) => void;
+  onRefresh?: () => void;
 }) {
   const [name, setName] = useState(org.name);
   const [tinNumber, setTinNumber] = useState(org.tinNumber);
   const [gstRegistered, setGstRegistered] = useState(org.gstRegistered);
   const [accountingBasis, setAccountingBasis] = useState<'accrual' | 'cash'>(org.accountingBasis);
   const [subscriptionPlan, setSubscriptionPlan] = useState(org.subscriptionPlan);
+  const [businessTypes, setBusinessTypes] = useState<string[]>(org.businessTypes || []);
 
   const [members, setMembers] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
@@ -873,8 +899,15 @@ export function SettingsAndAuditView({
     setGstRegistered(org.gstRegistered);
     setAccountingBasis(org.accountingBasis);
     setSubscriptionPlan(org.subscriptionPlan);
+    setBusinessTypes(org.businessTypes || []);
     void loadExtra();
-  }, [org.id]);
+  }, [org.id, org.businessTypes]);
+
+  const toggleBusinessType = (id: string) => {
+    setBusinessTypes((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -889,8 +922,36 @@ export function SettingsAndAuditView({
         accountingBasis,
         subscriptionPlan,
       });
-      onOrgUpdated({ ...org, ...res.organization });
-      setNotice('Organization settings saved.');
+      let updatedOrg: Organization = { ...org, ...res.organization };
+      const industrySetupRes = await mybukApi.applyIndustrySetup(org.id, businessTypes);
+      updatedOrg = { ...updatedOrg, ...industrySetupRes.organization };
+
+      const token = getWorkspaceAccessToken();
+      if (token) {
+        try {
+          const mapped = await autoMapClientDriveWorkspace({
+            accessToken: token,
+            org: updatedOrg,
+          });
+          if (mapped.rootFolderId || mapped.aiFolderId) {
+            const driveSync = await mybukApi.updateOrgSettings(org.id, {
+              driveRootFolderId: mapped.rootFolderId,
+              driveAiFolderId: mapped.aiFolderId,
+            });
+            updatedOrg = { ...updatedOrg, ...driveSync.organization };
+          }
+        } catch {
+          // Non-blocking Drive sync
+        }
+      }
+
+      onOrgUpdated(updatedOrg);
+      onRefresh?.();
+      setNotice(
+        businessTypes.length > 0
+          ? `Settings saved & industry workspace prepared (${industrySetupRes.addedAccountsCount} GL accounts, ${industrySetupRes.addedInventoryCount} inventory SKUs).`
+          : 'Organization settings saved.'
+      );
       await loadExtra();
     } catch (err: any) {
       setError(err?.message || 'Failed to update settings.');
@@ -964,8 +1025,36 @@ export function SettingsAndAuditView({
             <input type="checkbox" checked={gstRegistered} onChange={(e) => setGstRegistered(e.target.checked)} className="rounded border-gray-600 accent-[#f5a623]" />
             GST Registered (10%)
           </label>
-          <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl transition">
-            Save Business Profile
+          <div className="space-y-2 pt-1">
+            <div className="text-xs font-medium text-gray-300">
+              Type of Business / Industry ({buildIndustryPreparationBundle(businessTypes).industrySummary})
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+              {BUSINESS_INDUSTRY_TEMPLATES.map((tpl) => {
+                const checked = businessTypes.includes(tpl.id);
+                return (
+                  <label
+                    key={tpl.id}
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer transition ${
+                      checked
+                        ? 'border-[#f5a623] bg-[#f5a623]/10 text-white font-medium'
+                        : 'border-gray-700 bg-[#1c1f24] text-gray-300 hover:border-gray-600'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleBusinessType(tpl.id)}
+                      className="rounded border-gray-600 accent-[#f5a623]"
+                    />
+                    <span className="truncate">{tpl.shortLabel}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl transition disabled:opacity-50">
+            {busy ? 'Saving & Preparing...' : 'Save & Prepare Industry Workspace'}
           </button>
         </form>
 
@@ -1078,13 +1167,33 @@ export function SettingsAndAuditView({
           onCreated={(created) => {
             setShowNewBiz(false);
             onOrgCreated(created);
-            void syncDriveFolderInteraction({
-              org: created,
-              folderPath: ['Business Documents', created.name],
-              onRootSynced: (_, upd) => {
-                if (upd) onOrgUpdated(upd);
-              },
-            });
+            const token = getWorkspaceAccessToken();
+            if (token) {
+              void autoMapClientDriveWorkspace({
+                accessToken: token,
+                org: created,
+              })
+                .then((mapped) => {
+                  if (mapped.rootFolderId || mapped.aiFolderId) {
+                    void mybukApi
+                      .updateOrgSettings(created.id, {
+                        driveRootFolderId: mapped.rootFolderId,
+                        driveAiFolderId: mapped.aiFolderId,
+                      })
+                      .then((r) => onOrgUpdated({ ...created, ...r.organization }))
+                      .catch(() => {});
+                  }
+                })
+                .catch(() => {});
+            } else {
+              void syncDriveFolderInteraction({
+                org: created,
+                folderPath: ['Business Documents', created.name],
+                onRootSynced: (_, upd) => {
+                  if (upd) onOrgUpdated(upd);
+                },
+              });
+            }
           }}
         />
       </Modal>
