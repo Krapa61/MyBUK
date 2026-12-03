@@ -7,8 +7,8 @@ import {
 } from '@google/genai';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || 'gemini-4-hydrogen';
-const FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-3.1-flash-lite';
+const PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || 'gemini-flash-lite-latest';
+const FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
 export class GeminiServiceError extends Error {
   statusCode: number;
