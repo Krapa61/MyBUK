@@ -1,0 +1,1247 @@
+import React, { useState } from 'react';
+import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer } from 'lucide-react';
+import { mybukApi, type Organization } from '../services/mybukApi';
+import { syncDriveFolderInteraction } from '../lib/workspaceClient';
+import { Modal } from './Modal';
+import { StatusTag, formatMoney, triggerPrint } from './Formatters';
+
+export function PayrollView({
+  org,
+  employees,
+  runs,
+  onRefresh,
+  onOrgUpdated,
+}: {
+  org: Organization;
+  employees: any[];
+  runs: any[];
+  onRefresh: () => void;
+  onOrgUpdated?: (org: Organization) => void;
+}) {
+  const [showAddEmp, setShowAddEmp] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [position, setPosition] = useState('');
+  const [department, setDepartment] = useState('Operations');
+  const [baseSalary, setBaseSalary] = useState('');
+  const [allowances, setAllowances] = useState('0');
+  const [payFrequency, setPayFrequency] = useState<'fortnightly' | 'monthly' | 'weekly'>('fortnightly');
+  const [tinNumber, setTinNumber] = useState('');
+  const [superFundName, setSuperFundName] = useState('NASFUND');
+
+  const [showRun, setShowRun] = useState(false);
+  const [payPeriodStart, setPayPeriodStart] = useState(new Date(Date.now() - 13 * 86400000).toISOString().slice(0, 10));
+  const [payPeriodEnd, setPayPeriodEnd] = useState(new Date().toISOString().slice(0, 10));
+  const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
+  const [approveAndPost, setApproveAndPost] = useState(true);
+  const [selectedRun, setSelectedRun] = useState<any | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleAddEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await mybukApi.createEmployee(org.id, {
+        fullName,
+        position,
+        department,
+        baseSalary: Number(baseSalary) || 0,
+        allowances: Number(allowances) || 0,
+        payFrequency,
+        tinNumber,
+        superFundName,
+      });
+      setShowAddEmp(false);
+      setFullName('');
+      setPosition('');
+      setBaseSalary('');
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to save employee.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleProcessPayroll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await mybukApi.createPayrollRun(org.id, {
+        payPeriodStart,
+        payPeriodEnd,
+        payDate,
+        approveAndPost,
+      });
+      void syncDriveFolderInteraction({
+        org,
+        folderPath: ['Payroll Records', (payDate || new Date().toISOString()).slice(0, 4)],
+        onRootSynced: (_, upd) => {
+          if (upd && onOrgUpdated) onOrgUpdated(upd);
+        },
+      });
+      setShowRun(false);
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to process payroll run.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">Payroll Management</h1>
+          <p className="text-sm text-gray-400 mt-0.5">
+            PNG IRC PAYE salary & wages tax, Nasfund/Nambawan Super (8.4% employer / 6% employee) & GL posting
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAddEmp(true)}
+            className="px-3.5 py-2 text-xs font-medium bg-[#1c1f24] text-gray-200 border border-gray-700 rounded-xl hover:bg-gray-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" /> Add Employee
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowRun(true)}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <Calculator className="w-3.5 h-3.5" /> Run Payroll
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="bg-red-950/60 border border-red-800/80 text-red-300 text-xs rounded-xl p-3">
+          {error}
+        </div>
+      )}
+
+      <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
+          Employee Register ({employees.length})
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+              <tr>
+                <th className="text-left px-4 py-2.5">Code</th>
+                <th className="text-left px-4 py-2.5">Full Name</th>
+                <th className="text-left px-4 py-2.5">Position / Dept</th>
+                <th className="text-left px-4 py-2.5">Frequency</th>
+                <th className="text-left px-4 py-2.5">Super Fund</th>
+                <th className="text-right px-4 py-2.5">Gross Pay / Period</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              {employees.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                    No employees added yet.
+                  </td>
+                </tr>
+              ) : (
+                employees.map((emp) => (
+                  <tr key={emp.id} className="hover:bg-[#1c1f24]/60 transition">
+                    <td className="px-4 py-2.5 font-ledger text-[#f5a623]">{emp.employeeCode}</td>
+                    <td className="px-4 py-2.5 font-medium text-white">{emp.fullName}</td>
+                    <td className="px-4 py-2.5 text-gray-300">
+                      {emp.position || 'Staff'} · {emp.department}
+                    </td>
+                    <td className="px-4 py-2.5 capitalize text-gray-300">{emp.payFrequency}</td>
+                    <td className="px-4 py-2.5 text-gray-300">
+                      {emp.superFundName} ({(emp.employerSuperRateBps / 100).toFixed(1)}% / {(emp.employeeSuperRateBps / 100).toFixed(1)}%)
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">
+                      {formatMoney(Number(emp.baseSalaryCents) + Number(emp.allowancesCents), org.currency)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
+          Payroll Runs History
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+              <tr>
+                <th className="text-left px-4 py-2.5">Pay Date</th>
+                <th className="text-left px-4 py-2.5">Period</th>
+                <th className="text-left px-4 py-2.5">Status</th>
+                <th className="text-right px-4 py-2.5">Gross</th>
+                <th className="text-right px-4 py-2.5">PAYE Tax</th>
+                <th className="text-right px-4 py-2.5">Super (Total)</th>
+                <th className="text-right px-4 py-2.5">Net Pay</th>
+                <th className="text-right px-4 py-2.5">Payslips</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              {runs.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center text-gray-400">
+                    No payroll runs processed yet.
+                  </td>
+                </tr>
+              ) : (
+                runs.map((r) => (
+                  <tr key={r.id} className="hover:bg-[#1c1f24]/60 transition">
+                    <td className="px-4 py-2.5 font-ledger font-medium text-white">{r.payDate}</td>
+                    <td className="px-4 py-2.5 font-ledger text-gray-300">
+                      {r.payPeriodStart} to {r.payPeriodEnd}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <StatusTag tone={r.status === 'posted' ? 'emerald' : 'amber'}>{r.status}</StatusTag>
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(r.totalGrossCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(r.totalPayeCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">
+                      {formatMoney(Number(r.totalSuperEmployerCents) + Number(r.totalSuperEmployeeCents), org.currency)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(r.totalNetCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRun(r)}
+                        className="px-2.5 py-1 bg-[#1c1f24] border border-gray-700 text-gray-200 rounded-lg hover:border-[#f5a623] hover:text-[#f5a623] whitespace-nowrap"
+                      >
+                        View ({(r.payslipsJson || []).length})
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Modal isOpen={showAddEmp} onClose={() => setShowAddEmp(false)} title="Add Employee">
+        <form onSubmit={handleAddEmployee} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Full Name *</label>
+            <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full px-3 py-2 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Position</label>
+              <input type="text" value={position} onChange={(e) => setPosition(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Department</label>
+              <input type="text" value={department} onChange={(e) => setDepartment(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Base Pay *</label>
+              <input type="number" step="0.01" required value={baseSalary} onChange={(e) => setBaseSalary(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Allowances</label>
+              <input type="number" step="0.01" value={allowances} onChange={(e) => setAllowances(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Frequency</label>
+              <select value={payFrequency} onChange={(e) => setPayFrequency(e.target.value as any)} className="w-full px-2 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
+                <option value="fortnightly">Fortnightly</option>
+                <option value="monthly">Monthly</option>
+                <option value="weekly">Weekly</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Superannuation Fund</label>
+              <input type="text" value={superFundName} onChange={(e) => setSuperFundName(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Employee TIN</label>
+              <input type="text" value={tinNumber} onChange={(e) => setTinNumber(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setShowAddEmp(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Save Employee</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={showRun} onClose={() => setShowRun(false)} title="Process Payroll Run">
+        <form onSubmit={handleProcessPayroll} className="space-y-4">
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Period Start</label>
+              <input type="date" value={payPeriodStart} onChange={(e) => setPayPeriodStart(e.target.value)} className="w-full px-2 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Period End</label>
+              <input type="date" value={payPeriodEnd} onChange={(e) => setPayPeriodEnd(e.target.value)} className="w-full px-2 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Pay Date</label>
+              <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className="w-full px-2 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-gray-300">
+            <input type="checkbox" checked={approveAndPost} onChange={(e) => setApproveAndPost(e.target.checked)} className="rounded border-gray-600 accent-[#f5a623]" />
+            Approve & post Wages, Employer Super, PAYE & Super Payables to General Ledger
+          </label>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setShowRun(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">
+              {busy ? 'Calculating...' : 'Generate Payroll Run'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={Boolean(selectedRun)} onClose={() => setSelectedRun(null)} title={`Payslips — ${selectedRun?.payDate || ''}`} size="lg" printable>
+        {selectedRun && (
+          <div className="space-y-4">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+                  <tr>
+                    <th className="text-left px-3 py-2">Employee</th>
+                    <th className="text-right px-3 py-2">Gross</th>
+                    <th className="text-right px-3 py-2">PAYE Tax</th>
+                    <th className="text-right px-3 py-2">Emp Super</th>
+                    <th className="text-right px-3 py-2">Er Super</th>
+                    <th className="text-right px-3 py-2">Net Pay</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-800">
+                  {(selectedRun.payslipsJson || []).map((p: any) => (
+                    <tr key={p.employeeId}>
+                      <td className="px-3 py-2 font-medium text-white">{p.fullName}</td>
+                      <td className="px-3 py-2 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(p.grossCents, org.currency)}</td>
+                      <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(p.payeCents, org.currency)}</td>
+                      <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(p.superEmployeeCents, org.currency)}</td>
+                      <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(p.superEmployerCents, org.currency)}</td>
+                      <td className="px-3 py-2 text-right font-ledger font-semibold text-[#f5a623] tabular-nums">{formatMoney(p.netCents, org.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-700 no-print">
+              <button
+                type="button"
+                onClick={() => triggerPrint({ modalOnly: true })}
+                className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-600 rounded-lg inline-flex items-center gap-1.5 text-gray-200 hover:bg-gray-800"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print Payslips
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedRun(null)}
+                className="px-3.5 py-1.5 text-xs font-medium bg-[#1c1f24] border border-gray-700 rounded-lg text-gray-300 hover:bg-gray-800"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+export function FixedAssetsView({
+  org,
+  assets,
+  onRefresh,
+  onOrgUpdated,
+}: {
+  org: Organization;
+  assets: any[];
+  onRefresh: () => void;
+  onOrgUpdated?: (org: Organization) => void;
+}) {
+  const [showAdd, setShowAdd] = useState(false);
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState('equipment');
+  const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0, 10));
+  const [purchaseCost, setPurchaseCost] = useState('');
+  const [residualValue, setResidualValue] = useState('0');
+  const [usefulLifeYears, setUsefulLifeYears] = useState(5);
+  const [depreciationMethod, setDepreciationMethod] = useState<'straight_line' | 'diminishing_value'>('straight_line');
+  const [recordPurchaseJournal, setRecordPurchaseJournal] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await mybukApi.createAsset(org.id, {
+        name,
+        category,
+        purchaseDate,
+        purchaseCost: Number(purchaseCost),
+        residualValue: Number(residualValue) || 0,
+        usefulLifeYears,
+        depreciationMethod,
+        recordPurchaseJournal,
+      });
+      void syncDriveFolderInteraction({
+        org,
+        folderPath: ['Business Documents', 'Fixed Assets'],
+        onRootSynced: (_, upd) => {
+          if (upd && onOrgUpdated) onOrgUpdated(upd);
+        },
+      });
+      setShowAdd(false);
+      setName('');
+      setPurchaseCost('');
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to register asset.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunDepreciation = async () => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await mybukApi.runDepreciation(org.id, new Date().toISOString().slice(0, 10));
+      setNotice(`Posted monthly depreciation journal (${res.journal.journalNumber}) for ${formatMoney(res.totalDepCents, org.currency)}.`);
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to run depreciation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">Fixed Assets & Depreciation</h1>
+          <p className="text-sm text-gray-400 mt-0.5">
+            Capital asset register, straight-line & diminishing value schedules, and monthly GL depreciation
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={busy || assets.length === 0}
+            onClick={handleRunDepreciation}
+            className="px-3.5 py-2 text-xs font-medium bg-[#1c1f24] text-gray-200 border border-gray-700 rounded-xl hover:bg-gray-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            Run Monthly Depreciation
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <Plus className="w-4 h-4" /> Register Asset
+          </button>
+        </div>
+      </div>
+
+      {notice && <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 text-xs rounded-xl p-3">{notice}</div>}
+      {error && <div className="bg-red-950/60 border border-red-800/80 text-red-300 text-xs rounded-xl p-3">{error}</div>}
+
+      <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+              <tr>
+                <th className="text-left px-4 py-2.5">Code</th>
+                <th className="text-left px-4 py-2.5">Asset Name</th>
+                <th className="text-left px-4 py-2.5">Category</th>
+                <th className="text-left px-4 py-2.5">Method / Life</th>
+                <th className="text-right px-4 py-2.5">Cost</th>
+                <th className="text-right px-4 py-2.5">Accum. Dep</th>
+                <th className="text-right px-4 py-2.5">Net Book Value</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              {assets.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-gray-400">
+                    No fixed assets registered yet.
+                  </td>
+                </tr>
+              ) : (
+                assets.map((a) => {
+                  const nbv = Math.max(0, Number(a.purchaseCostCents) - Number(a.accumulatedDepCents));
+                  return (
+                    <tr key={a.id} className="hover:bg-[#1c1f24]/60 transition">
+                      <td className="px-4 py-2.5 font-ledger text-[#f5a623]">{a.assetCode}</td>
+                      <td className="px-4 py-2.5 font-medium text-white">{a.name}</td>
+                      <td className="px-4 py-2.5 capitalize text-gray-300">{a.category}</td>
+                      <td className="px-4 py-2.5 text-gray-300">
+                        {a.depreciationMethod.replace('_', ' ')} ({a.usefulLifeYears}y)
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(a.purchaseCostCents, org.currency)}</td>
+                      <td className="px-4 py-2.5 text-right font-ledger text-gray-400 tabular-nums">{formatMoney(a.accumulatedDepCents, org.currency)}</td>
+                      <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(nbv, org.currency)}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="Register Fixed Asset">
+        <form onSubmit={handleAdd} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Asset Name *</label>
+            <input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Toyota Hilux Fleet #2" className="w-full px-3 py-2 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder:text-gray-500 focus:border-[#f5a623] focus:outline-none" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Category</label>
+              <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
+                <option value="vehicles">Vehicles</option>
+                <option value="equipment">Equipment</option>
+                <option value="machinery">Machinery</option>
+                <option value="computers">Computers & IT</option>
+                <option value="furniture">Furniture & Fittings</option>
+                <option value="buildings">Buildings</option>
+                <option value="land">Land</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Purchase Date</label>
+              <input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Cost ({org.currency}) *</label>
+              <input type="number" step="0.01" required value={purchaseCost} onChange={(e) => setPurchaseCost(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Residual</label>
+              <input type="number" step="0.01" value={residualValue} onChange={(e) => setResidualValue(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Life (Yrs)</label>
+              <input type="number" min={1} value={usefulLifeYears} onChange={(e) => setUsefulLifeYears(Number(e.target.value))} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Depreciation Method</label>
+            <select value={depreciationMethod} onChange={(e) => setDepreciationMethod(e.target.value as any)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
+              <option value="straight_line">Straight Line</option>
+              <option value="diminishing_value">Diminishing Value</option>
+            </select>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-gray-300">
+            <input type="checkbox" checked={recordPurchaseJournal} onChange={(e) => setRecordPurchaseJournal(e.target.checked)} className="rounded border-gray-600 accent-[#f5a623]" />
+            Capitalize purchase directly to Fixed Assets (1500) & Accounts Payable (2000)
+          </label>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setShowAdd(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Save Asset</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
+
+export function LiabilitiesView({
+  org,
+  liabilities,
+  onRefresh,
+}: {
+  org: Organization;
+  liabilities: any[];
+  onRefresh: () => void;
+}) {
+  const [showAdd, setShowAdd] = useState(false);
+  const [lenderName, setLenderName] = useState('');
+  const [liabilityType, setLiabilityType] = useState('bank_loan');
+  const [principal, setPrincipal] = useState('');
+  const [interestRatePercent, setInterestRatePercent] = useState('8.5');
+  const [recordDrawdown, setRecordDrawdown] = useState(true);
+
+  const [scheduleLoan, setScheduleLoan] = useState<any | null>(null);
+  const [repayLoan, setRepayLoan] = useState<any | null>(null);
+  const [principalAmount, setPrincipalAmount] = useState('');
+  const [interestAmount, setInterestAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await mybukApi.createLiability(org.id, {
+        lenderName,
+        liabilityType,
+        principal: Number(principal),
+        interestRatePercent: Number(interestRatePercent) || 0,
+        recordDrawdown,
+      });
+      setShowAdd(false);
+      setLenderName('');
+      setPrincipal('');
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRepay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repayLoan) return;
+    setBusy(true);
+    try {
+      await mybukApi.repayLiability(org.id, repayLoan.id, {
+        principalAmount: Number(principalAmount) || 0,
+        interestAmount: Number(interestAmount) || 0,
+        paymentDate: new Date().toISOString().slice(0, 10),
+      });
+      setRepayLoan(null);
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">Liabilities & Loans</h1>
+          <p className="text-sm text-gray-400 mt-0.5">
+            Track business loans, equipment leases, amortization schedules, and principal/interest splits
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowAdd(true)}
+          className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+        >
+          <Plus className="w-4 h-4" /> Add Loan / Liability
+        </button>
+      </div>
+
+      <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+              <tr>
+                <th className="text-left px-4 py-2.5">Lender</th>
+                <th className="text-left px-4 py-2.5">Type</th>
+                <th className="text-right px-4 py-2.5">Rate</th>
+                <th className="text-right px-4 py-2.5">Original Principal</th>
+                <th className="text-right px-4 py-2.5">Outstanding</th>
+                <th className="text-right px-4 py-2.5">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              {liabilities.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                    No business loans or long-term liabilities recorded.
+                  </td>
+                </tr>
+              ) : (
+                liabilities.map((l) => (
+                  <tr key={l.id} className="hover:bg-[#1c1f24]/60 transition">
+                    <td className="px-4 py-2.5 font-medium text-white">{l.lenderName}</td>
+                    <td className="px-4 py-2.5 capitalize text-gray-300">{l.liabilityType.replace('_', ' ')}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{(l.interestRateBps / 100).toFixed(2)}%</td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(l.principalCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(l.outstandingCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                      <button type="button" onClick={() => setScheduleLoan(l)} className="px-2.5 py-1 bg-[#1c1f24] border border-gray-700 text-gray-200 rounded-lg hover:border-[#f5a623] hover:text-[#f5a623] inline-flex items-center gap-1">
+                        <Calendar className="w-3 h-3" /> Schedule
+                      </button>
+                      {l.outstandingCents > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRepayLoan(l);
+                            const next = l.schedule?.[0];
+                            setPrincipalAmount(next ? (next.principalPortionCents / 100).toFixed(2) : '');
+                            setInterestAmount(next ? (next.interestPortionCents / 100).toFixed(2) : '');
+                          }}
+                          className="px-2.5 py-1 bg-[#f5a623] text-gray-950 font-bold rounded-lg hover:bg-[#e0951f]"
+                        >
+                          Repay
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="Add Business Loan or Liability">
+        <form onSubmit={handleAdd} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Lender / Creditor *</label>
+            <input type="text" required value={lenderName} onChange={(e) => setLenderName(e.target.value)} placeholder="e.g. Kina Bank Business Loan" className="w-full px-3 py-2 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder:text-gray-500 focus:border-[#f5a623] focus:outline-none" />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Type</label>
+              <select value={liabilityType} onChange={(e) => setLiabilityType(e.target.value)} className="w-full px-2 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
+                <option value="bank_loan">Bank Loan</option>
+                <option value="director_loan">Director Loan</option>
+                <option value="equipment_lease">Equipment Lease</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Principal *</label>
+              <input type="number" step="0.01" required value={principal} onChange={(e) => setPrincipal(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Rate % p.a.</label>
+              <input type="number" step="0.1" value={interestRatePercent} onChange={(e) => setInterestRatePercent(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-gray-300">
+            <input type="checkbox" checked={recordDrawdown} onChange={(e) => setRecordDrawdown(e.target.checked)} className="rounded border-gray-600 accent-[#f5a623]" />
+            Post loan drawdown to Cash (1010) & Loans Payable (2300)
+          </label>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setShowAdd(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Save Loan</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={Boolean(scheduleLoan)} onClose={() => setScheduleLoan(null)} title={`12-Month Repayment Schedule — ${scheduleLoan?.lenderName || ''}`} size="lg" printable>
+        {scheduleLoan && (
+          <div className="space-y-4">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+                  <tr>
+                    <th className="text-left px-3 py-2">#</th>
+                    <th className="text-left px-3 py-2">Due Date</th>
+                    <th className="text-right px-3 py-2">Principal</th>
+                    <th className="text-right px-3 py-2">Interest</th>
+                    <th className="text-right px-3 py-2">Instalment</th>
+                    <th className="text-right px-3 py-2">Closing Bal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-800">
+                  {(scheduleLoan.schedule || []).map((row: any) => (
+                    <tr key={row.installment}>
+                      <td className="px-3 py-2 font-ledger text-[#f5a623]">{row.installment}</td>
+                      <td className="px-3 py-2 font-ledger text-gray-300">{row.dueDate}</td>
+                      <td className="px-3 py-2 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(row.principalPortionCents, org.currency)}</td>
+                      <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(row.interestPortionCents, org.currency)}</td>
+                      <td className="px-3 py-2 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(row.paymentCents, org.currency)}</td>
+                      <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(row.remainingBalanceCents, org.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-700 no-print">
+              <button
+                type="button"
+                onClick={() => triggerPrint({ modalOnly: true })}
+                className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-600 rounded-lg inline-flex items-center gap-1.5 text-gray-200 hover:bg-gray-800"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print Schedule
+              </button>
+              <button
+                type="button"
+                onClick={() => setScheduleLoan(null)}
+                className="px-3.5 py-1.5 text-xs font-medium bg-[#1c1f24] border border-gray-700 rounded-lg text-gray-300 hover:bg-gray-800"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal isOpen={Boolean(repayLoan)} onClose={() => setRepayLoan(null)} title={`Record Loan Repayment — ${repayLoan?.lenderName || ''}`}>
+        <form onSubmit={handleRepay} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Principal ({org.currency})</label>
+              <input type="number" step="0.01" required value={principalAmount} onChange={(e) => setPrincipalAmount(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Interest ({org.currency})</label>
+              <input type="number" step="0.01" required value={interestAmount} onChange={(e) => setInterestAmount(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setRepayLoan(null)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Post Split Repayment</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
+
+export function InventoryView({
+  org,
+  items,
+  movements,
+  onRefresh,
+}: {
+  org: Organization;
+  items: any[];
+  movements: any[];
+  onRefresh: () => void;
+}) {
+  const [showAdd, setShowAdd] = useState(false);
+  const [sku, setSku] = useState('');
+  const [name, setName] = useState('');
+  const [valuationMethod, setValuationMethod] = useState<'weighted_average' | 'fifo'>('weighted_average');
+  const [unitCost, setUnitCost] = useState('');
+  const [sellingPrice, setSellingPrice] = useState('');
+
+  const [moveTarget, setMoveTarget] = useState<any | null>(null);
+  const [movementType, setMovementType] = useState('purchase');
+  const [quantity, setQuantity] = useState('1');
+  const [moveUnitCost, setMoveUnitCost] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await mybukApi.createInventoryItem(org.id, {
+        sku,
+        name,
+        valuationMethod,
+        unitCost: Number(unitCost) || 0,
+        sellingPrice: Number(sellingPrice) || 0,
+      });
+      setShowAdd(false);
+      setSku('');
+      setName('');
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMovement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await mybukApi.recordInventoryMovement(org.id, moveTarget.id, {
+        movementType,
+        quantity: Number(quantity),
+        unitCost: Number(moveUnitCost) || Number(moveTarget.unitCostCents) / 100,
+      });
+      setMoveTarget(null);
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to record stock movement.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const totalInventoryValue = items.reduce(
+    (acc, it) => acc + Number(it.quantityOnHand) * Number(it.unitCostCents),
+    0
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">Inventory Management</h1>
+          <p className="text-sm text-gray-400 mt-0.5">
+            Stock valuation ({formatMoney(totalInventoryValue, org.currency)} on hand) · Auto-posts Inventory & COGS journals
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowAdd(true)}
+          className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+        >
+          <Plus className="w-4 h-4" /> Add SKU Item
+        </button>
+      </div>
+
+      {error && <div className="bg-red-950/60 border border-red-800/80 text-red-300 text-xs rounded-xl p-3">{error}</div>}
+
+      <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+              <tr>
+                <th className="text-left px-4 py-2.5">SKU</th>
+                <th className="text-left px-4 py-2.5">Item Name</th>
+                <th className="text-left px-4 py-2.5">Valuation</th>
+                <th className="text-right px-4 py-2.5">Qty On Hand</th>
+                <th className="text-right px-4 py-2.5">Unit Cost</th>
+                <th className="text-right px-4 py-2.5">Stock Value</th>
+                <th className="text-right px-4 py-2.5">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              {items.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-gray-400">
+                    No inventory SKUs added yet.
+                  </td>
+                </tr>
+              ) : (
+                items.map((it) => (
+                  <tr key={it.id} className="hover:bg-[#1c1f24]/60 transition">
+                    <td className="px-4 py-2.5 font-ledger text-[#f5a623]">{it.sku}</td>
+                    <td className="px-4 py-2.5 font-medium text-white">{it.name}</td>
+                    <td className="px-4 py-2.5 uppercase text-gray-400">{it.valuationMethod.replace('_', ' ')}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{it.quantityOnHand}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(it.unitCostCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">
+                      {formatMoney(Number(it.quantityOnHand) * Number(it.unitCostCents), org.currency)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoveTarget(it);
+                          setMoveUnitCost((Number(it.unitCostCents) / 100).toFixed(2));
+                        }}
+                        className="px-2.5 py-1 bg-[#1c1f24] border border-gray-700 text-gray-200 rounded-lg hover:border-[#f5a623] hover:text-[#f5a623] inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Package className="w-3 h-3" /> Stock Movement
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {movements.length > 0 && (
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
+            Recent Stock Movements
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+                <tr>
+                  <th className="text-left px-4 py-2">Date</th>
+                  <th className="text-left px-4 py-2">Type</th>
+                  <th className="text-right px-4 py-2">Qty Delta</th>
+                  <th className="text-right px-4 py-2">Total Cost</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800">
+                {movements.slice(0, 10).map((m) => (
+                  <tr key={m.id}>
+                    <td className="px-4 py-2 font-ledger text-gray-300">{m.movementDate}</td>
+                    <td className="px-4 py-2 capitalize text-gray-200">{m.movementType}</td>
+                    <td className={`px-4 py-2 text-right font-ledger tabular-nums ${m.quantityDelta > 0 ? 'text-emerald-400' : 'text-amber-300'}`}>
+                      {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
+                    </td>
+                    <td className="px-4 py-2 text-right font-ledger text-white tabular-nums">{formatMoney(m.totalCostCents, org.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="Add Inventory SKU">
+        <form onSubmit={handleAdd} className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">SKU Code *</label>
+              <input type="text" required value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU-101" className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger placeholder:text-gray-500 focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Valuation</label>
+              <select value={valuationMethod} onChange={(e) => setValuationMethod(e.target.value as any)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
+                <option value="weighted_average">Weighted Average</option>
+                <option value="fifo">FIFO</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Item Name *</label>
+            <input type="text" required value={name} onChange={(e) => setName(e.target.value)} className="w-full px-3 py-2 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Unit Cost ({org.currency})</label>
+              <input type="number" step="0.01" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Selling Price ({org.currency})</label>
+              <input type="number" step="0.01" value={sellingPrice} onChange={(e) => setSellingPrice(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setShowAdd(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Save Item</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={Boolean(moveTarget)} onClose={() => setMoveTarget(null)} title={`Record Stock Movement — ${moveTarget?.name || ''}`}>
+        <form onSubmit={handleMovement} className="space-y-4">
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Movement Type</label>
+              <select value={movementType} onChange={(e) => setMovementType(e.target.value)} className="w-full px-2 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
+                <option value="purchase">Purchase (+)</option>
+                <option value="sale">Sale / COGS (-)</option>
+                <option value="return">Customer Return (+)</option>
+                <option value="damaged">Damaged / Write-off (-)</option>
+                <option value="adjustment">Adjustment (-)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Quantity</label>
+              <input type="number" min={1} required value={quantity} onChange={(e) => setQuantity(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Unit Cost</label>
+              <input type="number" step="0.01" value={moveUnitCost} onChange={(e) => setMoveUnitCost(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setMoveTarget(null)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Post Stock & GL Entry</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
+
+export function TaxationView({
+  org,
+  configs,
+  filings,
+  liveEstimates,
+  onRefresh,
+  onOrgUpdated,
+}: {
+  org: Organization;
+  configs: any[];
+  filings: any[];
+  liveEstimates: { gstOutputCents: number; gstInputCents: number; netGstEstimatedCents: number; payePayableCents: number } | null;
+  onRefresh: () => void;
+  onOrgUpdated?: (org: Organization) => void;
+}) {
+  const [startDate, setStartDate] = useState(`${new Date().getUTCFullYear()}-01-01`);
+  const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10));
+  const [periodLabel, setPeriodLabel] = useState(`GST Return ${new Date().toISOString().slice(0, 7)}`);
+  const [approveReturn, setApproveReturn] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const handleToggleRule = async (cfg: any) => {
+    await mybukApi.saveTaxConfig(org.id, {
+      id: cfg.id,
+      ratePercent: cfg.rateBps / 100,
+      isActive: !cfg.isActive,
+      notes: cfg.notes,
+    });
+    onRefresh();
+  };
+
+  const handleCreateFiling = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await mybukApi.createTaxFiling(org.id, {
+        taxType: 'gst',
+        periodLabel,
+        startDate,
+        endDate,
+        approveReturn,
+      });
+      void syncDriveFolderInteraction({
+        org,
+        folderPath: ['Tax Records', (endDate || new Date().toISOString()).slice(0, 4)],
+        onRootSynced: (_, upd) => {
+          if (upd && onOrgUpdated) onOrgUpdated(upd);
+        },
+      });
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-white">Taxation & Compliance (PNG IRC)</h1>
+        <p className="text-sm text-gray-400 mt-0.5">
+          Configurable GST (10%), Corporate Tax (30%), PAYE, and Withholding Tax · Clear separation of Estimated vs Approved Returns
+        </p>
+      </div>
+
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
+          <div className="text-xs text-gray-400">Output GST Collected (2100)</div>
+          <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
+            {formatMoney(liveEstimates?.gstOutputCents || 0, org.currency)}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-0.5">Estimated from posted GL</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
+          <div className="text-xs text-gray-400">Input GST Credits (1300)</div>
+          <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
+            {formatMoney(liveEstimates?.gstInputCents || 0, org.currency)}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-0.5">Estimated from posted GL</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
+          <div className="text-xs text-gray-400">Net GST Payable / (Refund)</div>
+          <div className="font-ledger text-lg font-semibold text-[#f5a623] mt-1 tabular-nums">
+            {formatMoney(liveEstimates?.netGstEstimatedCents || 0, org.currency)}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-0.5">Estimate pending IRC return</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
+          <div className="text-xs text-gray-400">Salary & Wages PAYE (2200)</div>
+          <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
+            {formatMoney(liveEstimates?.payePayableCents || 0, org.currency)}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-0.5">Withheld from payroll runs</div>
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-2 gap-6">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
+            Configured Tax Rules
+          </div>
+          <div className="divide-y divide-gray-800">
+            {configs.map((c) => (
+              <div key={c.id} className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#1c1f24]/40 transition">
+                <div>
+                  <div className="text-xs font-semibold text-white">
+                    {c.name} ({(c.rateBps / 100).toFixed(2)}%)
+                  </div>
+                  <div className="text-[11px] text-gray-400">{c.authority} · {c.notes}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleRule(c)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border whitespace-nowrap ${
+                    c.isActive
+                      ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/80'
+                      : 'bg-[#1c1f24] text-gray-400 border-gray-700'
+                  }`}
+                >
+                  {c.isActive ? 'Active' : 'Inactive'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <form onSubmit={handleCreateFiling} className="bg-[#2b2f36] border border-gray-700 rounded-xl p-5 space-y-4">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-[#f5a623] shrink-0 mt-0.5" />
+            <div>
+              <h2 className="font-display text-sm font-semibold text-white">Prepare GST / Tax Return</h2>
+              <p className="text-xs text-gray-400 mt-0.5">
+                MyBUK prepares tax calculations from verified Trial Balance figures. Returns are never auto-submitted without explicit approval.
+              </p>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Return Period Label</label>
+            <input type="text" required value={periodLabel} onChange={(e) => setPeriodLabel(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Start Date</label>
+              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">End Date</label>
+              <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-gray-300">
+            <input type="checkbox" checked={approveReturn} onChange={(e) => setApproveReturn(e.target.checked)} className="rounded border-gray-600 accent-[#f5a623]" />
+            Mark as Approved for Filing (otherwise saved as Estimated)
+          </label>
+          <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl transition">
+            {busy ? 'Computing...' : 'Compute & Save Tax Return'}
+          </button>
+        </form>
+      </div>
+
+      {filings.length > 0 && (
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
+            Prepared Tax Returns
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+                <tr>
+                  <th className="text-left px-4 py-2.5">Period Label</th>
+                  <th className="text-left px-4 py-2.5">Dates</th>
+                  <th className="text-right px-4 py-2.5">Output Tax</th>
+                  <th className="text-right px-4 py-2.5">Input Tax</th>
+                  <th className="text-right px-4 py-2.5">Net Liability</th>
+                  <th className="text-left px-4 py-2.5">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800">
+                {filings.map((f) => (
+                  <tr key={f.id} className="hover:bg-[#1c1f24]/60 transition">
+                    <td className="px-4 py-2.5 font-medium text-white">{f.periodLabel}</td>
+                    <td className="px-4 py-2.5 font-ledger text-gray-300">{f.startDate} to {f.endDate}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(f.outputTaxCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(f.inputTaxCents, org.currency)}</td>
+                    <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(f.estimatedLiabilityCents, org.currency)}</td>
+                    <td className="px-4 py-2.5">
+                      <StatusTag tone={f.status === 'approved_for_filing' ? 'emerald' : 'amber'}>
+                        {f.status.replace(/_/g, ' ')}
+                      </StatusTag>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

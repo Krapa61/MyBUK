@@ -1,0 +1,618 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private user account profile keyed by Firebase Authentication UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "emailVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "email", "displayName", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "User-indexed pointer to organizations the user belongs to, enabling O(1) list queries.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "organizationId": { "type": "number" },
+        "orgDocId": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "admin", "accountant", "bookkeeper", "finance_officer", "auditor"] },
+        "status": { "type": "string", "enum": ["active", "invited", "disabled"] },
+        "inviteId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "organizationId", "orgDocId", "role", "status", "createdAt"]
+    },
+    "PendingInvite": {
+      "title": "PendingInvite",
+      "description": "Email-addressed organization invite claimed upon sign-in.",
+      "type": "object",
+      "properties": {
+        "orgDocId": { "type": "string" },
+        "organizationId": { "type": "number" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["owner", "admin", "accountant", "bookkeeper", "finance_officer", "auditor"] },
+        "memberDocId": { "type": "string" },
+        "invitedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgDocId", "organizationId", "email", "role", "memberDocId", "invitedByUid", "createdAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Business accounting workspace entity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "name": { "type": "string" },
+        "legalName": { "type": "string" },
+        "tinNumber": { "type": "string" },
+        "gstRegistered": { "type": "boolean" },
+        "country": { "type": "string" },
+        "currency": { "type": "string" },
+        "accountingBasis": { "type": "string", "enum": ["accrual", "cash"] },
+        "fiscalYearStartMonth": { "type": "number" },
+        "subscriptionPlan": { "type": "string", "enum": ["starter", "business", "professional", "accountant", "enterprise"] },
+        "subscriptionStatus": { "type": "string" },
+        "driveRootFolderId": { "type": "string" },
+        "driveConnectedEmail": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "createdByUserId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "legalName", "gstRegistered", "country", "currency", "accountingBasis", "fiscalYearStartMonth", "subscriptionPlan", "subscriptionStatus", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "OrganizationMember": {
+      "title": "OrganizationMember",
+      "description": "Role-based access control membership inside an organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "userId": { "type": "number" },
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "admin", "accountant", "bookkeeper", "finance_officer", "auditor"] },
+        "status": { "type": "string", "enum": ["active", "invited", "disabled"] },
+        "inviteId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "userId", "uid", "email", "displayName", "role", "status", "createdAt"]
+    },
+    "AccountingPeriod": {
+      "title": "AccountingPeriod",
+      "description": "Monthly fiscal period with close/reopen control.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "name": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "notes": { "type": "string" },
+        "closedByUserId": { "type": "number" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "reopenedByUserId": { "type": "number" },
+        "reopenedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "name", "startDate", "endDate", "status", "createdAt"]
+    },
+    "ChartOfAccount": {
+      "title": "ChartOfAccount",
+      "description": "General Ledger account definition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["asset", "liability", "equity", "revenue", "cogs", "expense"] },
+        "subType": { "type": "string" },
+        "normalBalance": { "type": "string", "enum": ["debit", "credit"] },
+        "taxCode": { "type": "string" },
+        "description": { "type": "string" },
+        "isSystem": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "openingDebitCents": { "type": "number" },
+        "openingCreditCents": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "code", "name", "accountType", "subType", "normalBalance", "taxCode", "isSystem", "isActive", "openingDebitCents", "openingCreditCents", "createdAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Double-entry General Ledger journal header.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "journalNumber": { "type": "string" },
+        "entryDate": { "type": "string" },
+        "description": { "type": "string" },
+        "reference": { "type": "string" },
+        "entryType": { "type": "string" },
+        "sourceModule": { "type": "string" },
+        "sourceRecordId": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "posted", "reversed"] },
+        "totalDebitCents": { "type": "number" },
+        "totalCreditCents": { "type": "number" },
+        "documentId": { "type": "number" },
+        "reversedJournalId": { "type": "number" },
+        "createdByUserId": { "type": "number" },
+        "approvedByUserId": { "type": "number" },
+        "postedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "journalNumber", "entryDate", "description", "entryType", "sourceModule", "status", "totalDebitCents", "totalCreditCents", "createdByUserId", "createdAt", "updatedAt"]
+    },
+    "JournalLine": {
+      "title": "JournalLine",
+      "description": "Immutable General Ledger debit/credit posting line.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "journalId": { "type": "number" },
+        "accountId": { "type": "number" },
+        "description": { "type": "string" },
+        "debitCents": { "type": "number" },
+        "creditCents": { "type": "number" },
+        "taxAmountCents": { "type": "number" },
+        "taxCode": { "type": "string" },
+        "contactId": { "type": "number" },
+        "lineOrder": { "type": "number" }
+      },
+      "required": ["id", "organizationId", "journalId", "accountId", "description", "debitCents", "creditCents", "taxAmountCents", "taxCode", "lineOrder"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "Customer or supplier counterparty record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "contactType": { "type": "string", "enum": ["customer", "supplier", "both"] },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "tinNumber": { "type": "string" },
+        "paymentTermsDays": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "contactType", "name", "paymentTermsDays", "createdAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Sales invoice, quotation, credit note, purchase bill, or purchase order.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "direction": { "type": "string", "enum": ["sales", "purchase"] },
+        "docKind": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "contactId": { "type": "number" },
+        "contactName": { "type": "string" },
+        "issueDate": { "type": "string" },
+        "dueDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "approved", "sent", "partially_paid", "paid", "overdue", "void"] },
+        "subtotalCents": { "type": "number" },
+        "taxCents": { "type": "number" },
+        "totalCents": { "type": "number" },
+        "paidCents": { "type": "number" },
+        "currency": { "type": "string" },
+        "linesJson": { "type": "array" },
+        "notes": { "type": "string" },
+        "journalId": { "type": "number" },
+        "documentId": { "type": "number" },
+        "createdByUserId": { "type": "number" },
+        "approvedByUserId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "direction", "docKind", "invoiceNumber", "contactName", "issueDate", "dueDate", "status", "subtotalCents", "taxCents", "totalCents", "paidCents", "currency", "linesJson", "createdByUserId", "createdAt", "updatedAt"]
+    },
+    "BankAccount": {
+      "title": "BankAccount",
+      "description": "Linked bank account mapped to Cash/Bank GL account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "accountId": { "type": "number" },
+        "bankName": { "type": "string" },
+        "accountName": { "type": "string" },
+        "accountNumberMasked": { "type": "string" },
+        "currency": { "type": "string" },
+        "openingBalanceCents": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "accountId", "bankName", "accountName", "currency", "openingBalanceCents", "createdAt"]
+    },
+    "BankTransaction": {
+      "title": "BankTransaction",
+      "description": "Imported bank statement line for reconciliation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "bankAccountId": { "type": "number" },
+        "txDate": { "type": "string" },
+        "description": { "type": "string" },
+        "reference": { "type": "string" },
+        "amountCents": { "type": "number" },
+        "status": { "type": "string", "enum": ["unmatched", "reconciled", "duplicate"] },
+        "suggestedAccountId": { "type": "number" },
+        "matchedJournalId": { "type": "number" },
+        "importBatchId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "bankAccountId", "txDate", "description", "amountCents", "status", "importBatchId", "createdAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Payroll employee master record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "employeeCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "employmentType": { "type": "string" },
+        "position": { "type": "string" },
+        "department": { "type": "string" },
+        "baseSalaryCents": { "type": "number" },
+        "allowancesCents": { "type": "number" },
+        "payFrequency": { "type": "string", "enum": ["weekly", "fortnightly", "monthly"] },
+        "tinNumber": { "type": "string" },
+        "superFundName": { "type": "string" },
+        "employerSuperRateBps": { "type": "number" },
+        "employeeSuperRateBps": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "employeeCode", "fullName", "employmentType", "baseSalaryCents", "allowancesCents", "payFrequency", "superFundName", "employerSuperRateBps", "employeeSuperRateBps", "status", "createdAt"]
+    },
+    "PayrollRun": {
+      "title": "PayrollRun",
+      "description": "Processed pay run with PAYE and Superannuation totals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "payPeriodStart": { "type": "string" },
+        "payPeriodEnd": { "type": "string" },
+        "payDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "posted"] },
+        "totalGrossCents": { "type": "number" },
+        "totalPayeCents": { "type": "number" },
+        "totalSuperEmployerCents": { "type": "number" },
+        "totalSuperEmployeeCents": { "type": "number" },
+        "totalNetCents": { "type": "number" },
+        "payslipsJson": { "type": "array" },
+        "journalId": { "type": "number" },
+        "approvedByUserId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "payPeriodStart", "payPeriodEnd", "payDate", "status", "totalGrossCents", "totalPayeCents", "totalSuperEmployerCents", "totalSuperEmployeeCents", "totalNetCents", "payslipsJson", "createdAt"]
+    },
+    "FixedAsset": {
+      "title": "FixedAsset",
+      "description": "Capital asset with accumulated depreciation tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "assetCode": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "purchaseDate": { "type": "string" },
+        "purchaseCostCents": { "type": "number" },
+        "residualValueCents": { "type": "number" },
+        "usefulLifeYears": { "type": "number" },
+        "depreciationMethod": { "type": "string", "enum": ["straight_line", "diminishing_value", "none"] },
+        "accumulatedDepCents": { "type": "number" },
+        "supplierName": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "disposed"] },
+        "assetAccountId": { "type": "number" },
+        "depExpenseAccountId": { "type": "number" },
+        "accumDepAccountId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "assetCode", "name", "category", "purchaseDate", "purchaseCostCents", "residualValueCents", "usefulLifeYears", "depreciationMethod", "accumulatedDepCents", "status", "createdAt"]
+    },
+    "Liability": {
+      "title": "Liability",
+      "description": "Loan or borrowing obligation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "lenderName": { "type": "string" },
+        "liabilityType": { "type": "string" },
+        "principalCents": { "type": "number" },
+        "outstandingCents": { "type": "number" },
+        "interestRateBps": { "type": "number" },
+        "startDate": { "type": "string" },
+        "maturityDate": { "type": "string" },
+        "repaymentFrequency": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "settled"] },
+        "accountId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "lenderName", "liabilityType", "principalCents", "outstandingCents", "interestRateBps", "startDate", "repaymentFrequency", "status", "createdAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Stock item with FIFO or Weighted Average valuation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "sku": { "type": "string" },
+        "name": { "type": "string" },
+        "valuationMethod": { "type": "string", "enum": ["weighted_average", "fifo"] },
+        "quantityOnHand": { "type": "number" },
+        "unitCostCents": { "type": "number" },
+        "sellingPriceCents": { "type": "number" },
+        "inventoryAccountId": { "type": "number" },
+        "cogsAccountId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "sku", "name", "valuationMethod", "quantityOnHand", "unitCostCents", "sellingPriceCents", "createdAt"]
+    },
+    "InventoryMovement": {
+      "title": "InventoryMovement",
+      "description": "Append-only stock quantity and valuation movement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "itemId": { "type": "number" },
+        "movementType": { "type": "string" },
+        "quantityDelta": { "type": "number" },
+        "unitCostCents": { "type": "number" },
+        "totalCostCents": { "type": "number" },
+        "movementDate": { "type": "string" },
+        "notes": { "type": "string" },
+        "journalId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "itemId", "movementType", "quantityDelta", "unitCostCents", "totalCostCents", "movementDate", "createdAt"]
+    },
+    "TaxConfig": {
+      "title": "TaxConfig",
+      "description": "Jurisdictional tax rule (PNG IRC GST, CIT, PAYE, WHT).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "taxType": { "type": "string" },
+        "name": { "type": "string" },
+        "rateBps": { "type": "number" },
+        "thresholdCents": { "type": "number" },
+        "authority": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "taxType", "name", "rateBps", "authority", "isActive", "createdAt"]
+    },
+    "TaxFiling": {
+      "title": "TaxFiling",
+      "description": "Estimated or approved tax return filing summary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "taxType": { "type": "string" },
+        "periodLabel": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "outputTaxCents": { "type": "number" },
+        "inputTaxCents": { "type": "number" },
+        "estimatedLiabilityCents": { "type": "number" },
+        "assessedLiabilityCents": { "type": "number" },
+        "status": { "type": "string", "enum": ["estimated", "approved_for_filing"] },
+        "approvedByUserId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "taxType", "periodLabel", "startDate", "endDate", "outputTaxCents", "inputTaxCents", "estimatedLiabilityCents", "assessedLiabilityCents", "status", "createdAt"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Monthly account-level budget allocation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "name": { "type": "string" },
+        "fiscalYear": { "type": "number" },
+        "periodType": { "type": "string" },
+        "department": { "type": "string" },
+        "accountId": { "type": "number" },
+        "monthIndex": { "type": "number" },
+        "budgetCents": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "name", "fiscalYear", "periodType", "department", "accountId", "monthIndex", "budgetCents", "createdAt"]
+    },
+    "DocumentRecord": {
+      "title": "DocumentRecord",
+      "description": "Google Drive document metadata and Gemini extraction summary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "title": { "type": "string" },
+        "docCategory": { "type": "string" },
+        "fiscalYear": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "number" },
+        "driveFileId": { "type": "string" },
+        "driveFolderId": { "type": "string" },
+        "driveWebViewLink": { "type": "string" },
+        "extractionStatus": { "type": "string", "enum": ["pending", "extracted", "error"] },
+        "extractedDataJson": { "type": "object" },
+        "uploadedByUserId": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "title", "docCategory", "fiscalYear", "fileName", "mimeType", "sizeBytes", "extractionStatus", "uploadedByUserId", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable compliance and action audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "action": { "type": "string" },
+        "requestedByUserId": { "type": "number" },
+        "approvedByUserId": { "type": "number" },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "beforeJson": { "type": "object" },
+        "afterJson": { "type": "object" },
+        "outcome": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "entityType", "entityId", "action", "approvalStatus", "outcome", "createdAt"]
+    },
+    "AiConversation": {
+      "title": "AiConversation",
+      "description": "User-scoped AI Accountant conversation inside an organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "userId": { "type": "number" },
+        "userUid": { "type": "string" },
+        "title": { "type": "string" },
+        "messagesJson": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "userId", "userUid", "title", "messagesJson", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profile keyed by Firebase Auth UID."
+    },
+    "/userMemberships/{userId}/orgs/{orgDocId}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "User-indexed membership pointers for O(1) workspace listing."
+    },
+    "/pendingInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PendingInvite" },
+      "description": "Pending organization invitations queried by verified user email."
+    },
+    "/organizations/{orgDocId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Business organization settings and root Google Drive reference."
+    },
+    "/organizations/{orgDocId}/members/{memberKey}": {
+      "schema": { "$ref": "#/entities/OrganizationMember" },
+      "description": "Organization RBAC member records."
+    },
+    "/organizations/{orgDocId}/periods/{periodId}": {
+      "schema": { "$ref": "#/entities/AccountingPeriod" },
+      "description": "Accounting periods for close/reopen control."
+    },
+    "/organizations/{orgDocId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/ChartOfAccount" },
+      "description": "Chart of Accounts."
+    },
+    "/organizations/{orgDocId}/journals/{journalId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Double-entry journal headers."
+    },
+    "/organizations/{orgDocId}/journalLines/{lineId}": {
+      "schema": { "$ref": "#/entities/JournalLine" },
+      "description": "Immutable double-entry journal lines."
+    },
+    "/organizations/{orgDocId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Customers and suppliers."
+    },
+    "/organizations/{orgDocId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Sales invoices and purchase bills."
+    },
+    "/organizations/{orgDocId}/bankAccounts/{bankAccountId}": {
+      "schema": { "$ref": "#/entities/BankAccount" },
+      "description": "Organization bank accounts."
+    },
+    "/organizations/{orgDocId}/bankTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/BankTransaction" },
+      "description": "Imported bank statement transactions."
+    },
+    "/organizations/{orgDocId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Payroll employees."
+    },
+    "/organizations/{orgDocId}/payrollRuns/{runId}": {
+      "schema": { "$ref": "#/entities/PayrollRun" },
+      "description": "Payroll runs and payslips."
+    },
+    "/organizations/{orgDocId}/fixedAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/FixedAsset" },
+      "description": "Fixed assets register."
+    },
+    "/organizations/{orgDocId}/liabilities/{liabilityId}": {
+      "schema": { "$ref": "#/entities/Liability" },
+      "description": "Loans and liabilities."
+    },
+    "/organizations/{orgDocId}/inventoryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Inventory master items."
+    },
+    "/organizations/{orgDocId}/inventoryMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/InventoryMovement" },
+      "description": "Append-only inventory stock movements."
+    },
+    "/organizations/{orgDocId}/taxConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/TaxConfig" },
+      "description": "Tax rules configuration."
+    },
+    "/organizations/{orgDocId}/taxFilings/{filingId}": {
+      "schema": { "$ref": "#/entities/TaxFiling" },
+      "description": "Tax return filings."
+    },
+    "/organizations/{orgDocId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "Monthly budgets."
+    },
+    "/organizations/{orgDocId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/DocumentRecord" },
+      "description": "Google Drive document register and Gemini extraction metadata."
+    },
+    "/organizations/{orgDocId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit log entries."
+    },
+    "/organizations/{orgDocId}/aiConversations/{convId}": {
+      "schema": { "$ref": "#/entities/AiConversation" },
+      "description": "User-scoped AI Accountant conversations."
+    }
+  }
+}
