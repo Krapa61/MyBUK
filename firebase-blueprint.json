@@ -58,11 +58,16 @@
         "gstRegistered": { "type": "boolean" },
         "country": { "type": "string" },
         "currency": { "type": "string" },
+        "industry": { "type": "string" },
+        "industries": { "type": "array" },
+        "businessTypes": { "type": "array" },
+        "industrySummary": { "type": "string" },
         "accountingBasis": { "type": "string", "enum": ["accrual", "cash"] },
         "fiscalYearStartMonth": { "type": "number" },
         "subscriptionPlan": { "type": "string", "enum": ["starter", "business", "professional", "accountant", "enterprise"] },
         "subscriptionStatus": { "type": "string" },
         "driveRootFolderId": { "type": "string" },
+        "driveAiFolderId": { "type": "string" },
         "driveConnectedEmail": { "type": "string" },
         "ownerUid": { "type": "string" },
         "createdByUserId": { "type": "number" },
@@ -507,10 +512,90 @@
         "userUid": { "type": "string" },
         "title": { "type": "string" },
         "messagesJson": { "type": "array" },
+        "screenContext": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "organizationId", "userId", "userUid", "title", "messagesJson", "createdAt", "updatedAt"]
+    },
+    "RentalUnit": {
+      "title": "RentalUnit",
+      "description": "Property and rental unit register entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "propertyId": { "type": "number" },
+        "propertyName": { "type": "string" },
+        "label": { "type": "string" }
+      },
+      "required": ["id", "propertyId", "propertyName", "label"]
+    },
+    "RentalLease": {
+      "title": "RentalLease",
+      "description": "Rental tenancy and lease agreement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "unitId": { "type": "number" },
+        "propertyId": { "type": "number" },
+        "propertyName": { "type": "string" },
+        "unitLabel": { "type": "string" },
+        "tenantName": { "type": "string" },
+        "tenantEmail": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "rentCents": { "type": "number" },
+        "frequency": { "type": "string" },
+        "invoiceDay": { "type": "number" },
+        "dueDays": { "type": "number" },
+        "gstTreatment": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "unitId", "propertyId", "propertyName", "unitLabel", "tenantName", "startDate", "rentCents", "frequency", "status"]
+    },
+    "BusinessTask": {
+      "title": "BusinessTask",
+      "description": "Operational action item or business management task scoped to an organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["operations", "finance", "compliance", "people", "sales", "property"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "blocked", "done"] },
+        "dueDate": { "type": "string" },
+        "assignedToName": { "type": "string" },
+        "linkedModule": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdByUserId": { "type": "number" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "title", "category", "priority", "status", "createdByUserId", "createdAt", "updatedAt"]
+    },
+    "ComplianceItem": {
+      "title": "ComplianceItem",
+      "description": "Statutory and regulatory compliance obligation and filing deadline tracker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "organizationId": { "type": "number" },
+        "title": { "type": "string" },
+        "authority": { "type": "string" },
+        "category": { "type": "string", "enum": ["tax", "corporate", "payroll", "superannuation", "licensing"] },
+        "frequency": { "type": "string", "enum": ["monthly", "quarterly", "annual", "one_time"] },
+        "dueDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["upcoming", "due_soon", "overdue", "completed"] },
+        "referenceNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdByUserId": { "type": "number" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organizationId", "title", "authority", "category", "frequency", "dueDate", "status", "createdByUserId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -613,6 +698,22 @@
     "/organizations/{orgDocId}/aiConversations/{convId}": {
       "schema": { "$ref": "#/entities/AiConversation" },
       "description": "User-scoped AI Accountant conversations."
+    },
+    "/organizations/{orgDocId}/rentalUnits/{unitId}": {
+      "schema": { "$ref": "#/entities/RentalUnit" },
+      "description": "Property rental units register."
+    },
+    "/organizations/{orgDocId}/rentalLeases/{leaseId}": {
+      "schema": { "$ref": "#/entities/RentalLease" },
+      "description": "Property rental lease agreements."
+    },
+    "/organizations/{orgDocId}/businessTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/BusinessTask" },
+      "description": "Operational business management tasks and action items."
+    },
+    "/organizations/{orgDocId}/complianceItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ComplianceItem" },
+      "description": "Statutory compliance obligations and filing deadlines."
     }
   }
 }

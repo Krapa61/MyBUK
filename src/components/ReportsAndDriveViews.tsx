@@ -10,6 +10,13 @@ import {
   Plus,
   Building,
   UserPlus,
+  FolderPlus,
+  File as FileIcon,
+  RefreshCw,
+  Search,
+  ChevronRight,
+  ChevronDown,
+  CornerLeftUp,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -21,15 +28,27 @@ import {
   type SubscriptionPlan,
 } from '../services/mybukApi';
 import { getIndustryIds, getIndustryProfiles, type IndustryId } from '../lib/industryProfiles';
-import { getWorkspaceAccessToken, signInWithGoogle } from '../lib/firebase';
+import {
+  getWorkspaceAccessToken,
+  getWorkspaceDriveLabel,
+  getWorkspaceProvider,
+  signInWithWorkspaceProvider,
+} from '../lib/firebase';
 import {
   MYBUK_TOP_FOLDERS,
+  autoMapClientDriveWorkspace,
+  createDriveSubfolder,
   ensureInteractionFolder,
   ensureMyBukDriveHierarchy,
   getDriveFolderUrl,
   getTrackedDriveFolders,
+  listDriveFolderChildren,
+  mapMyBukDriveTree,
+  searchDriveWorkspaceFiles,
   syncDriveFolderInteraction,
   uploadFileToDrive,
+  type DriveEntryItem,
+  type DriveTreeNode,
 } from '../lib/workspaceClient';
 import { Modal } from './Modal';
 import { ConfirmActionModal, StatusTag, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
@@ -521,11 +540,32 @@ export function BudgetsView({
   );
 }
 
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatMimeKind(mimeType: string, isFolder: boolean): string {
+  if (isFolder) return 'Folder';
+  if (mimeType === 'application/vnd.google-apps.document') return 'Google Doc';
+  if (mimeType === 'application/vnd.google-apps.spreadsheet') return 'Google Sheet';
+  if (mimeType === 'application/vnd.google-apps.presentation') return 'Google Slides';
+  if (mimeType === 'application/pdf') return 'PDF';
+  if (mimeType.startsWith('image/')) return 'Image';
+  if (mimeType.includes('csv')) return 'CSV';
+  if (mimeType.includes('wordprocessingml')) return 'Word Doc';
+  if (mimeType.includes('spreadsheetml')) return 'Excel Sheet';
+  return 'File';
+}
+
 export function DocumentsDriveView({
   org,
   documents,
   driveConnected,
   autoDriveRootId,
+  autoDriveAiId,
   onDriveConnected,
   onOrgUpdated,
   onRefresh,
@@ -534,6 +574,7 @@ export function DocumentsDriveView({
   documents: any[];
   driveConnected: boolean;
   autoDriveRootId?: string;
+  autoDriveAiId?: string;
   onDriveConnected: () => void;
   onOrgUpdated: (org: Organization) => void;
   onRefresh: () => void;
@@ -541,17 +582,154 @@ export function DocumentsDriveView({
   const [category, setCategory] = useState<string>('Purchase Invoices');
   const [fiscalYear, setFiscalYear] = useState('2026');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [uploadTargetFolder, setUploadTargetFolder] = useState<{
+    folderId: string;
+    path: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploadStage, setUploadStage] = useState('Uploading & extracting...');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [trackedFolders, setTrackedFolders] = useState(() => getTrackedDriveFolders());
 
+  // Live Google Drive Map state
+  const [mappingDrive, setMappingDrive] = useState(false);
+  const [driveTree, setDriveTree] = useState<DriveTreeNode | null>(null);
+  const [nodesById, setNodesById] = useState<Record<string, DriveTreeNode>>({});
+  const [driveTotals, setDriveTotals] = useState({ folders: 0, files: 0 });
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [selectedFolder, setSelectedFolder] = useState<{
+    id: string;
+    name: string;
+    path: string;
+    webViewLink: string;
+    parentId?: string;
+  } | null>(null);
+  const [activeChildren, setActiveChildren] = useState<{
+    folders: DriveEntryItem[];
+    files: DriveEntryItem[];
+  }>({ folders: [], files: [] });
+  const [loadingChildren, setLoadingChildren] = useState(false);
+
+  // Search & New Subfolder
+  const [searchText, setSearchText] = useState('');
+  const [searchResults, setSearchResults] = useState<DriveEntryItem[] | null>(null);
+  const [searchingDrive, setSearchingDrive] = useState(false);
+  const [showNewFolderModal, setShowNewFolderModal] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+
   const effectiveRootId = org.driveRootFolderId || autoDriveRootId || '';
+  const effectiveAiId = org.driveAiFolderId || autoDriveAiId || '';
+  const hasLiveToken = Boolean(getWorkspaceAccessToken());
+  const workspaceProvider = getWorkspaceProvider();
+  const cloudLabel = getWorkspaceDriveLabel(workspaceProvider);
+
+  const scanDriveMap = async (explicitToken?: string, focusFolderId?: string) => {
+    const token = explicitToken || getWorkspaceAccessToken();
+    if (!token) return;
+    setMappingDrive(true);
+    setError('');
+    try {
+      const mapped = await mapMyBukDriveTree({
+        accessToken: token,
+        existingRootId: effectiveRootId || undefined,
+        existingAiFolderId: effectiveAiId || undefined,
+        maxDepth: 2,
+      });
+      setDriveTree(mapped.tree);
+      setNodesById(mapped.nodesById);
+      setDriveTotals({ folders: mapped.totalFolders, files: mapped.totalFiles });
+      setTrackedFolders(getTrackedDriveFolders());
+      setExpandedIds((prev) => ({ ...prev, [mapped.tree.id]: true }));
+
+      const targetId =
+        (focusFolderId && mapped.nodesById[focusFolderId]?.id) ||
+        (selectedFolder?.id && mapped.nodesById[selectedFolder.id]?.id) ||
+        mapped.tree.id;
+      const targetNode = mapped.nodesById[targetId] || mapped.tree;
+      setSelectedFolder({
+        id: targetNode.id,
+        name: targetNode.name,
+        path: targetNode.path,
+        webViewLink: targetNode.webViewLink,
+      });
+      setActiveChildren({
+        folders: targetNode.subfolders.map((sf) => ({
+          id: sf.id,
+          name: sf.name,
+          mimeType: 'application/vnd.google-apps.folder',
+          isFolder: true,
+          sizeBytes: 0,
+          modifiedTime: '',
+          webViewLink: sf.webViewLink,
+          parentId: targetNode.id,
+        })),
+        files: targetNode.files,
+      });
+    } catch (err: any) {
+      setError(err?.message || `Could not map ${cloudLabel} folders.`);
+    } finally {
+      setMappingDrive(false);
+    }
+  };
 
   useEffect(() => {
     setTrackedFolders(getTrackedDriveFolders());
-  }, [documents.length, effectiveRootId, driveConnected]);
+    if (getWorkspaceAccessToken()) {
+      void scanDriveMap();
+    } else {
+      setDriveTree(null);
+      setNodesById({});
+      setSelectedFolder(null);
+      setActiveChildren({ folders: [], files: [] });
+    }
+  }, [org.id, driveConnected, effectiveRootId, effectiveAiId]);
+
+  const handleOpenFolder = async (folder: {
+    id: string;
+    name: string;
+    path: string;
+    webViewLink: string;
+    parentId?: string;
+  }) => {
+    setSearchResults(null);
+    setSelectedFolder(folder);
+    const cachedNode = nodesById[folder.id];
+    const token = getWorkspaceAccessToken();
+    if (!token) {
+      if (cachedNode) {
+        setActiveChildren({
+          folders: cachedNode.subfolders.map((sf) => ({
+            id: sf.id,
+            name: sf.name,
+            mimeType: 'application/vnd.google-apps.folder',
+            isFolder: true,
+            sizeBytes: 0,
+            modifiedTime: '',
+            webViewLink: sf.webViewLink,
+            parentId: folder.id,
+          })),
+          files: cachedNode.files,
+        });
+      }
+      return;
+    }
+
+    setLoadingChildren(true);
+    try {
+      const live = await listDriveFolderChildren({
+        accessToken: token,
+        folderId: folder.id,
+        maxItems: 100,
+      });
+      setActiveChildren(live);
+    } catch (err: any) {
+      setError(err?.message || `Failed to open ${cloudLabel} folder.`);
+    } finally {
+      setLoadingChildren(false);
+    }
+  };
 
   const handleInitDriveFolders = async () => {
     setBusy(true);
@@ -560,23 +738,87 @@ export function DocumentsDriveView({
     try {
       let token = getWorkspaceAccessToken();
       if (!token) {
-        const res = await signInWithGoogle(true);
+        const res = await signInWithWorkspaceProvider(workspaceProvider, true);
         if (!res) return;
         token = res.workspaceAccessToken;
         onDriveConnected();
       }
-      if (!token) throw new Error('Google Drive authorization was not granted.');
-      const hierarchy = await ensureMyBukDriveHierarchy(token, effectiveRootId || undefined);
+      if (!token) throw new Error(`${cloudLabel} session authorization was not granted.`);
+      const hierarchy = await ensureMyBukDriveHierarchy(
+        token,
+        effectiveRootId || undefined,
+        org.industries,
+        org.industry
+      );
       const updated = await mybukApi.updateOrgSettings(org.id, {
         driveRootFolderId: hierarchy.rootFolderId,
+        driveAiFolderId: hierarchy.aiFolderId,
       });
       onOrgUpdated({ ...org, ...updated.organization });
-      setTrackedFolders(getTrackedDriveFolders());
-      setNotice('Verified MyBUK folder tree (11 categories + Financial Records 2025–2027) in your Google Drive.');
+      await scanDriveMap(token, selectedFolder?.id || hierarchy.rootFolderId);
+      setNotice(`Verified and mapped your ${cloudLabel} MyBUK directory tree.`);
     } catch (err: any) {
-      setError(err?.message || 'Failed to initialize Google Drive folders.');
+      setError(err?.message || `Failed to map ${cloudLabel} folders.`);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSearchDrive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchText.trim();
+    if (!q) {
+      setSearchResults(null);
+      return;
+    }
+    const token = getWorkspaceAccessToken();
+    if (!token) {
+      setError(`Refresh your ${cloudLabel} session to search your files.`);
+      return;
+    }
+    setSearchingDrive(true);
+    setError('');
+    try {
+      const results = await searchDriveWorkspaceFiles({
+        accessToken: token,
+        queryText: q,
+        maxResults: 30,
+      });
+      setSearchResults(results);
+    } catch (err: any) {
+      setError(err?.message || `${cloudLabel} search failed.`);
+    } finally {
+      setSearchingDrive(false);
+    }
+  };
+
+  const handleCreateSubfolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFolder || !newFolderName.trim()) return;
+    const token = getWorkspaceAccessToken();
+    if (!token) {
+      setError(`Refresh your ${cloudLabel} session to create folders.`);
+      return;
+    }
+    setCreatingFolder(true);
+    setError('');
+    setNotice('');
+    try {
+      const created = await createDriveSubfolder({
+        accessToken: token,
+        parentFolderId: selectedFolder.id,
+        parentPath: selectedFolder.path,
+        name: newFolderName.trim(),
+      });
+      setShowNewFolderModal(false);
+      setNewFolderName('');
+      setNotice(`Created folder "${created.name}" inside ${selectedFolder.path}.`);
+      setExpandedIds((prev) => ({ ...prev, [selectedFolder.id]: true }));
+      await scanDriveMap(token, selectedFolder.id);
+    } catch (err: any) {
+      setError(err?.message || `Could not create ${cloudLabel} folder.`);
+    } finally {
+      setCreatingFolder(false);
     }
   };
 
@@ -584,13 +826,13 @@ export function DocumentsDriveView({
     if (!pendingFile) return;
     const fileToUpload = pendingFile;
     setBusy(true);
-    setUploadStage('Uploading to Drive & extracting...');
+    setUploadStage(`Uploading to ${cloudLabel} & extracting...`);
     setError('');
     setNotice('');
     try {
       let token = getWorkspaceAccessToken();
       if (!token) {
-        const authRes = await signInWithGoogle(true);
+        const authRes = await signInWithWorkspaceProvider(workspaceProvider, true);
         if (!authRes) return;
         token = authRes.workspaceAccessToken;
         onDriveConnected();
@@ -598,7 +840,20 @@ export function DocumentsDriveView({
 
       const driveTask = async () => {
         if (!token) {
-          return { driveFileId: '', driveFolderId: '', driveWebViewLink: '' };
+          return { driveFileId: '', driveFolderId: '', driveWebViewLink: '', folderLabel: category };
+        }
+        if (uploadTargetFolder?.folderId) {
+          const uploaded = await uploadFileToDrive({
+            accessToken: token,
+            folderId: uploadTargetFolder.folderId,
+            file: fileToUpload,
+          });
+          return {
+            driveFileId: uploaded.id,
+            driveFolderId: uploadTargetFolder.folderId,
+            driveWebViewLink: uploaded.webViewLink,
+            folderLabel: uploadTargetFolder.path,
+          };
         }
         const folderRes = await ensureInteractionFolder({
           accessToken: token,
@@ -620,10 +875,19 @@ export function DocumentsDriveView({
           driveFileId: uploaded.id,
           driveFolderId: folderRes.folderId,
           driveWebViewLink: uploaded.webViewLink,
+          folderLabel: folderRes.fullPath,
         };
       };
 
+      const shouldExtractAi =
+        fileToUpload.type === 'application/pdf' ||
+        fileToUpload.type.startsWith('image/') ||
+        /\.csv$/i.test(fileToUpload.name);
+
       const aiTask = async () => {
+        if (!shouldExtractAi) {
+          return { extractionStatus: 'pending' as const, extractedDataJson: {} };
+        }
         const base64 = await fileToBase64(fileToUpload);
         return mybukApi.extractDocumentFields(org.id, {
           fileName: fileToUpload.name,
@@ -634,14 +898,14 @@ export function DocumentsDriveView({
 
       const [driveResult, aiResult] = await Promise.all([driveTask(), aiTask()]);
       setTrackedFolders(getTrackedDriveFolders());
-      setUploadStage('Saving record...');
+      setUploadStage('Indexing in MyBUK...');
 
       await mybukApi.registerDocument(org.id, {
         title: fileToUpload.name,
         fileName: fileToUpload.name,
-        docCategory: category,
+        docCategory: uploadTargetFolder ? uploadTargetFolder.path : category,
         fiscalYear,
-        mimeType: fileToUpload.type || 'application/pdf',
+        mimeType: fileToUpload.type || 'application/octet-stream',
         sizeBytes: fileToUpload.size,
         driveFileId: driveResult.driveFileId,
         driveFolderId: driveResult.driveFolderId,
@@ -650,12 +914,17 @@ export function DocumentsDriveView({
         extractionStatus: aiResult.extractionStatus,
       });
 
+      const uploadedFolderId = uploadTargetFolder?.folderId || driveResult.driveFolderId;
       setPendingFile(null);
+      setUploadTargetFolder(null);
       setNotice(
         aiResult.extractionStatus === 'extracted'
-          ? `Saved ${fileToUpload.name} to Google Drive (MyBUK / ${category} / ${fiscalYear}) and extracted metadata via Gemini AI.`
-          : `Saved ${fileToUpload.name} to Google Drive (MyBUK / ${category} / ${fiscalYear}). AI extraction could not complete right now.`
+          ? `Uploaded ${fileToUpload.name} to ${driveResult.folderLabel} and extracted key fields.`
+          : `Uploaded ${fileToUpload.name} to ${driveResult.folderLabel}.`
       );
+      if (token) {
+        await scanDriveMap(token, uploadedFolderId);
+      }
       onRefresh();
     } catch (err: any) {
       setError(err?.message || 'Failed to upload document.');
@@ -664,13 +933,76 @@ export function DocumentsDriveView({
     }
   };
 
+  const renderTreeNode = (node: DriveTreeNode, depth = 0): React.ReactNode => {
+    const isExpanded = Boolean(expandedIds[node.id]);
+    const isSelected = selectedFolder?.id === node.id;
+    const hasChildren = node.subfolders.length > 0;
+    return (
+      <div key={node.id}>
+        <div
+          className={`flex items-center gap-1 pr-2 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+            isSelected
+              ? 'bg-[#f5a623]/15 text-[#f5a623] font-semibold'
+              : 'text-gray-300 hover:bg-[#1c1f24] hover:text-white'
+          }`}
+          style={{ paddingLeft: `${8 + depth * 14}px` }}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpandedIds((prev) => ({ ...prev, [node.id]: !prev[node.id] }));
+            }}
+            aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            className={`p-0.5 text-gray-500 hover:text-gray-200 ${hasChildren ? 'visible' : 'invisible'}`}
+          >
+            {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void handleOpenFolder({
+                id: node.id,
+                name: node.name,
+                path: node.path,
+                webViewLink: node.webViewLink,
+              })
+            }
+            className="flex flex-1 items-center justify-between gap-2 min-w-0 text-left"
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <FolderOpen
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  node.isAiFolder || isSelected ? 'text-[#f5a623]' : 'text-gray-400'
+                }`}
+              />
+              <span className="truncate">{node.name}</span>
+              {node.isAiFolder && (
+                <span className="text-[10px] font-semibold text-[#f5a623] shrink-0">AI</span>
+              )}
+            </span>
+            {node.fileCount > 0 && (
+              <span className="font-ledger text-[11px] tabular-nums text-gray-500 shrink-0">
+                {node.fileCount}
+              </span>
+            )}
+          </button>
+        </div>
+        {hasChildren && isExpanded && (
+          <div className="space-y-0.5">{node.subfolders.map((child) => renderTreeNode(child, depth + 1))}</div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">Google Drive Document Vault</h1>
+          <h1 className="font-display text-2xl font-bold text-white">File Manager</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            Client-owned MyBUK folder archive · Automatically provisioned on sign-up and expanded as you work
+            Mapped automatically to your {cloudLabel} MyBUK workspace · Live folder tree, file search &amp; AI indexing
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -681,17 +1013,38 @@ export function DocumentsDriveView({
               rel="noreferrer"
               className="px-3.5 py-2 text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] hover:text-[#f5a623] rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
-              Open MyBUK in Drive <ExternalLink className="w-3.5 h-3.5" />
+              Open MyBUK in {cloudLabel} <ExternalLink className="w-3.5 h-3.5" />
             </a>
+          )}
+          {effectiveAiId && (
+            <a
+              href={getDriveFolderUrl(effectiveAiId)}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3.5 py-2 text-xs font-semibold text-[#f5a623] bg-[#1c1f24] border border-[#f5a623]/40 hover:border-[#f5a623] rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              Open MyBUK AI <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+          {hasLiveToken && (
+            <button
+              type="button"
+              disabled={mappingDrive}
+              onClick={() => void scanDriveMap()}
+              className="px-3.5 py-2 text-xs font-semibold text-gray-200 bg-[#2b2f36] border border-gray-700 hover:border-gray-500 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${mappingDrive ? 'animate-spin text-[#f5a623]' : ''}`} />
+              Rescan Map
+            </button>
           )}
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || mappingDrive}
             onClick={handleInitDriveFolders}
             className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
           >
             <FolderOpen className="w-4 h-4" />
-            {driveConnected ? 'Verify Full MyBUK Folder Tree' : 'Connect Google Drive'}
+            {hasLiveToken ? `Sync ${cloudLabel} Folders` : `Load ${cloudLabel} Folders`}
           </button>
         </div>
       </div>
@@ -699,35 +1052,251 @@ export function DocumentsDriveView({
       {notice && <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 text-xs rounded-xl p-3">{notice}</div>}
       {error && <div className="bg-red-950/60 border border-red-800/80 text-red-300 text-xs rounded-xl p-3">{error}</div>}
 
-      {trackedFolders.length > 0 && (
-        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="font-display text-xs font-semibold uppercase tracking-wider text-gray-300">
-              Active MyBUK Folders in Google Drive ({trackedFolders.length})
+      {/* Live Drive / OneDrive Explorer */}
+      {!hasLiveToken ? (
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <div className="text-sm font-semibold text-white">
+              {effectiveRootId
+                ? `Your ${cloudLabel} MyBUK workspace is mapped to ${org.name}`
+                : `Open your ${cloudLabel} folder tree in File Manager`}
+            </div>
+            <p className="text-xs text-gray-400 leading-relaxed">
+              Your business files are stored in your {cloudLabel} <strong className="text-gray-200">MyBUK</strong> root folder{org.driveConnectedEmail ? ` (${org.driveConnectedEmail})` : ''}. Refresh your active session to browse live folders, search files, create subfolders, and upload directly.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleInitDriveFolders}
+            className="px-4 py-2.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition"
+          >
+            <FolderOpen className="w-4 h-4" /> Refresh {cloudLabel} Session
+          </button>
+        </div>
+      ) : (
+        <div className="grid lg:grid-cols-12 gap-5 items-start">
+          {/* Left Pane: Cloud Drive Directory Tree */}
+          <div className="lg:col-span-4 bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-gray-700 flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-gray-300">
+                {cloudLabel} Map
+              </div>
+              <span className="text-[11px] font-ledger tabular-nums text-gray-400">
+                {driveTotals.folders} folders · {driveTotals.files} files
+              </span>
+            </div>
+            <div className="p-2.5 max-h-[460px] overflow-y-auto space-y-0.5">
+              {mappingDrive && !driveTree ? (
+                <div className="p-4 text-xs text-gray-400">Scanning {cloudLabel} folders...</div>
+              ) : driveTree ? (
+                renderTreeNode(driveTree)
+              ) : (
+                <div className="p-4 text-xs text-gray-400">
+                  Click &ldquo;Rescan Map&rdquo; to load your folder hierarchy.
+                </div>
+              )}
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {trackedFolders.map((f) => (
-              <a
-                key={f.path}
-                href={f.url}
-                target="_blank"
-                rel="noreferrer"
-                className="px-2.5 py-1.5 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] rounded-lg text-xs text-gray-200 hover:text-[#f5a623] inline-flex items-center gap-1.5 transition"
+
+          {/* Right Pane: Active Folder Contents & Search */}
+          <div className="lg:col-span-8 bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-gray-700 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                {selectedFolder?.parentId && nodesById[selectedFolder.parentId] && !searchResults && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const parent = nodesById[selectedFolder.parentId!];
+                      if (parent) {
+                        void handleOpenFolder({
+                          id: parent.id,
+                          name: parent.name,
+                          path: parent.path,
+                          webViewLink: parent.webViewLink,
+                        });
+                      }
+                    }}
+                    title="Up one folder"
+                    className="p-1 text-gray-400 hover:text-white rounded-lg hover:bg-[#1c1f24]"
+                  >
+                    <CornerLeftUp className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <div className="text-xs font-semibold text-white truncate">
+                  {searchResults
+                    ? `Drive Search: "${searchText}" (${searchResults.length})`
+                    : selectedFolder?.path || 'MyBUK'}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedFolder && !searchResults && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewFolderModal(true)}
+                      className="px-2.5 py-1.5 text-xs font-medium text-gray-200 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5 text-[#f5a623]" /> New Folder
+                    </button>
+                    <label className="px-3 py-1.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-lg cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap transition">
+                      <Upload className="w-3.5 h-3.5" /> Upload Here
+                      <input
+                        type="file"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f && selectedFolder) {
+                            setUploadTargetFolder({
+                              folderId: selectedFolder.id,
+                              path: selectedFolder.path,
+                            });
+                            setPendingFile(f);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Search bar */}
+            <form
+              onSubmit={handleSearchDrive}
+              className="px-4 py-2.5 border-b border-gray-800 bg-[#23272d] flex items-center gap-2"
+            >
+              <Search className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+              <input
+                type="search"
+                value={searchText}
+                onChange={(e) => {
+                  setSearchText(e.target.value);
+                  if (!e.target.value.trim()) setSearchResults(null);
+                }}
+                placeholder={`Search files & folders in ${cloudLabel}...`}
+                aria-label={`Search ${cloudLabel}`}
+                className="flex-1 bg-transparent text-xs text-gray-100 placeholder-gray-500 focus:outline-none"
+              />
+              {searchResults && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchText('');
+                    setSearchResults(null);
+                  }}
+                  className="text-xs text-gray-400 hover:text-white"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={searchingDrive || !searchText.trim()}
+                className="px-2.5 py-1 text-xs font-semibold text-gray-200 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] rounded-lg disabled:opacity-40"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-[#f5a623] shrink-0" />
-                <span>{f.path}</span>
-                <ExternalLink className="w-3 h-3 opacity-70" />
-              </a>
-            ))}
+                {searchingDrive ? 'Searching...' : 'Search'}
+              </button>
+            </form>
+
+            {/* Folder Contents Table */}
+            <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400 sticky top-0">
+                  <tr>
+                    <th className="text-left px-4 py-2">Name</th>
+                    <th className="text-left px-4 py-2">Type</th>
+                    <th className="text-right px-4 py-2">Size</th>
+                    <th className="text-left px-4 py-2">Modified</th>
+                    <th className="text-right px-4 py-2">Open</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-800">
+                  {loadingChildren ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-gray-400">
+                        Loading {cloudLabel} folder...
+                      </td>
+                    </tr>
+                  ) : (() => {
+                    const rows: DriveEntryItem[] = searchResults
+                      ? searchResults
+                      : [...activeChildren.folders, ...activeChildren.files];
+                    if (rows.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-8 text-center text-gray-400">
+                            {searchResults
+                              ? `No ${cloudLabel} files matched your search.`
+                              : `This ${cloudLabel} folder is currently empty.`}
+                          </td>
+                        </tr>
+                      );
+                    }
+                    return rows.map((item) => (
+                      <tr key={item.id} className="hover:bg-[#1c1f24]/60 transition">
+                        <td className="px-4 py-2.5">
+                          {item.isFolder ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cached = nodesById[item.id];
+                                void handleOpenFolder({
+                                  id: item.id,
+                                  name: item.name,
+                                  path: cached?.path || `${selectedFolder?.path || 'MyBUK'} / ${item.name}`,
+                                  webViewLink: item.webViewLink,
+                                  parentId: item.parentId || selectedFolder?.id,
+                                });
+                              }}
+                              className="inline-flex items-center gap-2 font-medium text-white hover:text-[#f5a623] text-left"
+                            >
+                              <FolderOpen className="w-3.5 h-3.5 text-[#f5a623] shrink-0" />
+                              <span>{item.name}</span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-2 font-medium text-gray-100">
+                              <FileIcon className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                              <span>{item.name}</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-gray-400">
+                          {formatMimeKind(item.mimeType, item.isFolder)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-ledger tabular-nums text-gray-400">
+                          {item.isFolder ? '—' : formatFileSize(item.sizeBytes)}
+                        </td>
+                        <td className="px-4 py-2.5 font-ledger text-gray-400 whitespace-nowrap">
+                          {item.modifiedTime ? new Date(item.modifiedTime).toLocaleDateString() : '—'}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <a
+                            href={item.webViewLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[#f5a623] hover:text-[#ffb84d] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            Open <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </td>
+                      </tr>
+                    ));
+                  })()}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
+      {/* Quick Upload & AI Extraction Bar */}
       <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-5 flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">MyBUK Target Folder</label>
+            <label className="block text-xs font-medium text-gray-300 mb-1">MyBUK Business Category</label>
             <select value={category} onChange={(e) => setCategory(e.target.value)} className="px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
               {MYBUK_TOP_FOLDERS.map((f) => (
                 <option key={f} value={f}>{f}</option>
@@ -744,21 +1313,35 @@ export function DocumentsDriveView({
           </div>
         </div>
         <label className="px-4 py-2 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] text-gray-100 hover:text-[#f5a623] text-xs font-semibold rounded-xl cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition">
-          <Upload className="w-3.5 h-3.5" /> Select Document to Archive & Extract
+          <Upload className="w-3.5 h-3.5" /> Archive &amp; AI-Extract Document
           <input
             type="file"
             accept=".pdf,image/*,.csv"
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
-              if (f) setPendingFile(f);
+              if (f) {
+                setUploadTargetFolder(null);
+                setPendingFile(f);
+              }
             }}
             className="hidden"
           />
         </label>
       </div>
 
+      {/* Indexed MyBUK Ledger Documents */}
       <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-gray-700 flex items-center justify-between">
+          <div className="font-display text-sm font-semibold text-white">
+            Indexed Business &amp; Financial Records ({documents.length})
+          </div>
+          {trackedFolders.length > 0 && (
+            <span className="text-[11px] text-gray-400 font-ledger tabular-nums">
+              {trackedFolders.length} mapped Drive path(s)
+            </span>
+          )}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
@@ -768,14 +1351,14 @@ export function DocumentsDriveView({
                 <th className="text-left px-4 py-2.5">Year</th>
                 <th className="text-left px-4 py-2.5">AI Extraction</th>
                 <th className="text-left px-4 py-2.5">Counterparty / Total</th>
-                <th className="text-right px-4 py-2.5">Google Drive Link</th>
+                <th className="text-right px-4 py-2.5">{cloudLabel} Link</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
               {documents.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                    No documents uploaded yet. Files uploaded here are stored in your Google Drive MyBUK folder and indexed in Firestore.
+                    No indexed business documents yet. Files uploaded through File Manager are stored in {cloudLabel} and indexed here.
                   </td>
                 </tr>
               ) : (
@@ -796,10 +1379,10 @@ export function DocumentsDriveView({
                     <td className="px-4 py-2.5 text-right">
                       {d.driveWebViewLink ? (
                         <a href={d.driveWebViewLink} target="_blank" rel="noreferrer" className="text-[#f5a623] hover:text-[#ffb84d] hover:underline inline-flex items-center gap-1 font-medium whitespace-nowrap">
-                          Open in Drive <ExternalLink className="w-3 h-3" />
+                          Open <ExternalLink className="w-3 h-3" />
                         </a>
                       ) : (
-                        <span className="text-gray-500">Drive link pending</span>
+                        <span className="text-gray-500">Link pending</span>
                       )}
                     </td>
                   </tr>
@@ -810,20 +1393,69 @@ export function DocumentsDriveView({
         </div>
       </div>
 
+      <Modal
+        isOpen={showNewFolderModal}
+        onClose={() => !creatingFolder && setShowNewFolderModal(false)}
+        title={`Create ${cloudLabel} Folder`}
+        size="md"
+      >
+        <form onSubmit={handleCreateSubfolder} className="space-y-4 text-xs">
+          <div className="text-gray-400">
+            Parent folder: <span className="text-white font-medium">{selectedFolder?.path || 'MyBUK'}</span>
+          </div>
+          <div>
+            <label className="block font-medium text-gray-300 mb-1">Folder Name</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              maxLength={120}
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder="e.g. Supplier Contracts 2026"
+              className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button
+              type="button"
+              disabled={creatingFolder}
+              onClick={() => setShowNewFolderModal(false)}
+              className="px-3.5 py-2 text-gray-300 bg-[#1c1f24] border border-gray-700 rounded-xl hover:bg-gray-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={creatingFolder || !newFolderName.trim()}
+              className="px-4 py-2 font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl disabled:opacity-50"
+            >
+              {creatingFolder ? 'Creating...' : 'Create Folder'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       <ConfirmActionModal
         isOpen={Boolean(pendingFile)}
-        onClose={() => setPendingFile(null)}
+        onClose={() => {
+          setPendingFile(null);
+          setUploadTargetFolder(null);
+        }}
         onConfirm={handleConfirmUpload}
         busy={busy}
         busyLabel={uploadStage}
-        title="Confirm Upload to Google Drive & AI Extraction"
-        description="Confirm uploading this file to your client-owned MyBUK Google Drive folder and extracting financial fields with Gemini AI."
-        confirmLabel="Upload & Extract"
+        title={`Confirm Upload to ${cloudLabel}`}
+        description={`Confirm uploading this file directly to your ${cloudLabel} folder and indexing it inside MyBUK.`}
+        confirmLabel="Confirm & Upload"
         details={
           pendingFile && (
             <div className="space-y-1">
               <div><strong className="text-white">File:</strong> {pendingFile.name}</div>
-              <div><strong className="text-white">Destination Folder:</strong> MyBUK / {category} / {fiscalYear}</div>
+              <div>
+                <strong className="text-white">Destination Folder:</strong>{' '}
+                {uploadTargetFolder ? uploadTargetFolder.path : `MyBUK / ${category} / ${fiscalYear}`}
+              </div>
               {error && <div className="pt-1 text-red-300 font-medium">{error}</div>}
             </div>
           )
@@ -916,7 +1548,17 @@ export function SettingsAndAuditView({
         accountingBasis,
         subscriptionPlan,
       });
-      onOrgUpdated({ ...org, ...res.organization });
+      const updatedOrg = { ...org, ...res.organization };
+      onOrgUpdated(updatedOrg);
+      const token = getWorkspaceAccessToken();
+      if (token) {
+        void autoMapClientDriveWorkspace({
+          accessToken: token,
+          org: updatedOrg,
+        }).then((mapped) => {
+          if (mapped.updatedOrg) onOrgUpdated(mapped.updatedOrg);
+        }).catch(() => {});
+      }
       setNotice('Organization settings saved.');
       await loadExtra();
     } catch (err: any) {
@@ -1120,13 +1762,15 @@ export function SettingsAndAuditView({
           onCreated={(created) => {
             setShowNewBiz(false);
             onOrgCreated(created);
-            void syncDriveFolderInteraction({
-              org: created,
-              folderPath: ['Business Documents', created.name],
-              onRootSynced: (_, upd) => {
-                if (upd) onOrgUpdated(upd);
-              },
-            });
+            const token = getWorkspaceAccessToken();
+            if (token) {
+              void autoMapClientDriveWorkspace({
+                accessToken: token,
+                org: created,
+              }).then((mapped) => {
+                if (mapped.updatedOrg) onOrgUpdated(mapped.updatedOrg);
+              }).catch(() => {});
+            }
           }}
         />
       </Modal>

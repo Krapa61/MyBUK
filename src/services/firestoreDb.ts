@@ -53,6 +53,19 @@ import {
   type RentalLease,
   type RentalUnit,
 } from '../lib/rentalPure';
+import {
+  buildDefaultComplianceTemplates,
+  computeBusinessManagerPulse,
+  computeEffectiveComplianceStatus,
+  type BusinessTask,
+  type ComplianceCategory,
+  type ComplianceFrequency,
+  type ComplianceItem,
+  type ComplianceStatus,
+  type TaskCategory,
+  type TaskPriority,
+  type TaskStatus,
+} from '../lib/businessManagerPure';
 import type {
   Account,
   AgeingReport,
@@ -64,6 +77,7 @@ import type {
   SubscriptionPlan,
   TrialBalanceReport,
 } from './mybukApi';
+import type { DriveAiFolderReadResult } from '../lib/workspaceClient';
 
 const WRITE_ROLES: OrgRole[] = ['owner', 'admin', 'accountant', 'bookkeeper', 'finance_officer'];
 const APPROVE_ROLES: OrgRole[] = ['owner', 'admin', 'accountant'];
@@ -128,38 +142,182 @@ function requireSignedInAuthUser() {
   return user;
 }
 
+async function waitForApiHealthReady(maxWaitMs = 9000): Promise<{
+  ready: boolean;
+  hint: string;
+}> {
+  const deadline = Date.now() + maxWaitMs;
+  let lastHint = 'health=unreachable';
+
+  while (Date.now() < deadline) {
+    try {
+      const hRes = await fetch('/api/health', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      const hCt = (hRes.headers.get('content-type') || '').toLowerCase();
+      if (hRes.ok && hCt.includes('application/json')) {
+        return { ready: true, hint: 'health=json' };
+      }
+      lastHint = `health=${hRes.status}/${hCt || 'non-json'}`;
+    } catch {
+      lastHint = 'health=unreachable';
+    }
+    await new Promise((r) => setTimeout(r, 600));
+  }
+
+  return { ready: false, hint: lastHint };
+}
+
 async function callServerAi<T>(path: string, body: unknown): Promise<T> {
   const execute = async (forceRefresh: boolean) => {
     const token = await getCurrentIdToken(forceRefresh);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
     };
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
     return fetch(`/api${path}`, {
       method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
       headers,
       body: JSON.stringify(body),
     });
   };
 
-  let res = await execute(false);
-  if (res.status === 401) {
-    const refreshed = await getCurrentIdToken(true);
-    if (refreshed) {
-      res = await execute(true);
+  let res: Response | null = null;
+  let rawText = '';
+  let json: unknown = null;
+  let hasParsedJson = false;
+  let lastFetchError: unknown = null;
+  let lastHealthHint = '';
+  const maxAttempts = 5;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      res = await execute(false);
+      if (res.status === 401) {
+        const refreshed = await getCurrentIdToken(true);
+        if (refreshed) {
+          res = await execute(true);
+        }
+      }
+
+      rawText = await res.text();
+      try {
+        json = rawText ? JSON.parse(rawText) : null;
+        hasParsedJson = true;
+        break;
+      } catch {
+        hasParsedJson = false;
+      }
+
+      const contentType = (res.headers.get('content-type') || 'unknown').split(';')[0].trim();
+      const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+      const title = titleMatch ? titleMatch[1].trim() : '';
+      const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+      if (res.status === 413) {
+        throw new Error('The attached documents are too large for one AI request (HTTP 413).');
+      }
+      if (res.redirected || /accounts\.google\.com|sign in/i.test(`${title} ${snippet} ${res.url}`)) {
+        throw new Error(
+          `Preview authentication session refreshed (${res.status}). Please reload the page and try again.`
+        );
+      }
+
+      const isStartingPage =
+        /starting server|loading|please wait/i.test(`${title} ${snippet}`) ||
+        contentType.toLowerCase().includes('text/html');
+      const isTransientStatus =
+        res.status === 502 || res.status === 503 || res.status === 504;
+
+      if ((isStartingPage || isTransientStatus) && attempt < maxAttempts - 1) {
+        const health = await waitForApiHealthReady(7500);
+        lastHealthHint = health.hint;
+        if (health.ready) {
+          await new Promise((r) => setTimeout(r, 350));
+        } else {
+          await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        }
+        continue;
+      }
+
+      break;
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('HTTP 413') ||
+          err.message.includes('Preview authentication session refreshed'))
+      ) {
+        throw err;
+      }
+      lastFetchError = err;
+      if (attempt < maxAttempts - 1) {
+        await waitForApiHealthReady(4000);
+        continue;
+      }
+      throw err instanceof Error
+        ? err
+        : new Error('Unable to reach the MyBUK AI server. Please try again.');
     }
   }
-  if (!res.headers.get('content-type')?.toLowerCase().includes('application/json')) {
-    throw new Error('The MyBUK AI server returned a non-JSON response. Check that the server API is running.');
+
+  if (!res) {
+    throw lastFetchError instanceof Error
+      ? lastFetchError
+      : new Error('Unable to reach the MyBUK AI server. Please try again.');
   }
-  let json: unknown;
-  try {
-    json = await res.json();
-  } catch {
-    throw new Error('The MyBUK AI server returned an invalid response. Please try again.');
+
+  if (!hasParsedJson) {
+    const contentType = (res.headers.get('content-type') || 'unknown').split(';')[0].trim();
+    const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const title = titleMatch ? titleMatch[1].trim() : '';
+    const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      throw new Error(
+        `The MyBUK AI server was briefly unavailable or restarting (HTTP ${res.status}). Please retry in a moment.`
+      );
+    }
+
+    let healthHint = lastHealthHint;
+    if (!healthHint) {
+      try {
+        const hRes = await fetch('/api/health', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        const hCt = (hRes.headers.get('content-type') || '').toLowerCase();
+        healthHint = hCt.includes('application/json')
+          ? 'health=json'
+          : `health=${hRes.status}/${hCt || 'non-json'}`;
+      } catch {
+        healthHint = 'health=unreachable';
+      }
+    }
+
+    if (/starting server/i.test(title)) {
+      throw new Error(
+        'The MyBUK AI server was still starting up. Please click Retry now that the server is ready.'
+      );
+    }
+    if (/MyBUK/i.test(title) && healthHint !== 'health=json') {
+      throw new Error(
+        `The MyBUK API backend is not responding on /api (received app HTML on HTTP ${res.status}, ${healthHint}). Please restart or reopen the app server.`
+      );
+    }
+
+    throw new Error(
+      `The MyBUK AI server returned a non-JSON response (HTTP ${res.status}, ${contentType}, ${healthHint}${title ? `, title: "${title}"` : snippet ? `, body: "${snippet}"` : ''}).`
+    );
   }
+
   if (!json || typeof json !== 'object' || Array.isArray(json)) {
     throw new Error('The MyBUK AI server returned an invalid response. Please try again.');
   }
@@ -711,6 +869,7 @@ export const firestoreDbApi = {
       subscriptionPlan,
       subscriptionStatus: 'active',
       driveRootFolderId: '',
+      driveAiFolderId: '',
       driveConnectedEmail: '',
       ownerUid: uid,
       createdByUserId: Math.trunc(dbUser.id),
@@ -813,6 +972,7 @@ export const firestoreDbApi = {
         subscriptionPlan,
         subscriptionStatus: 'active',
         driveRootFolderId: '',
+        driveAiFolderId: '',
         driveConnectedEmail: '',
         memberRole: 'owner',
       },
@@ -886,6 +1046,10 @@ export const firestoreDbApi = {
     if (typeof body?.driveRootFolderId === 'string') {
       patch.driveRootFolderId = body.driveRootFolderId.trim();
       auditPatch.driveRootFolderId = patch.driveRootFolderId;
+    }
+    if (typeof body?.driveAiFolderId === 'string') {
+      patch.driveAiFolderId = body.driveAiFolderId.trim();
+      auditPatch.driveAiFolderId = patch.driveAiFolderId;
     }
     if (typeof body?.driveConnectedEmail === 'string') {
       patch.driveConnectedEmail = body.driveConnectedEmail.trim().toLowerCase();
@@ -2894,6 +3058,420 @@ export const firestoreDbApi = {
     return { budget: { ...data, createdAt: new Date().toISOString() } };
   },
 
+  getBusinessTasks: async (orgId: number): Promise<{ tasks: BusinessTask[] }> => {
+    const { orgDocId } = await getOrgAccess(orgId);
+    const rows = await fetchOrgSubcollection<BusinessTask>(orgDocId, 'businessTasks');
+    rows.sort((a, b) => {
+      if (a.status === 'done' && b.status !== 'done') return 1;
+      if (a.status !== 'done' && b.status === 'done') return -1;
+      const dueCmp = String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31'));
+      return dueCmp !== 0 ? dueCmp : b.id - a.id;
+    });
+    return { tasks: rows };
+  },
+
+  createBusinessTask: async (
+    orgId: number,
+    body: {
+      title: string;
+      category?: TaskCategory;
+      priority?: TaskPriority;
+      status?: TaskStatus;
+      dueDate?: string | null;
+      assignedToName?: string;
+      linkedModule?: string;
+      notes?: string;
+    }
+  ): Promise<{ task: BusinessTask }> => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const title = String(body?.title || '').trim().slice(0, 200);
+    if (!title) {
+      throw new Error('Task title is required.');
+    }
+    const validCategories: TaskCategory[] = ['operations', 'finance', 'compliance', 'people', 'sales', 'property'];
+    const validPriorities: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
+    const validStatuses: TaskStatus[] = ['todo', 'in_progress', 'blocked', 'done'];
+    const category = validCategories.includes(body?.category as TaskCategory)
+      ? (body.category as TaskCategory)
+      : 'operations';
+    const priority = validPriorities.includes(body?.priority as TaskPriority)
+      ? (body.priority as TaskPriority)
+      : 'medium';
+    const status = validStatuses.includes(body?.status as TaskStatus)
+      ? (body.status as TaskStatus)
+      : 'todo';
+    const rawDue = String(body?.dueDate || '').trim();
+    const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDue) ? rawDue : null;
+    const assignedToName = String(body?.assignedToName || '').trim().slice(0, 160);
+    const linkedModule = String(body?.linkedModule || '').trim().slice(0, 60);
+    const notes = String(body?.notes || '').trim().slice(0, 2000);
+
+    const taskId = nextNumericId();
+    const nowIso = new Date().toISOString();
+    const docData = {
+      id: taskId,
+      organizationId: Math.trunc(orgId),
+      title,
+      category,
+      priority,
+      status,
+      dueDate,
+      assignedToName,
+      linkedModule,
+      notes,
+      createdByUserId: Math.trunc(dbUser.id),
+      completedAt: status === 'done' ? serverTimestamp() : null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'organizations', orgDocId, 'businessTasks', String(taskId)), docData);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'business_task',
+      entityId: String(taskId),
+      action: 'task_created',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: { title, category, priority, status, dueDate },
+      outcome: `Created task: ${title}`,
+    });
+
+    await wrapFs(OperationType.CREATE, `organizations/${orgDocId}/businessTasks/${taskId}`, () => batch.commit());
+    return {
+      task: {
+        ...docData,
+        completedAt: status === 'done' ? nowIso : null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    };
+  },
+
+  updateBusinessTask: async (
+    orgId: number,
+    taskId: number,
+    body: Partial<{
+      title: string;
+      category: TaskCategory;
+      priority: TaskPriority;
+      status: TaskStatus;
+      dueDate: string | null;
+      assignedToName: string;
+      linkedModule: string;
+      notes: string;
+    }>
+  ): Promise<{ task: BusinessTask }> => {
+    const { dbUser, orgDocId, role } = await getOrgAccess(orgId, WRITE_ROLES);
+    const taskRef = doc(db, 'organizations', orgDocId, 'businessTasks', String(Math.trunc(taskId)));
+    const taskPath = `organizations/${orgDocId}/businessTasks/${taskId}`;
+    const snap = await wrapFs(OperationType.GET, taskPath, () => getDoc(taskRef));
+    if (!snap.exists()) {
+      throw new Error('Task not found.');
+    }
+    const existing = serializeSnap<BusinessTask>(snap);
+    if (existing.status === 'done' && !ADMIN_ROLES.includes(role)) {
+      throw new Error('Completed tasks can only be reopened or modified by an organization owner or admin.');
+    }
+
+    const patch: Record<string, any> = { updatedAt: serverTimestamp() };
+    const validCategories: TaskCategory[] = ['operations', 'finance', 'compliance', 'people', 'sales', 'property'];
+    const validPriorities: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
+    const validStatuses: TaskStatus[] = ['todo', 'in_progress', 'blocked', 'done'];
+
+    if (typeof body.title === 'string' && body.title.trim()) {
+      patch.title = body.title.trim().slice(0, 200);
+    }
+    if (body.category && validCategories.includes(body.category)) {
+      patch.category = body.category;
+    }
+    if (body.priority && validPriorities.includes(body.priority)) {
+      patch.priority = body.priority;
+    }
+    if (body.status && validStatuses.includes(body.status)) {
+      patch.status = body.status;
+      patch.completedAt = body.status === 'done' ? serverTimestamp() : null;
+    }
+    if (body.dueDate !== undefined) {
+      const rawDue = String(body.dueDate || '').trim();
+      patch.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDue) ? rawDue : null;
+    }
+    if (typeof body.assignedToName === 'string') {
+      patch.assignedToName = body.assignedToName.trim().slice(0, 160);
+    }
+    if (typeof body.linkedModule === 'string') {
+      patch.linkedModule = body.linkedModule.trim().slice(0, 60);
+    }
+    if (typeof body.notes === 'string') {
+      patch.notes = body.notes.trim().slice(0, 2000);
+    }
+
+    const batch = writeBatch(db);
+    batch.update(taskRef, patch);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'business_task',
+      entityId: String(taskId),
+      action: body.status === 'done' ? 'task_completed' : 'task_updated',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { status: existing.status, priority: existing.priority },
+      afterJson: {
+        status: patch.status || existing.status,
+        priority: patch.priority || existing.priority,
+      },
+      outcome: `Updated task: ${patch.title || existing.title}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, taskPath, () => batch.commit());
+    const updatedSnap = await wrapFs(OperationType.GET, taskPath, () => getDoc(taskRef));
+    return { task: serializeSnap<BusinessTask>(updatedSnap) };
+  },
+
+  deleteBusinessTask: async (orgId: number, taskId: number) => {
+    const { orgDocId } = await getOrgAccess(orgId, ADMIN_ROLES);
+    const taskPath = `organizations/${orgDocId}/businessTasks/${taskId}`;
+    await wrapFs(OperationType.DELETE, taskPath, () =>
+      deleteDoc(doc(db, 'organizations', orgDocId, 'businessTasks', String(Math.trunc(taskId))))
+    );
+    return { deletedTaskId: taskId };
+  },
+
+  getComplianceItems: async (orgId: number): Promise<{ items: ComplianceItem[] }> => {
+    const { orgDocId } = await getOrgAccess(orgId);
+    const today = new Date().toISOString().slice(0, 10);
+    const rows = await fetchOrgSubcollection<ComplianceItem>(orgDocId, 'complianceItems');
+    const items = rows
+      .map((item) => ({
+        ...item,
+        status: computeEffectiveComplianceStatus(item, today),
+      }))
+      .sort((a, b) => {
+        if (a.status === 'completed' && b.status !== 'completed') return 1;
+        if (a.status !== 'completed' && b.status === 'completed') return -1;
+        return String(a.dueDate || '').localeCompare(String(b.dueDate || ''));
+      });
+    return { items };
+  },
+
+  createComplianceItem: async (
+    orgId: number,
+    body: {
+      title: string;
+      authority: string;
+      category?: ComplianceCategory;
+      frequency?: ComplianceFrequency;
+      dueDate: string;
+      status?: ComplianceStatus;
+      referenceNumber?: string;
+      notes?: string;
+    }
+  ): Promise<{ item: ComplianceItem }> => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const title = String(body?.title || '').trim().slice(0, 200);
+    const authority = String(body?.authority || '').trim().slice(0, 160);
+    const dueDate = normalizeDateStr(body?.dueDate);
+    if (!title || !authority) {
+      throw new Error('Obligation title and regulatory authority are required.');
+    }
+
+    const validCategories: ComplianceCategory[] = ['tax', 'corporate', 'payroll', 'superannuation', 'licensing'];
+    const validFrequencies: ComplianceFrequency[] = ['monthly', 'quarterly', 'annual', 'one_time'];
+    const category = validCategories.includes(body?.category as ComplianceCategory)
+      ? (body.category as ComplianceCategory)
+      : 'tax';
+    const frequency = validFrequencies.includes(body?.frequency as ComplianceFrequency)
+      ? (body.frequency as ComplianceFrequency)
+      : 'monthly';
+    const status =
+      body?.status === 'completed'
+        ? 'completed'
+        : computeEffectiveComplianceStatus({ status: 'upcoming', dueDate });
+    const referenceNumber = String(body?.referenceNumber || '').trim().slice(0, 120);
+    const notes = String(body?.notes || '').trim().slice(0, 2000);
+
+    const itemId = nextNumericId();
+    const nowIso = new Date().toISOString();
+    const docData = {
+      id: itemId,
+      organizationId: Math.trunc(orgId),
+      title,
+      authority,
+      category,
+      frequency,
+      dueDate,
+      status,
+      referenceNumber,
+      notes,
+      createdByUserId: Math.trunc(dbUser.id),
+      completedAt: status === 'completed' ? serverTimestamp() : null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'organizations', orgDocId, 'complianceItems', String(itemId)), docData);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'compliance_item',
+      entityId: String(itemId),
+      action: 'compliance_item_created',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: { title, authority, dueDate, status },
+      outcome: `Added compliance deadline: ${title}`,
+    });
+
+    await wrapFs(OperationType.CREATE, `organizations/${orgDocId}/complianceItems/${itemId}`, () =>
+      batch.commit()
+    );
+    return {
+      item: {
+        ...docData,
+        completedAt: status === 'completed' ? nowIso : null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    };
+  },
+
+  seedDefaultComplianceItems: async (orgId: number): Promise<{ addedCount: number }> => {
+    const { dbUser, orgDocId, org } = await getOrgAccess(orgId, WRITE_ROLES);
+    const existing = await fetchOrgSubcollection<ComplianceItem>(orgDocId, 'complianceItems');
+    const existingTitles = new Set(existing.map((i) => i.title.trim().toLowerCase()));
+    const templates = buildDefaultComplianceTemplates({
+      gstRegistered: org.gstRegistered,
+      country: org.country,
+    });
+    const toInsert = templates.filter((t) => !existingTitles.has(t.title.trim().toLowerCase()));
+    if (toInsert.length === 0) {
+      return { addedCount: 0 };
+    }
+
+    const batch = writeBatch(db);
+    for (const tpl of toInsert) {
+      const itemId = nextNumericId();
+      const status = computeEffectiveComplianceStatus({ status: 'upcoming', dueDate: tpl.dueDate });
+      batch.set(doc(db, 'organizations', orgDocId, 'complianceItems', String(itemId)), {
+        id: itemId,
+        organizationId: Math.trunc(orgId),
+        title: tpl.title,
+        authority: tpl.authority,
+        category: tpl.category,
+        frequency: tpl.frequency,
+        dueDate: tpl.dueDate,
+        status,
+        referenceNumber: '',
+        notes: tpl.notes,
+        createdByUserId: Math.trunc(dbUser.id),
+        completedAt: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'compliance_item',
+      entityId: orgDocId,
+      action: 'compliance_calendar_seeded',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: { addedCount: toInsert.length },
+      outcome: `Loaded ${toInsert.length} statutory compliance tracking item(s)`,
+    });
+    await wrapFs(OperationType.WRITE, `organizations/${orgDocId}/complianceItems`, () => batch.commit());
+    return { addedCount: toInsert.length };
+  },
+
+  updateComplianceItem: async (
+    orgId: number,
+    itemId: number,
+    body: Partial<{
+      title: string;
+      authority: string;
+      category: ComplianceCategory;
+      frequency: ComplianceFrequency;
+      dueDate: string;
+      status: ComplianceStatus;
+      referenceNumber: string;
+      notes: string;
+    }>
+  ): Promise<{ item: ComplianceItem }> => {
+    const { dbUser, orgDocId, role } = await getOrgAccess(orgId, WRITE_ROLES);
+    const itemRef = doc(db, 'organizations', orgDocId, 'complianceItems', String(Math.trunc(itemId)));
+    const itemPath = `organizations/${orgDocId}/complianceItems/${itemId}`;
+    const snap = await wrapFs(OperationType.GET, itemPath, () => getDoc(itemRef));
+    if (!snap.exists()) {
+      throw new Error('Compliance item not found.');
+    }
+    const existing = serializeSnap<ComplianceItem>(snap);
+    if (existing.status === 'completed' && !ADMIN_ROLES.includes(role)) {
+      throw new Error('Completed compliance obligations can only be reopened or edited by an organization owner or admin.');
+    }
+
+    const patch: Record<string, any> = { updatedAt: serverTimestamp() };
+    const validCategories: ComplianceCategory[] = ['tax', 'corporate', 'payroll', 'superannuation', 'licensing'];
+    const validFrequencies: ComplianceFrequency[] = ['monthly', 'quarterly', 'annual', 'one_time'];
+
+    if (typeof body.title === 'string' && body.title.trim()) {
+      patch.title = body.title.trim().slice(0, 200);
+    }
+    if (typeof body.authority === 'string' && body.authority.trim()) {
+      patch.authority = body.authority.trim().slice(0, 160);
+    }
+    if (body.category && validCategories.includes(body.category)) {
+      patch.category = body.category;
+    }
+    if (body.frequency && validFrequencies.includes(body.frequency)) {
+      patch.frequency = body.frequency;
+    }
+    if (typeof body.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate.trim())) {
+      patch.dueDate = body.dueDate.trim();
+    }
+    if (body.status) {
+      const nextDue = patch.dueDate || existing.dueDate;
+      patch.status =
+        body.status === 'completed'
+          ? 'completed'
+          : computeEffectiveComplianceStatus({ status: body.status, dueDate: nextDue });
+      patch.completedAt = patch.status === 'completed' ? serverTimestamp() : null;
+    }
+    if (typeof body.referenceNumber === 'string') {
+      patch.referenceNumber = body.referenceNumber.trim().slice(0, 120);
+    }
+    if (typeof body.notes === 'string') {
+      patch.notes = body.notes.trim().slice(0, 2000);
+    }
+
+    const batch = writeBatch(db);
+    batch.update(itemRef, patch);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'compliance_item',
+      entityId: String(itemId),
+      action: patch.status === 'completed' ? 'compliance_completed' : 'compliance_updated',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { status: existing.status, dueDate: existing.dueDate },
+      afterJson: { status: patch.status || existing.status, dueDate: patch.dueDate || existing.dueDate },
+      outcome: `Updated compliance item: ${patch.title || existing.title}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, itemPath, () => batch.commit());
+    const updatedSnap = await wrapFs(OperationType.GET, itemPath, () => getDoc(itemRef));
+    return { item: serializeSnap<ComplianceItem>(updatedSnap) };
+  },
+
+  deleteComplianceItem: async (orgId: number, itemId: number) => {
+    const { orgDocId } = await getOrgAccess(orgId, ADMIN_ROLES);
+    const itemPath = `organizations/${orgDocId}/complianceItems/${itemId}`;
+    await wrapFs(OperationType.DELETE, itemPath, () =>
+      deleteDoc(doc(db, 'organizations', orgDocId, 'complianceItems', String(Math.trunc(itemId))))
+    );
+    return { deletedItemId: itemId };
+  },
+
   getDocuments: async (orgId: number) => {
     const { orgDocId } = await getOrgAccess(orgId);
     const rows = await fetchOrgSubcollection<any>(orgDocId, 'documents');
@@ -3076,6 +3654,7 @@ export const firestoreDbApi = {
     question: string;
     conversationId?: number | null;
     screenContext?: AiScreenContext | null;
+    driveAiContext?: DriveAiFolderReadResult | null;
   }) => {
     const { uid, dbUser, orgDocId, org, role } = await getOrgAccess(orgId);
     const question = String(body?.question || '').trim();
@@ -3120,6 +3699,12 @@ export const firestoreDbApi = {
       inventoryItems,
       inventoryMovements,
       taxFilings,
+      cloudDocs,
+      contacts,
+      businessTasks,
+      complianceItems,
+      employees,
+      existingConvSnap,
     ] = await Promise.all([
       fetchOrgSubcollection<Account>(orgDocId, 'accounts'),
       fetchOrgSubcollection<any>(orgDocId, 'journals'),
@@ -3137,6 +3722,12 @@ export const firestoreDbApi = {
       fetchOrgSubcollection<any>(orgDocId, 'inventoryItems'),
       fetchOrgSubcollection<any>(orgDocId, 'inventoryMovements'),
       fetchOrgSubcollection<any>(orgDocId, 'taxFilings'),
+      fetchOrgSubcollection<any>(orgDocId, 'documents').catch(() => [] as any[]),
+      fetchOrgSubcollection<any>(orgDocId, 'contacts').catch(() => [] as any[]),
+      fetchOrgSubcollection<BusinessTask>(orgDocId, 'businessTasks').catch(() => [] as BusinessTask[]),
+      fetchOrgSubcollection<ComplianceItem>(orgDocId, 'complianceItems').catch(() => [] as ComplianceItem[]),
+      fetchOrgSubcollection<any>(orgDocId, 'employees').catch(() => [] as any[]),
+      getDocs(query(collection(db, 'organizations', orgDocId, 'aiConversations'), where('userUid', '==', uid), limit(1))).catch(() => null),
     ]);
 
     const tb = computeTrialBalanceFromRecords({
@@ -3597,6 +4188,8 @@ export const firestoreDbApi = {
 
     const priorMsgs: Array<{ role: 'user' | 'assistant'; content: string; createdAt: string; draftAction?: Record<string, any> }> =
       existingConv?.messagesJson || [];
+    const isFirstConversation =
+      priorMsgs.length === 0 && (!existingConvSnap || existingConvSnap.empty);
 
     const aiRes = await callServerAi<{ reply: any }>('/ai/chat', {
       organizationName: org.name,
@@ -3605,7 +4198,9 @@ export const firestoreDbApi = {
       country: org.country,
       question,
       history: priorMsgs.map((m) => ({ role: m.role, content: m.content })),
+      isFirstConversation,
       screenContext,
+      driveAiContext: body.driveAiContext ?? null,
       financialContext: {
         trialBalance: tb,
         statements,
@@ -3618,6 +4213,19 @@ export const firestoreDbApi = {
           businessProfile,
           ...(rentalContext ? { rental: rentalContext } : {}),
           contextualRecords: moduleRecords,
+          cloudDocuments: cloudDocs.slice(0, 20).map((d: any) => ({
+            title: d.title || d.fileName,
+            category: d.docCategory,
+            fiscalYear: d.fiscalYear,
+            driveWebViewLink: d.driveWebViewLink || '',
+            extractionStatus: d.extractionStatus,
+            extractedData: d.extractedDataJson || null,
+          })),
+          contactsSample: contacts.slice(0, 20).map((c: any) => ({
+            name: c.name,
+            type: c.contactType,
+            email: c.email || '',
+          })),
           recentInvoices,
           recentJournals,
           banking: {
@@ -3719,12 +4327,78 @@ export const firestoreDbApi = {
             department: budget.department,
           })),
           forecast,
+          businessManager: (() => {
+            const pulse = computeBusinessManagerPulse({
+              tasks: businessTasks,
+              complianceItems,
+              arAgeing,
+              apAgeing,
+              bankTransactions,
+              inventoryItems,
+              journals,
+              employees: canViewPayrollInsights ? employees : [],
+              payrollRuns,
+              contacts,
+              taxFilings,
+              budgets: budgetRows,
+              statements,
+            });
+            return {
+              openTasksCount: pulse.openTasksCount,
+              overdueTasksCount: pulse.overdueTasksCount,
+              openComplianceCount: pulse.openComplianceCount,
+              overdueComplianceCount: pulse.overdueComplianceCount,
+              dueSoonComplianceCount: pulse.dueSoonComplianceCount,
+              activeEmployeesCount: employees.filter((e: any) => e.status === 'active').length,
+              customersCount: pulse.customersCount,
+              suppliersCount: pulse.suppliersCount,
+              lowStockCount: pulse.lowStockCount,
+              unreconciledBankCount: pulse.unreconciledBankCount,
+              priorityAlerts: pulse.actionAlerts.slice(0, 15),
+              openTasks: businessTasks
+                .filter((t) => t.status !== 'done')
+                .slice(0, 20)
+                .map((t) => ({
+                  id: t.id,
+                  title: t.title,
+                  category: t.category,
+                  priority: t.priority,
+                  status: t.status,
+                  dueDate: t.dueDate,
+                  assignedToName: t.assignedToName,
+                })),
+              complianceObligations: complianceItems.slice(0, 20).map((c) => ({
+                id: c.id,
+                title: c.title,
+                authority: c.authority,
+                category: c.category,
+                frequency: c.frequency,
+                dueDate: c.dueDate,
+                status: computeEffectiveComplianceStatus(c),
+                referenceNumber: c.referenceNumber,
+              })),
+            };
+          })(),
         },
       },
     });
     const aiResult = aiRes.reply;
 
     const nowIso = new Date().toISOString();
+    const draftActionPayload: Record<string, any> = {};
+    if (aiResult.classificationTag) {
+      draftActionPayload.classificationTag = aiResult.classificationTag;
+    }
+    if (aiResult.hasDraftJournal && aiResult.draftJournal) {
+      Object.assign(draftActionPayload, aiResult.draftJournal);
+    }
+    if (aiResult.hasDraftTask && aiResult.draftTask) {
+      draftActionPayload.draftTask = aiResult.draftTask;
+    }
+    if (aiResult.hasDraftEmail && aiResult.draftEmail) {
+      draftActionPayload.draftEmail = aiResult.draftEmail;
+    }
+
     const nextMsgs = [
       ...priorMsgs,
       { role: 'user' as const, content: question, createdAt: nowIso },
@@ -3732,9 +4406,7 @@ export const firestoreDbApi = {
         role: 'assistant' as const,
         content: String(aiResult.answerMarkdown || 'No response generated.'),
         createdAt: nowIso,
-        ...(aiResult.hasDraftJournal && aiResult.draftJournal
-          ? { draftAction: { ...aiResult.draftJournal, classificationTag: aiResult.classificationTag } }
-          : {}),
+        ...(Object.keys(draftActionPayload).length > 0 ? { draftAction: draftActionPayload } : {}),
       },
     ];
 

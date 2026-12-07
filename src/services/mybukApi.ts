@@ -1,5 +1,27 @@
 import { firestoreDbApi } from './firestoreDb';
 import type { IndustryId } from '../lib/industryProfiles';
+import type { DriveAiFolderReadResult } from '../lib/workspaceClient';
+import type {
+  BusinessTask,
+  ComplianceCategory,
+  ComplianceFrequency,
+  ComplianceItem,
+  ComplianceStatus,
+  TaskCategory,
+  TaskPriority,
+  TaskStatus,
+} from '../lib/businessManagerPure';
+
+export type {
+  BusinessTask,
+  ComplianceCategory,
+  ComplianceFrequency,
+  ComplianceItem,
+  ComplianceStatus,
+  TaskCategory,
+  TaskPriority,
+  TaskStatus,
+};
 
 export type OrgRole = 'owner' | 'admin' | 'accountant' | 'bookkeeper' | 'finance_officer' | 'auditor';
 
@@ -35,6 +57,7 @@ export interface Organization {
   subscriptionPlan: string;
   subscriptionStatus: string;
   driveRootFolderId: string;
+  driveAiFolderId?: string;
   driveConnectedEmail: string;
   memberRole: OrgRole;
 }
@@ -305,6 +328,70 @@ export const mybukApi = {
     firestoreDbApi.getBudgets(orgId, fiscalYear),
   saveBudget: (orgId: number, body: any) => firestoreDbApi.saveBudget(orgId, body),
 
+  getBusinessTasks: (orgId: number) => firestoreDbApi.getBusinessTasks(orgId),
+  createBusinessTask: (
+    orgId: number,
+    body: {
+      title: string;
+      category?: TaskCategory;
+      priority?: TaskPriority;
+      status?: TaskStatus;
+      dueDate?: string | null;
+      assignedToName?: string;
+      linkedModule?: string;
+      notes?: string;
+    }
+  ) => firestoreDbApi.createBusinessTask(orgId, body),
+  updateBusinessTask: (
+    orgId: number,
+    taskId: number,
+    body: Partial<{
+      title: string;
+      category: TaskCategory;
+      priority: TaskPriority;
+      status: TaskStatus;
+      dueDate: string | null;
+      assignedToName: string;
+      linkedModule: string;
+      notes: string;
+    }>
+  ) => firestoreDbApi.updateBusinessTask(orgId, taskId, body),
+  deleteBusinessTask: (orgId: number, taskId: number) =>
+    firestoreDbApi.deleteBusinessTask(orgId, taskId),
+
+  getComplianceItems: (orgId: number) => firestoreDbApi.getComplianceItems(orgId),
+  createComplianceItem: (
+    orgId: number,
+    body: {
+      title: string;
+      authority: string;
+      category?: ComplianceCategory;
+      frequency?: ComplianceFrequency;
+      dueDate: string;
+      status?: ComplianceStatus;
+      referenceNumber?: string;
+      notes?: string;
+    }
+  ) => firestoreDbApi.createComplianceItem(orgId, body),
+  seedDefaultComplianceItems: (orgId: number) =>
+    firestoreDbApi.seedDefaultComplianceItems(orgId),
+  updateComplianceItem: (
+    orgId: number,
+    itemId: number,
+    body: Partial<{
+      title: string;
+      authority: string;
+      category: ComplianceCategory;
+      frequency: ComplianceFrequency;
+      dueDate: string;
+      status: ComplianceStatus;
+      referenceNumber: string;
+      notes: string;
+    }>
+  ) => firestoreDbApi.updateComplianceItem(orgId, itemId, body),
+  deleteComplianceItem: (orgId: number, itemId: number) =>
+    firestoreDbApi.deleteComplianceItem(orgId, itemId),
+
   getDocuments: (orgId: number) => firestoreDbApi.getDocuments(orgId),
   extractDocumentFields: (
     orgId: number,
@@ -336,6 +423,7 @@ export const mybukApi = {
       question: string;
       conversationId?: number | null;
       screenContext?: AiScreenContext | null;
+      driveAiContext?: DriveAiFolderReadResult | null;
     }
   ) => firestoreDbApi.sendAiChat(orgId, body),
 

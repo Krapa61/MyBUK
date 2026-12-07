@@ -40,6 +40,10 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || data[field] is map;
     }
 
+    function isOptStringList(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is list && data[field].size() <= maxLen);
+    }
+
     // ---- Organization RBAC Helpers (Master Gate) ----
     function memberPath(orgDocId, uid) {
       return /databases/$(database)/documents/organizations/$(orgDocId)/members/$(uid);
@@ -132,6 +136,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidIndustry(data) {
+      return (!('industry' in data) || data.industry in [
+          'agriculture', 'mining', 'manufacturing', 'construction', 'wholesale_retail',
+          'accommodation_tourism', 'transport_logistics', 'ict', 'financial_insurance',
+          'property_services', 'professional_services', 'administration_support', 'utilities',
+          'education', 'health_social_care', 'arts_recreation', 'security_facilities', 'other'
+        ])
+        && (!('industries' in data) || (
+          data.industries is list
+          && data.industries.size() > 0
+          && data.industries.size() <= 18
+          && data.industries.hasOnly([
+            'agriculture', 'mining', 'manufacturing', 'construction', 'wholesale_retail',
+            'accommodation_tourism', 'transport_logistics', 'ict', 'financial_insurance',
+            'property_services', 'professional_services', 'administration_support', 'utilities',
+            'education', 'health_social_care', 'arts_recreation', 'security_facilities', 'other'
+          ])
+          && (!('industry' in data) || data.industry == data.industries[0])
+        ));
+    }
+
     function isValidOrganization(data) {
       return data.keys().hasAll([
           'id', 'name', 'legalName', 'gstRegistered', 'country', 'currency',
@@ -139,9 +164,10 @@ service cloud.firestore {
           'ownerUid', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency',
+          'id', 'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency', 'industry', 'industries',
+          'businessTypes', 'industrySummary',
           'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
-          'driveRootFolderId', 'driveConnectedEmail', 'ownerUid', 'createdByUserId',
+          'driveRootFolderId', 'driveAiFolderId', 'driveConnectedEmail', 'ownerUid', 'createdByUserId',
           'createdAt', 'updatedAt'
         ])
         && data.id is int && data.id > 0
@@ -151,11 +177,15 @@ service cloud.firestore {
         && data.gstRegistered is bool
         && data.country is string && data.country.size() > 0 && data.country.size() <= 100
         && data.currency is string && data.currency.size() == 3
+        && isValidIndustry(data)
+        && isOptStringList(data, 'businessTypes', 30)
+        && isOptString(data, 'industrySummary', 500)
         && data.accountingBasis in ['accrual', 'cash']
         && data.fiscalYearStartMonth is int && data.fiscalYearStartMonth >= 1 && data.fiscalYearStartMonth <= 12
         && data.subscriptionPlan in ['starter', 'business', 'professional', 'accountant', 'enterprise']
         && data.subscriptionStatus in ['active', 'past_due', 'cancelled']
         && isOptString(data, 'driveRootFolderId', 256)
+        && isOptString(data, 'driveAiFolderId', 256)
         && isOptString(data, 'driveConnectedEmail', 320)
         && data.ownerUid is string && data.ownerUid.size() > 0
         && isOptInt(data, 'createdByUserId')
@@ -531,13 +561,52 @@ service cloud.firestore {
 
     function isValidAiConversation(data) {
       return data.keys().hasAll(['id', 'organizationId', 'userId', 'userUid', 'title', 'messagesJson', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'organizationId', 'userId', 'userUid', 'title', 'messagesJson', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'userId', 'userUid', 'title', 'messagesJson', 'screenContext', 'createdAt', 'updatedAt'])
+        && isOptMap(data, 'screenContext')
         && data.id is int && data.id > 0
         && data.organizationId is int && data.organizationId > 0
         && data.userId is int && data.userId > 0
         && data.userUid == request.auth.uid
         && data.title is string && data.title.size() > 0 && data.title.size() <= 200
         && data.messagesJson is list && data.messagesJson.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessTask(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'title', 'category', 'priority', 'status', 'createdByUserId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'title', 'category', 'priority', 'status', 'dueDate', 'assignedToName', 'linkedModule', 'notes', 'createdByUserId', 'completedAt', 'createdAt', 'updatedAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.category in ['operations', 'finance', 'compliance', 'people', 'sales', 'property']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.status in ['todo', 'in_progress', 'blocked', 'done']
+        && isOptString(data, 'dueDate', 10)
+        && isOptString(data, 'assignedToName', 160)
+        && isOptString(data, 'linkedModule', 60)
+        && isOptString(data, 'notes', 2000)
+        && data.createdByUserId is int && data.createdByUserId > 0
+        && isOptTimestamp(data, 'completedAt')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComplianceItem(data) {
+      return data.keys().hasAll(['id', 'organizationId', 'title', 'authority', 'category', 'frequency', 'dueDate', 'status', 'createdByUserId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'title', 'authority', 'category', 'frequency', 'dueDate', 'status', 'referenceNumber', 'notes', 'createdByUserId', 'completedAt', 'createdAt', 'updatedAt'])
+        && data.id is int && data.id > 0
+        && data.organizationId is int && data.organizationId > 0
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.authority is string && data.authority.size() > 0 && data.authority.size() <= 160
+        && data.category in ['tax', 'corporate', 'payroll', 'superannuation', 'licensing']
+        && data.frequency in ['monthly', 'quarterly', 'annual', 'one_time']
+        && data.dueDate is string && data.dueDate.size() == 10
+        && data.status in ['upcoming', 'due_soon', 'overdue', 'completed']
+        && isOptString(data, 'referenceNumber', 120)
+        && isOptString(data, 'notes', 2000)
+        && data.createdByUserId is int && data.createdByUserId > 0
+        && isOptTimestamp(data, 'completedAt')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -634,7 +703,8 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency',
           'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
-          'driveRootFolderId', 'driveConnectedEmail', 'updatedAt'
+          'driveRootFolderId', 'driveAiFolderId', 'driveConnectedEmail',
+          'industry', 'industries', 'businessTypes', 'industrySummary', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -929,6 +999,18 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      match /rentalUnits/{unitId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(unitId);
+        allow list: if isOrgMember(orgDocId);
+        allow write: if false;
+      }
+
+      match /rentalLeases/{leaseId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(leaseId);
+        allow list: if isOrgMember(orgDocId);
+        allow write: if false;
+      }
+
       match /taxConfigs/{configId} {
         allow get: if isOrgMember(orgDocId) && isValidId(configId);
         allow list: if isOrgMember(orgDocId);
@@ -1025,8 +1107,66 @@ service cloud.firestore {
           && request.resource.data.userUid == resource.data.userUid
           && request.resource.data.createdAt == resource.data.createdAt
           && request.resource.data.updatedAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'messagesJson', 'updatedAt']);
-        allow delete: if false;
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'messagesJson', 'screenContext', 'updatedAt']);
+        allow delete: if isOrgMember(orgDocId)
+          && isValidId(convId)
+          && resource.data.userUid == request.auth.uid;
+      }
+
+      match /businessTasks/{taskId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(taskId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(taskId)
+          && isValidBusinessTask(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isOrgWriter(orgDocId)
+          && isValidId(taskId)
+          && isValidBusinessTask(request.resource.data)
+          && (resource.data.status != 'done' || isOrgAdmin(orgDocId))
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdByUserId == resource.data.createdByUserId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title', 'category', 'priority', 'status', 'dueDate',
+              'assignedToName', 'linkedModule', 'notes', 'completedAt', 'updatedAt'
+            ])
+          );
+        allow delete: if isOrgAdmin(orgDocId) && isValidId(taskId);
+      }
+
+      match /complianceItems/{itemId} {
+        allow get: if isOrgMember(orgDocId) && isValidId(itemId);
+        allow list: if isOrgMember(orgDocId);
+        allow create: if isOrgWriter(orgDocId)
+          && isValidId(itemId)
+          && isValidComplianceItem(request.resource.data)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isOrgWriter(orgDocId)
+          && isValidId(itemId)
+          && isValidComplianceItem(request.resource.data)
+          && (resource.data.status != 'completed' || isOrgAdmin(orgDocId))
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.organizationId == resource.data.organizationId
+          && request.resource.data.createdByUserId == resource.data.createdByUserId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.updatedAt == request.time
+          && (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'completedAt', 'referenceNumber', 'dueDate', 'updatedAt'
+            ])
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title', 'authority', 'category', 'frequency', 'dueDate',
+              'status', 'referenceNumber', 'notes', 'completedAt', 'updatedAt'
+            ])
+          );
+        allow delete: if isOrgAdmin(orgDocId) && isValidId(itemId);
       }
     }
   }

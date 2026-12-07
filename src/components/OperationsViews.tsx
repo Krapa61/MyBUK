@@ -16,10 +16,14 @@ import {
   type AgeingReport,
   type Organization,
 } from '../services/mybukApi';
-import { getWorkspaceAccessToken, signInWithGoogle } from '../lib/firebase';
+import {
+  getWorkspaceAccessToken,
+  getWorkspaceProvider,
+  signInWithWorkspaceProvider,
+} from '../lib/firebase';
 import {
   ensureInteractionFolder,
-  sendEmailViaGmail,
+  sendWorkspaceEmail,
   syncDriveFolderInteraction,
   uploadFileToDrive,
 } from '../lib/workspaceClient';
@@ -269,15 +273,17 @@ export function InvoicesAndExpensesView({
     if (!gmailTarget || !gmailToEmail.trim()) return;
     setBusy(true);
     setError('');
+    const provider = getWorkspaceProvider();
+    const providerLabel = provider === 'microsoft' ? 'Outlook' : 'Gmail';
     try {
       let token = getWorkspaceAccessToken();
       if (!token) {
-        const res = await signInWithGoogle(true);
+        const res = await signInWithWorkspaceProvider(provider, true);
         if (!res) return;
         token = res.workspaceAccessToken;
       }
       if (!token) {
-        throw new Error('Google Workspace authorization is required to send via Gmail.');
+        throw new Error(`${providerLabel} mail authorization is required to send this invoice.`);
       }
       const subject = `Invoice ${gmailTarget.invoiceNumber} from ${org.name}`;
       const bodyText = [
@@ -296,7 +302,7 @@ export function InvoicesAndExpensesView({
         org.name,
       ].join('\n');
 
-      await sendEmailViaGmail({
+      await sendWorkspaceEmail({
         accessToken: token,
         toEmail: gmailToEmail.trim(),
         subject,
@@ -306,7 +312,7 @@ export function InvoicesAndExpensesView({
       setGmailTarget(null);
       onRefresh();
     } catch (err: any) {
-      setError(err?.message || 'Failed to send invoice via Gmail.');
+      setError(err?.message || `Failed to send invoice via ${providerLabel}.`);
     } finally {
       setBusy(false);
     }
@@ -914,15 +920,15 @@ export function InvoicesAndExpensesView({
         )}
       </Modal>
 
-      {/* Gmail Send Confirmation Modal */}
+      {/* Email Send Confirmation Modal */}
       <ConfirmActionModal
         isOpen={Boolean(gmailTarget)}
         onClose={() => setGmailTarget(null)}
         onConfirm={handleConfirmSendGmail}
         busy={busy}
-        title={`Send ${gmailTarget?.invoiceNumber || ''} via Gmail`}
-        description="Confirm the recipient email address below before MyBUK dispatches this invoice from your authorized Gmail account."
-        confirmLabel="Send Email via Gmail"
+        title={`Send ${gmailTarget?.invoiceNumber || ''} by Email`}
+        description="Confirm the recipient email address below before MyBUK dispatches this invoice from your authorized email account."
+        confirmLabel="Send Email"
         details={
           <div className="space-y-2">
             <div>

@@ -4,17 +4,19 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import { ClaudiaRingMark } from './Formatters';
 import { mybukApi, type Organization, type SubscriptionPlan } from '../services/mybukApi';
 import { getIndustryIds, getIndustryProfiles, type IndustryId } from '../lib/industryProfiles';
+import type { WorkspaceProvider } from '../lib/firebase';
 import { IndustrySelectorList } from './IndustrySelectorList';
 
 export function SignInScreen({
   onSignIn,
-  busy,
+  busyProvider,
   error,
 }: {
-  onSignIn: () => void;
-  busy: boolean;
+  onSignIn: (provider: WorkspaceProvider) => void;
+  busyProvider?: WorkspaceProvider | null;
   error: string;
 }) {
+  const busy = Boolean(busyProvider);
   return (
     <div className="min-h-screen bg-[#22252a] text-gray-100 flex flex-col justify-between">
       <header className="border-b border-gray-800 bg-[#2b2f36]">
@@ -23,11 +25,11 @@ export function SignInScreen({
             <ClaudiaRingMark size={36} />
             <div>
               <div className="font-display font-bold text-white text-base leading-none">MyBUK</div>
-              <div className="text-xs text-gray-400 mt-0.5">Your Business. Your Accountant.</div>
+              <div className="text-xs text-gray-400 mt-0.5">Your Business Manager.</div>
             </div>
           </div>
           <div className="text-xs text-gray-400 hidden sm:block">
-            Papua New Guinea SMEs · Pacific & Global Accounting
+            Papua New Guinea SMEs · Business Management &amp; Accounting
           </div>
         </div>
       </header>
@@ -35,50 +37,50 @@ export function SignInScreen({
       <main className="max-w-6xl mx-auto px-6 py-12 grid lg:grid-cols-12 gap-10 items-center flex-1">
         <div className="lg:col-span-7 space-y-6">
           <div className="text-xs font-semibold uppercase tracking-wider text-[#f5a623]">
-            Independent Double-Entry Accounting Platform
+            Complete Business Manager &amp; Accounting Platform
           </div>
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-white leading-tight">
-            Full financial control for growing businesses, built around a verified Trial Balance.
+            Run operations, compliance, files, and full financials from one command center.
           </h1>
           <p className="text-gray-300 text-base leading-relaxed max-w-2xl">
-            Manage General Ledger, invoicing, expenses, PNG-compliant payroll, GST & PAYE taxation, fixed assets, loans, and financial statements in one independent workspace — while storing every original receipt and invoice inside your own Google Drive.
+            Manage daily tasks, operational alerts, PNG compliance deadlines, payroll, inventory, invoicing, and verified double-entry ledgers — with a live File Manager mapped automatically to your Google Drive or Microsoft OneDrive.
           </p>
 
           <div className="grid sm:grid-cols-2 gap-4 pt-2">
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <BookOpenCheck className="w-4 h-4 text-[#f5a623]" />
-                Trial Balance Central Control
+                Operations &amp; Financial Control
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Every journal enforces Total Debits = Total Credits before powering Profit & Loss, Balance Sheet, and Cash Flow.
+                Track tasks, overdue collections, and compliance alongside a verified Trial Balance powering Profit &amp; Loss, Balance Sheet, and Cash Flow.
               </p>
             </div>
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <FolderSync className="w-4 h-4 text-[#f5a623]" />
-                Client-Owned Google Drive
+                Auto-Mapped File Manager
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Your MyBUK folder is created automatically when you sign up and expands as you create invoices, receipts, and reports.
+                Signing up with Gmail or Outlook automatically maps your Google Drive or OneDrive MyBUK folders directly into File Manager.
               </p>
             </div>
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <BrainCircuit className="w-4 h-4 text-[#f5a623]" />
-                Jasper AI & OCR
+                Jasper AI Business Manager
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Extract invoice details and draft balanced adjustments with clear Actual vs Estimate distinctions and user approval.
+                Draft tasks, client emails, and balanced journal adjustments from live business and cloud drive records with explicit user approval.
               </p>
             </div>
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <ShieldCheck className="w-4 h-4 text-[#f5a623]" />
-                PNG IRC & Multi-Business Ready
+                PNG IRC, IPA &amp; Multi-Entity
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Pre-configured PGK Chart of Accounts, 10% GST, Salary & Wages Tax (PAYE), Nasfund, and multi-entity RBAC.
+                Pre-configured PGK Chart of Accounts, 10% GST, PAYE payroll, Superannuation, statutory deadlines, and team RBAC.
               </p>
             </div>
           </div>
@@ -89,7 +91,7 @@ export function SignInScreen({
             <div className="space-y-1">
               <h2 className="font-display text-xl font-semibold text-white">Sign in to MyBUK</h2>
               <p className="text-sm text-gray-400">
-                Authenticate with Google to access your businesses and automatically initialize your MyBUK Google Drive workspace.
+                Sign up or log in with Gmail (Google) or Outlook (Microsoft) to access your businesses and automatically map your drive for File Management.
               </p>
             </div>
 
@@ -99,17 +101,35 @@ export function SignInScreen({
               </div>
             )}
 
-            <div className="pt-1">
+            <div className="pt-1 space-y-2.5">
               <GoogleSignInButton
-                onClick={onSignIn}
+                onClick={() => onSignIn('google')}
                 disabled={busy}
-                label={busy ? 'Signing in...' : 'Sign in with Google'}
+                label={busyProvider === 'google' ? 'Signing in with Google...' : 'Continue with Google (Gmail)'}
                 className="!w-full"
               />
+              <button
+                type="button"
+                onClick={() => onSignIn('microsoft')}
+                disabled={busy}
+                className="w-full h-10 px-3 rounded border border-gray-600 bg-[#1c1f24] hover:bg-[#23272e] hover:border-gray-500 text-sm font-medium text-gray-100 inline-flex items-center justify-center gap-2.5 transition disabled:opacity-50"
+              >
+                <svg viewBox="0 0 21 21" className="w-4 h-4 shrink-0" aria-hidden="true">
+                  <rect x="1" y="1" width="9" height="9" fill="#f25022" />
+                  <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
+                  <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
+                  <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
+                </svg>
+                <span>
+                  {busyProvider === 'microsoft'
+                    ? 'Signing in with Outlook...'
+                    : 'Continue with Outlook (Microsoft)'}
+                </span>
+              </button>
             </div>
 
             <div className="border-t border-gray-700 pt-4 text-xs text-gray-400 space-y-1">
-              <div>Least-privilege access: MyBUK only manages files it creates inside your MyBUK folder and sends invoices when you explicitly approve.</div>
+              <div>Your Google Drive or Microsoft OneDrive MyBUK workspace is mapped automatically for File Management on sign-in.</div>
             </div>
           </div>
         </div>

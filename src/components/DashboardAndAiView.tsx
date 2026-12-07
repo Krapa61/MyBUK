@@ -17,6 +17,10 @@ import {
   Search,
   Trash2,
   X,
+  FolderOpen,
+  ListChecks,
+  Mail,
+  Send,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -25,11 +29,24 @@ import {
   type FinancialStatementsReport,
   type Organization,
 } from '../services/mybukApi';
+import type {
+  BusinessManagerPulse,
+  TaskCategory,
+  TaskPriority,
+} from '../lib/businessManagerPure';
+import { getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
+import {
+  readMyBukAiDriveFolder,
+  sendWorkspaceEmail,
+  type DriveAiFolderReadResult,
+} from '../lib/workspaceClient';
 import { ClaudiaRingMark, ConfirmActionModal, StatusTag, formatMoney } from './Formatters';
+import { Modal } from './Modal';
 import { getIndustryProfiles } from '../lib/industryProfiles';
 
 export type NavSection =
   | 'dashboard'
+  | 'manager'
   | 'ai'
   | 'trial_balance'
   | 'journals'
@@ -55,6 +72,7 @@ export function DashboardView({
   apAgeing,
   journals,
   taxLive,
+  managerPulse,
   onNavigate,
 }: {
   org: Organization;
@@ -63,6 +81,7 @@ export function DashboardView({
   apAgeing: AgeingReport | null;
   journals: any[];
   taxLive: { gstOutputCents: number; gstInputCents: number; netGstEstimatedCents: number; payePayableCents: number } | null;
+  managerPulse?: BusinessManagerPulse | null;
   onNavigate: (tab: NavSection) => void;
 }) {
   const tb = statements?.trialBalance;
@@ -141,7 +160,7 @@ export function DashboardView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">Financial Overview</h1>
+          <h1 className="font-display text-2xl font-bold text-white">Executive Business Overview</h1>
           <p className="text-sm text-gray-400 mt-0.5">
             {org.name} · {org.country} · Currency {org.currency} · {org.accountingBasis.toUpperCase()} Basis
           </p>
@@ -163,13 +182,67 @@ export function DashboardView({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('journals')}
+            onClick={() => onNavigate('manager')}
             className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
           >
-            Post Journal
+            Business Manager
           </button>
         </div>
       </div>
+
+      {managerPulse && (
+        <div className="rounded-xl border border-gray-700 bg-[#2b2f36] p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+            <div>
+              <span className="text-gray-400">Priority Alerts: </span>
+              <span
+                className={`font-ledger font-semibold tabular-nums ${
+                  managerPulse.actionAlerts.some((a) => a.severity === 'urgent')
+                    ? 'text-red-400'
+                    : 'text-white'
+                }`}
+              >
+                {managerPulse.actionAlerts.length}
+              </span>
+            </div>
+            <div>
+              <span className="text-gray-400">Open Tasks: </span>
+              <span className="font-ledger font-semibold text-white tabular-nums">
+                {managerPulse.openTasksCount}
+              </span>
+              {managerPulse.overdueTasksCount > 0 && (
+                <span className="ml-1 text-red-400 font-ledger tabular-nums">
+                  ({managerPulse.overdueTasksCount} overdue)
+                </span>
+              )}
+            </div>
+            <div>
+              <span className="text-gray-400">Compliance Deadlines: </span>
+              <span className="font-ledger font-semibold text-white tabular-nums">
+                {managerPulse.openComplianceCount} active
+              </span>
+              {managerPulse.overdueComplianceCount > 0 && (
+                <span className="ml-1 text-red-400 font-ledger tabular-nums">
+                  ({managerPulse.overdueComplianceCount} overdue)
+                </span>
+              )}
+            </div>
+            <div>
+              <span className="text-gray-400">Team: </span>
+              <span className="font-ledger font-semibold text-white tabular-nums">
+                {managerPulse.activeEmployeesCount} staff
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('manager')}
+            className="text-xs font-semibold text-[#f5a623] hover:text-[#ffb84d] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            Open Business Manager <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Trial Balance Integrity Gate Banner */}
       <div
@@ -519,6 +592,8 @@ export function AiAccountantView({
   startWithNewChat,
   layout,
   onClose,
+  driveConnected,
+  onConnectDrive,
 }: {
   org: Organization;
   onJournalPosted: () => void;
@@ -526,6 +601,8 @@ export function AiAccountantView({
   startWithNewChat: boolean;
   layout: 'page' | 'popup';
   onClose?: () => void;
+  driveConnected?: boolean;
+  onConnectDrive?: () => void;
 }) {
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
@@ -535,6 +612,20 @@ export function AiAccountantView({
   const [error, setError] = useState('');
   const [pendingDraft, setPendingDraft] = useState<any | null>(null);
   const [postingDraft, setPostingDraft] = useState(false);
+  const [pendingDraftTask, setPendingDraftTask] = useState<any | null>(null);
+  const [savingDraftTask, setSavingDraftTask] = useState(false);
+  const [savedTaskKeys, setSavedTaskKeys] = useState<Record<string, boolean>>({});
+  const [pendingDraftEmail, setPendingDraftEmail] = useState<{
+    toEmail: string;
+    recipientName?: string;
+    subject: string;
+    bodyText: string;
+    key: string;
+  } | null>(null);
+  const [sendingDraftEmail, setSendingDraftEmail] = useState(false);
+  const [sentEmailKeys, setSentEmailKeys] = useState<Record<string, boolean>>({});
+  const [copiedEmailIdx, setCopiedEmailIdx] = useState<number | null>(null);
+  const [actionNotice, setActionNotice] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(layout === 'page');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [conversationSearch, setConversationSearch] = useState('');
@@ -543,11 +634,33 @@ export function AiAccountantView({
   const [savingRename, setSavingRename] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [deletingConversation, setDeletingConversation] = useState(false);
+  const [driveAiSnapshot, setDriveAiSnapshot] = useState<DriveAiFolderReadResult | null>(null);
+  const [syncingDriveAi, setSyncingDriveAi] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const contextualPageLabel = screenContext.viewLabel
     || screenContext.moduleLabel.replace(/\s+Control$/i, '');
+
+  const syncMyBukAiDrive = async (): Promise<DriveAiFolderReadResult | null> => {
+    const token = getWorkspaceAccessToken();
+    if (!token) return null;
+    setSyncingDriveAi(true);
+    try {
+      const snap = await readMyBukAiDriveFolder({
+        accessToken: token,
+        existingAiFolderId: org.driveAiFolderId || undefined,
+        existingRootId: org.driveRootFolderId || undefined,
+        maxFiles: 12,
+      });
+      setDriveAiSnapshot(snap);
+      return snap;
+    } catch {
+      return null;
+    } finally {
+      setSyncingDriveAi(false);
+    }
+  };
 
   const loadConversations = async (selectLatest = true) => {
     try {
@@ -567,7 +680,12 @@ export function AiAccountantView({
     setQuestion('');
     setError('');
     void loadConversations(!startWithNewChat);
-  }, [org.id, startWithNewChat]);
+    if (getWorkspaceAccessToken()) {
+      void syncMyBukAiDrive();
+    } else {
+      setDriveAiSnapshot(null);
+    }
+  }, [org.id, startWithNewChat, driveConnected]);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
@@ -596,10 +714,15 @@ export function AiAccountantView({
       textareaRef.current.style.height = 'auto';
     }
     try {
+      let freshDriveContext = driveAiSnapshot;
+      if (getWorkspaceAccessToken()) {
+        freshDriveContext = (await syncMyBukAiDrive()) || driveAiSnapshot;
+      }
       const res = await mybukApi.sendAiChat(org.id, {
         question: q,
         conversationId: activeConvId,
         screenContext,
+        driveAiContext: freshDriveContext,
       });
       setOptimisticUserMsg(null);
       setActiveConvId(res.conversation.id);
@@ -718,6 +841,7 @@ export function AiAccountantView({
     if (!pendingDraft) return;
     setPostingDraft(true);
     setError('');
+    setActionNotice('');
     try {
       await mybukApi.createJournal(org.id, {
         entryDate: pendingDraft.entryDate || new Date().toISOString().slice(0, 10),
@@ -733,11 +857,110 @@ export function AiAccountantView({
         })),
       });
       setPendingDraft(null);
+      setActionNotice('Draft journal approved and posted to the General Ledger.');
       onJournalPosted();
     } catch (err: any) {
       setError(err?.message || 'Could not post draft journal.');
     } finally {
       setPostingDraft(false);
+    }
+  };
+
+  const handleSaveDraftTask = async () => {
+    if (!pendingDraftTask) return;
+    setSavingDraftTask(true);
+    setError('');
+    setActionNotice('');
+    try {
+      const validCategories: TaskCategory[] = [
+        'operations',
+        'finance',
+        'compliance',
+        'people',
+        'sales',
+        'property',
+      ];
+      const validPriorities: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
+      const category = validCategories.includes(pendingDraftTask.category)
+        ? (pendingDraftTask.category as TaskCategory)
+        : 'operations';
+      const priority = validPriorities.includes(pendingDraftTask.priority)
+        ? (pendingDraftTask.priority as TaskPriority)
+        : 'medium';
+
+      await mybukApi.createBusinessTask(org.id, {
+        title: String(pendingDraftTask.title || 'Follow-up Action').trim(),
+        category,
+        priority,
+        dueDate: String(pendingDraftTask.dueDate || '').trim(),
+        assignedToName: String(pendingDraftTask.assignedToName || '').trim(),
+        linkedModule: String(pendingDraftTask.linkedModule || '').trim(),
+        notes: String(pendingDraftTask.notes || '').trim(),
+      });
+      if (pendingDraftTask.__key) {
+        setSavedTaskKeys((prev) => ({ ...prev, [pendingDraftTask.__key]: true }));
+      }
+      setActionNotice(`Added task "${String(pendingDraftTask.title || 'Task')}" to Business Manager.`);
+      setPendingDraftTask(null);
+      onJournalPosted();
+    } catch (err: any) {
+      setError(err?.message || 'Could not save task to Business Manager.');
+    } finally {
+      setSavingDraftTask(false);
+    }
+  };
+
+  const handleCopyEmail = async (emailDraft: any, idx: number) => {
+    try {
+      const text = [
+        emailDraft.toEmail ? `To: ${emailDraft.toEmail}` : '',
+        `Subject: ${emailDraft.subject || ''}`,
+        '',
+        emailDraft.bodyText || '',
+      ]
+        .filter((line, i) => i > 0 || Boolean(line))
+        .join('\n');
+      await navigator.clipboard.writeText(text);
+      setCopiedEmailIdx(idx);
+      setTimeout(() => setCopiedEmailIdx((prev) => (prev === idx ? null : prev)), 2000);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const handleSendDraftEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingDraftEmail) return;
+    const toEmail = pendingDraftEmail.toEmail.trim();
+    const subject = pendingDraftEmail.subject.trim();
+    const bodyText = pendingDraftEmail.bodyText.trim();
+    if (!toEmail || !subject || !bodyText) {
+      setError('Recipient email, subject, and message body are required.');
+      return;
+    }
+    const token = getWorkspaceAccessToken();
+    const providerLabel = getWorkspaceProvider() === 'microsoft' ? 'Outlook' : 'Gmail';
+    if (!token) {
+      setError(`Verify your ${providerLabel} mail session before sending email from Jasper.`);
+      return;
+    }
+    setSendingDraftEmail(true);
+    setError('');
+    setActionNotice('');
+    try {
+      await sendWorkspaceEmail({
+        accessToken: token,
+        toEmail,
+        subject,
+        bodyText,
+      });
+      setSentEmailKeys((prev) => ({ ...prev, [pendingDraftEmail.key]: true }));
+      setActionNotice(`Email sent to ${toEmail} via ${providerLabel}.`);
+      setPendingDraftEmail(null);
+    } catch (err: any) {
+      setError(err?.message || `Could not send email via ${providerLabel}.`);
+    } finally {
+      setSendingDraftEmail(false);
     }
   };
 
@@ -937,8 +1160,8 @@ export function AiAccountantView({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col bg-[#191b1f]">
-        {(!sidebarOpen || activeConv) && (
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-gray-700/70 bg-[#1e2126] px-2">
+        {(!sidebarOpen || activeConv || layout === 'page') && (
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-gray-700/70 bg-[#1e2126] px-2.5">
             {!sidebarOpen ? (
               <div className="flex items-center gap-2">
                 <button
@@ -955,7 +1178,21 @@ export function AiAccountantView({
                 )}
               </div>
             ) : (
-              <div />
+              <div className="flex items-center gap-2">
+                {driveAiSnapshot ? (
+                  <a
+                    href={driveAiSnapshot.aiFolderUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#252930] px-2.5 py-1 text-[11px] text-gray-300 transition hover:border-[#f5a623]/50 hover:text-white"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-[#f5a623]" />
+                    <span>MyBUK AI ({driveAiSnapshot.files.length})</span>
+                  </a>
+                ) : syncingDriveAi ? (
+                  <span className="text-[11px] text-gray-400">Syncing MyBUK AI...</span>
+                ) : null}
+              </div>
             )}
             <div className="flex items-center gap-1">
               {activeConv && (
@@ -1007,8 +1244,8 @@ export function AiAccountantView({
               <div className="flex min-h-full flex-col items-center justify-center px-4 pb-8 text-center">
                 <ClaudiaRingMark size={layout === 'popup' ? 28 : 40} />
                 <h2 className="mt-3 text-sm font-medium text-gray-200">
-                  {layout === 'popup'
-                    ? `Hey! I'm Jasper, your Business Admin. What can I do for you today?`
+                  {conversations.length === 0 || layout === 'popup'
+                    ? `Hey! I'm Jasper, your Business Manager. What can I do for you today?`
                     : 'Hey! What can I do for you today?'}
                 </h2>
               </div>
@@ -1028,9 +1265,10 @@ export function AiAccountantView({
                       <ClaudiaRingMark size={28} />
                     </div>
                     <div className="min-w-0 flex-1 rounded-2xl border border-gray-700/70 bg-[#22252a] p-4 sm:p-5">
-                      {m.draftAction?.classificationTag && (
+                      {m.draftAction?.classificationTag &&
+                        m.draftAction.classificationTag !== 'Conversational' && (
                         <div className="mb-3">
-                          <span className="rounded-full border border-[#f5a623]/20 bg-[#f5a623]/10 px-2 py-0.5 text-[10px] text-[#ffd18a]">
+                          <span className="rounded border border-[#f5a623]/20 bg-[#f5a623]/10 px-2 py-0.5 text-[10px] font-medium text-[#ffd18a]">
                             Figures: {m.draftAction.classificationTag}
                           </span>
                         </div>
@@ -1039,7 +1277,7 @@ export function AiAccountantView({
                       <FormattedAssistantMessage content={m.content} />
 
                       {m.draftAction?.lines?.length > 0 && (
-                        <div className="border border-amber-700/60 bg-[#22252a] rounded-xl p-4 space-y-3 text-xs">
+                        <div className="mt-4 border border-amber-700/60 bg-[#1b1e23] rounded-xl p-4 space-y-3 text-xs">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-white">
                               Draft Journal Proposal · {m.draftAction.entryDate}
@@ -1085,6 +1323,154 @@ export function AiAccountantView({
                         </div>
                       )}
 
+                      {m.draftAction?.draftTask?.title && (() => {
+                        const taskKey = `${activeConvId ?? 'new'}:${idx}:${m.draftAction.draftTask.title}`;
+                        const alreadySaved = Boolean(savedTaskKeys[taskKey]);
+                        return (
+                          <div className="mt-4 border border-amber-700/60 bg-[#1b1e23] rounded-xl p-4 space-y-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                                <ListChecks className="w-3.5 h-3.5 text-[#f5a623]" />
+                                Draft Action Task Proposal
+                              </span>
+                              <span className="text-[11px] font-medium text-[#f5a623]">
+                                {alreadySaved ? 'Added to Tasks' : 'Awaiting Approval'}
+                              </span>
+                            </div>
+                            <div className="text-sm font-semibold text-white">
+                              {m.draftAction.draftTask.title}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-400">
+                              <span>
+                                Area:{' '}
+                                <span className="capitalize text-gray-200">
+                                  {m.draftAction.draftTask.category || 'operations'}
+                                </span>
+                              </span>
+                              <span>
+                                Priority:{' '}
+                                <span className="capitalize text-gray-200">
+                                  {m.draftAction.draftTask.priority || 'medium'}
+                                </span>
+                              </span>
+                              {m.draftAction.draftTask.dueDate && (
+                                <span>
+                                  Due:{' '}
+                                  <span className="font-ledger tabular-nums text-gray-200">
+                                    {m.draftAction.draftTask.dueDate}
+                                  </span>
+                                </span>
+                              )}
+                              {m.draftAction.draftTask.assignedToName && (
+                                <span>
+                                  Owner:{' '}
+                                  <span className="text-gray-200">
+                                    {m.draftAction.draftTask.assignedToName}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                            {m.draftAction.draftTask.notes && (
+                              <p className="text-gray-300 leading-relaxed">
+                                {m.draftAction.draftTask.notes}
+                              </p>
+                            )}
+                            <div className="flex justify-end pt-1">
+                              <button
+                                type="button"
+                                disabled={alreadySaved}
+                                onClick={() =>
+                                  setPendingDraftTask({ ...m.draftAction.draftTask, __key: taskKey })
+                                }
+                                className="px-3.5 py-2 bg-[#f5a623] hover:bg-[#e0951f] disabled:bg-emerald-950/60 disabled:text-emerald-300 disabled:border disabled:border-emerald-800/80 text-gray-950 font-bold rounded-lg whitespace-nowrap transition"
+                              >
+                                {alreadySaved ? 'Added to Business Manager' : 'Approve & Add Task'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {m.draftAction?.draftEmail &&
+                        (m.draftAction.draftEmail.subject || m.draftAction.draftEmail.bodyText) && (() => {
+                          const emailKey = `${activeConvId ?? 'new'}:${idx}:${m.draftAction.draftEmail.subject || 'email'}`;
+                          const alreadySent = Boolean(sentEmailKeys[emailKey]);
+                          const draftEmail = m.draftAction.draftEmail;
+                          return (
+                            <div className="mt-4 border border-amber-700/60 bg-[#1b1e23] rounded-xl p-4 space-y-2.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                                  <Mail className="w-3.5 h-3.5 text-[#f5a623]" />
+                                  Draft Email Proposal
+                                </span>
+                                <span className="text-[11px] font-medium text-[#f5a623]">
+                                  {alreadySent ? 'Sent by Email' : 'Requires Confirmation'}
+                                </span>
+                              </div>
+                              <div className="space-y-1 text-[11px] text-gray-400">
+                                {(draftEmail.recipientName || draftEmail.toEmail) && (
+                                  <div>
+                                    To:{' '}
+                                    <span className="text-gray-200">
+                                      {[draftEmail.recipientName, draftEmail.toEmail]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </span>
+                                  </div>
+                                )}
+                                {draftEmail.subject && (
+                                  <div>
+                                    Subject:{' '}
+                                    <span className="font-semibold text-white">
+                                      {draftEmail.subject}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                              {draftEmail.bodyText && (
+                                <pre className="whitespace-pre-wrap font-sans text-xs text-gray-300 leading-relaxed bg-[#14161a] border border-gray-800 rounded-lg p-3 max-h-48 overflow-y-auto">
+                                  {draftEmail.bodyText}
+                                </pre>
+                              )}
+                              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyEmail(draftEmail, idx)}
+                                  className="px-3 py-2 border border-gray-700 bg-[#252930] hover:bg-[#2d323b] text-gray-200 font-semibold rounded-lg whitespace-nowrap transition inline-flex items-center gap-1.5"
+                                >
+                                  {copiedEmailIdx === idx ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3.5 h-3.5" />
+                                      Copy Email
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingDraftEmail({
+                                      toEmail: String(draftEmail.toEmail || ''),
+                                      recipientName: String(draftEmail.recipientName || ''),
+                                      subject: String(draftEmail.subject || ''),
+                                      bodyText: String(draftEmail.bodyText || ''),
+                                      key: emailKey,
+                                    })
+                                  }
+                                  className="px-3.5 py-2 bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 font-bold rounded-lg whitespace-nowrap transition inline-flex items-center gap-1.5"
+                                >
+                                  <Send className="w-3.5 h-3.5" />
+                                  {alreadySent ? 'Send Again' : 'Review & Send Email'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
                       <div className="mt-4 flex items-center gap-3 border-t border-gray-700/60 pt-3">
                         <button
                           type="button"
@@ -1123,13 +1509,15 @@ export function AiAccountantView({
                 <div className="mt-1 shrink-0">
                   <ClaudiaRingMark size={28} />
                 </div>
-                <div className="flex items-center gap-2 rounded-2xl border border-gray-700/70 bg-[#22252a] px-4 py-3 text-xs text-gray-400">
-                  <span className="inline-flex gap-1">
+                <div
+                  aria-label="Jasper is responding"
+                  className="flex items-center rounded-2xl border border-gray-700/70 bg-[#22252a] px-4 py-3.5"
+                >
+                  <span className="inline-flex gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-[#f5a623] animate-pulse" />
                     <span className="w-1.5 h-1.5 rounded-full bg-[#f5a623] animate-pulse [animation-delay:150ms]" />
                     <span className="w-1.5 h-1.5 rounded-full bg-[#f5a623] animate-pulse [animation-delay:300ms]" />
                   </span>
-                  <span>Reviewing your accounting context...</span>
                 </div>
               </div>
             )}
@@ -1140,6 +1528,20 @@ export function AiAccountantView({
 
         <div className="border-t border-gray-700/60 bg-[#1e2126] px-4 pb-4 pt-3 sm:px-7">
           <div className="mx-auto max-w-4xl space-y-2">
+            {actionNotice && (
+              <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-200 text-xs rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <span>{actionNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setActionNotice('')}
+                  className="text-emerald-300 hover:text-white shrink-0"
+                  aria-label="Dismiss confirmation"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {error && (
               <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3">
                 <span>{error}</span>
@@ -1174,7 +1576,7 @@ export function AiAccountantView({
                   }
                 }}
                 placeholder="Ask a question..."
-                aria-label="Message Jasper, MyBUK's Business Admin"
+                aria-label="Message Jasper, MyBUK's Business Manager"
                 className="max-h-[180px] w-full resize-none bg-transparent text-sm leading-relaxed text-gray-100 placeholder-gray-400 focus:outline-none"
               />
               <div className="flex items-center justify-between gap-3 border-t border-gray-700/50 pt-2">
@@ -1183,7 +1585,7 @@ export function AiAccountantView({
                   <span className="hidden sm:inline">
                     <span className="mx-1 text-gray-700">·</span> Shift+Enter for a new line
                   </span>
-                  <span className="hidden sm:inline"> <span className="mx-1 text-gray-700">·</span> Draft entries require approval</span>
+                  <span className="hidden sm:inline"> <span className="mx-1 text-gray-700">·</span> Proposed actions require approval</span>
                 </span>
                 <button
                   type="submit"
@@ -1223,6 +1625,125 @@ export function AiAccountantView({
           )
         }
       />
+      <ConfirmActionModal
+        isOpen={Boolean(pendingDraftTask)}
+        onClose={() => setPendingDraftTask(null)}
+        onConfirm={handleSaveDraftTask}
+        busy={savingDraftTask}
+        title="Add Proposed Task to Business Manager"
+        description="Confirm saving this task to your Business Manager action queue."
+        confirmLabel="Approve & Add Task"
+        busyLabel="Saving..."
+        details={
+          pendingDraftTask && (
+            <div className="space-y-1">
+              <div>
+                <strong>Title:</strong> {pendingDraftTask.title}
+              </div>
+              <div>
+                <strong>Area:</strong> {pendingDraftTask.category || 'operations'} ·{' '}
+                <strong>Priority:</strong> {pendingDraftTask.priority || 'medium'}
+              </div>
+              {pendingDraftTask.dueDate && (
+                <div>
+                  <strong>Due Date:</strong> {pendingDraftTask.dueDate}
+                </div>
+              )}
+              {pendingDraftTask.assignedToName && (
+                <div>
+                  <strong>Owner:</strong> {pendingDraftTask.assignedToName}
+                </div>
+              )}
+            </div>
+          )
+        }
+      />
+      <Modal
+        isOpen={Boolean(pendingDraftEmail)}
+        onClose={() => {
+          if (!sendingDraftEmail) setPendingDraftEmail(null);
+        }}
+        title="Review & Send Email"
+        size="lg"
+      >
+        {pendingDraftEmail && (
+          <form onSubmit={handleSendDraftEmail} className="space-y-4 text-xs">
+            {!getWorkspaceAccessToken() && (
+              <div className="bg-amber-950/60 border border-amber-800/80 text-amber-200 rounded-xl p-3 flex items-center justify-between gap-3">
+                <span>
+                  Verify your mail session so MyBUK can send this email from your account.
+                </span>
+                {onConnectDrive && (
+                  <button
+                    type="button"
+                    onClick={onConnectDrive}
+                    className="px-3 py-1.5 bg-[#f5a623] hover:bg-[#ffb638] text-gray-950 font-bold rounded-lg shrink-0 transition"
+                  >
+                    Verify Session
+                  </button>
+                )}
+              </div>
+            )}
+            <div>
+              <label className="block text-gray-300 font-medium mb-1">
+                Recipient Email (To)
+              </label>
+              <input
+                type="email"
+                required
+                value={pendingDraftEmail.toEmail}
+                onChange={(e) =>
+                  setPendingDraftEmail({ ...pendingDraftEmail, toEmail: e.target.value })
+                }
+                placeholder="client@company.com"
+                className="w-full rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-sm text-white outline-none focus:border-[#f5a623]"
+              />
+            </div>
+            <div>
+              <label className="block text-gray-300 font-medium mb-1">Subject</label>
+              <input
+                type="text"
+                required
+                value={pendingDraftEmail.subject}
+                onChange={(e) =>
+                  setPendingDraftEmail({ ...pendingDraftEmail, subject: e.target.value })
+                }
+                className="w-full rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-sm text-white outline-none focus:border-[#f5a623]"
+              />
+            </div>
+            <div>
+              <label className="block text-gray-300 font-medium mb-1">Message Body</label>
+              <textarea
+                rows={8}
+                required
+                value={pendingDraftEmail.bodyText}
+                onChange={(e) =>
+                  setPendingDraftEmail({ ...pendingDraftEmail, bodyText: e.target.value })
+                }
+                className="w-full rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-sm text-white outline-none focus:border-[#f5a623] leading-relaxed"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+              <button
+                type="button"
+                disabled={sendingDraftEmail}
+                onClick={() => setPendingDraftEmail(null)}
+                className="px-3.5 py-2 rounded-lg border border-gray-700 text-gray-300 hover:bg-[#343942] transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={sendingDraftEmail || !getWorkspaceAccessToken()}
+                className="px-4 py-2 rounded-lg bg-[#f5a623] hover:bg-[#e0951f] disabled:opacity-40 text-gray-950 font-bold transition inline-flex items-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {sendingDraftEmail ? 'Sending...' : 'Confirm & Send Email'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
       <ConfirmActionModal
         isOpen={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}

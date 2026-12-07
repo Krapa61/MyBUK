@@ -23,16 +23,21 @@ import {
   RefreshCw,
   PanelLeftClose,
   PanelLeftOpen,
+  Briefcase,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import {
   getWorkspaceAccessToken,
+  getWorkspaceProvider,
   initFirebaseAuth,
-  signInWithGoogle,
+  signInWithWorkspaceProvider,
   signOutMyBuk,
+  type WorkspaceProvider,
 } from './lib/firebase';
 import {
+  autoMapClientDriveWorkspace,
   clearDriveFolderCache,
-  ensureMyBukRootFolder,
   syncDriveIndustryStructure,
 } from './lib/workspaceClient';
 import { getIndustryProfiles } from './lib/industryProfiles';
@@ -45,10 +50,14 @@ import {
   type MyBukUser,
   type Organization,
   type SubscriptionPlan,
+  type BusinessTask,
+  type ComplianceItem,
 } from './services/mybukApi';
+import { computeBusinessManagerPulse } from './lib/businessManagerPure';
 import { ClaudiaRingMark } from './components/Formatters';
 import { SignInScreen, BusinessOnboardingForm } from './components/OnboardingAuthScreen';
 import { DashboardView, AiAccountantView, type NavSection } from './components/DashboardAndAiView';
+import { BusinessManagerView } from './components/BusinessManagerView';
 import {
   AccountDrillDownModal,
   TrialBalanceView,
@@ -80,46 +89,52 @@ const NAV_GROUPS: Array<{
   items: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }>;
 }> = [
   {
-    heading: 'Overview & AI',
+    heading: 'Workspace',
     items: [
-      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'dashboard', label: 'Business Overview', icon: LayoutDashboard },
+      { id: 'manager', label: 'Business Manager', icon: Briefcase },
+      { id: 'documents', label: 'File Manager', icon: FolderSync },
       { id: 'ai', label: 'Jasper AI', icon: BrainCircuit },
     ],
   },
   {
-    heading: 'Core Accounting',
+    heading: 'Sales & Operations',
     items: [
-      { id: 'trial_balance', label: 'Trial Balance Control', icon: Scale },
-      { id: 'journals', label: 'General Ledger & Journals', icon: BookOpen },
-      { id: 'coa', label: 'Chart of Accounts', icon: ListTree },
-      { id: 'banking', label: 'Banking & Reconcile', icon: Landmark },
+      { id: 'contacts', label: 'Clients & Vendors', icon: Users },
+      { id: 'sales', label: 'Quotes & Billing', icon: FileText },
+      { id: 'purchases', label: 'Purchasing & Expenses', icon: Receipt },
+      { id: 'inventory', label: 'Inventory & Stock', icon: Package },
     ],
   },
   {
-    heading: 'Operations',
+    heading: 'Team & Planning',
     items: [
-      { id: 'sales', label: 'Sales & Invoicing', icon: FileText },
-      { id: 'purchases', label: 'Purchases & Expenses', icon: Receipt },
-      { id: 'contacts', label: 'Customers & Suppliers', icon: Users },
-      { id: 'payroll', label: 'Payroll (PNG)', icon: Wallet },
+      { id: 'payroll', label: 'Team & Payroll', icon: Wallet },
+      { id: 'budgets', label: 'Plans & Budgets', icon: TrendingUp },
+      { id: 'reports', label: 'Business Reports', icon: BarChart3 },
+      { id: 'taxation', label: 'Compliance & Tax', icon: Percent },
     ],
   },
   {
-    heading: 'Assets, Inventory & Tax',
+    heading: 'Cash & Property',
     items: [
-      { id: 'assets', label: 'Fixed Assets', icon: HardDrive },
-      { id: 'liabilities', label: 'Liabilities & Loans', icon: CreditCard },
-      { id: 'inventory', label: 'Inventory', icon: Package },
-      { id: 'taxation', label: 'Taxation (IRC)', icon: Percent },
+      { id: 'banking', label: 'Bank & Cash', icon: Landmark },
+      { id: 'assets', label: 'Property & Equipment', icon: HardDrive },
+      { id: 'liabilities', label: 'Loans & Credit', icon: CreditCard },
     ],
   },
   {
-    heading: 'Reporting & Vault',
+    heading: 'Accounting Books',
     items: [
-      { id: 'reports', label: 'Financial Statements', icon: BarChart3 },
-      { id: 'budgets', label: 'Budgets & Forecast', icon: TrendingUp },
-      { id: 'documents', label: 'Google Drive Vault', icon: FolderSync },
-      { id: 'settings', label: 'Settings & Audit', icon: Settings },
+      { id: 'trial_balance', label: 'Trial Balance', icon: Scale },
+      { id: 'journals', label: 'General Ledger', icon: BookOpen },
+      { id: 'coa', label: 'Account Categories', icon: ListTree },
+    ],
+  },
+  {
+    heading: 'Administration',
+    items: [
+      { id: 'settings', label: 'Company & Team', icon: Settings },
     ],
   },
 ];
@@ -138,8 +153,9 @@ export default function App() {
   const [signedInUid, setSignedInUid] = useState<string | null>(null);
   const [driveConnected, setDriveConnected] = useState(false);
   const [autoDriveRootId, setAutoDriveRootId] = useState('');
+  const [autoDriveAiId, setAutoDriveAiId] = useState('');
   const [autoDriveEmail, setAutoDriveEmail] = useState('');
-  const [signInBusy, setSignInBusy] = useState(false);
+  const [signInBusyProvider, setSignInBusyProvider] = useState<WorkspaceProvider | null>(null);
   const [authError, setAuthError] = useState('');
 
   const [dbUser, setDbUser] = useState<MyBukUser | null>(null);
@@ -154,6 +170,12 @@ export default function App() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopMenuCollapsed, setDesktopMenuCollapsed] = useState(false);
+  const [collapsedNavGroups, setCollapsedNavGroups] = useState<Record<string, boolean>>(() => {
+    const initialNav = getInitialNav();
+    const isAccountingNav =
+      initialNav === 'trial_balance' || initialNav === 'journals' || initialNav === 'coa';
+    return { 'Accounting Books': !isAccountingNav };
+  });
   const [startDate, setStartDate] = useState(`${currentYear}-01-01`);
   const [endDate, setEndDate] = useState(`${currentYear}-12-31`);
   const [reportTab, setReportTab] = useState<FinancialReportTab>('pnl');
@@ -183,6 +205,9 @@ export default function App() {
   const [taxFilings, setTaxFilings] = useState<any[]>([]);
   const [taxLive, setTaxLive] = useState<any | null>(null);
   const [documents, setDocuments] = useState<any[]>([]);
+  const [businessTasks, setBusinessTasks] = useState<BusinessTask[]>([]);
+  const [complianceItems, setComplianceItems] = useState<ComplianceItem[]>([]);
+  const [budgets, setBudgets] = useState<any[]>([]);
 
   const orgList = Array.isArray(organizations) ? organizations : [];
   const activeOrg = orgList.find((o) => o.id === activeOrgId) || orgList[0] || null;
@@ -293,6 +318,9 @@ export default function App() {
         invenRes,
         taxRes,
         docRes,
+        taskRes,
+        compRes,
+        budRes,
       ] = await Promise.all([
         mybukApi.getAccounts(orgId),
         mybukApi.getStatements(orgId, sDate, eDate),
@@ -307,6 +335,9 @@ export default function App() {
         mybukApi.getInventory(orgId),
         mybukApi.getTaxation(orgId),
         mybukApi.getDocuments(orgId),
+        mybukApi.getBusinessTasks(orgId).catch(() => ({ tasks: [] as BusinessTask[] })),
+        mybukApi.getComplianceItems(orgId).catch(() => ({ items: [] as ComplianceItem[] })),
+        mybukApi.getBudgets(orgId, currentYear).catch(() => ({ budgets: [] as any[] })),
       ]);
 
       setAccounts(Array.isArray(coaRes?.accounts) ? coaRes.accounts : []);
@@ -329,6 +360,9 @@ export default function App() {
       setTaxFilings(Array.isArray(taxRes?.filings) ? taxRes.filings : []);
       setTaxLive(taxRes?.liveEstimates || null);
       setDocuments(Array.isArray(docRes?.documents) ? docRes.documents : []);
+      setBusinessTasks(Array.isArray(taskRes?.tasks) ? taskRes.tasks : []);
+      setComplianceItems(Array.isArray(compRes?.items) ? compRes.items : []);
+      setBudgets(Array.isArray(budRes?.budgets) ? budRes.budgets : []);
     } catch (err: any) {
       setWorkspaceError(err?.message || 'Failed to load financial workspace.');
     } finally {
@@ -345,41 +379,53 @@ export default function App() {
   useEffect(() => {
     if (!activeOrg?.id) return;
     const token = getWorkspaceAccessToken();
-    if (!token && !autoDriveRootId) return;
+    if (!token && !autoDriveRootId && !autoDriveAiId) return;
 
     if (token) {
-      void syncDriveIndustryStructure({
+      const provider = getWorkspaceProvider();
+      void autoMapClientDriveWorkspace({
+        accessToken: token,
+        provider,
         org: activeOrg,
-        folderNames: [...new Set(
-          getIndustryProfiles(activeOrg.industries, activeOrg.industry)
-            .flatMap((profile) => profile.driveFolders)
-        )],
+        userEmail: dbUser?.email || autoDriveEmail || undefined,
         existingRootId: autoDriveRootId || undefined,
-        onRootSynced: (rootFolderId, updatedOrg) => {
-          setAutoDriveRootId(rootFolderId);
-          if (updatedOrg) {
-            handleOrgUpdated(updatedOrg);
-          } else if (!activeOrg.driveRootFolderId && rootFolderId) {
-            void mybukApi
-              .updateOrgSettings(activeOrg.id, {
-                driveRootFolderId: rootFolderId,
-                ...(autoDriveEmail ? { driveConnectedEmail: autoDriveEmail } : {}),
-              })
-              .then((r) => handleOrgUpdated({ ...activeOrg, ...r.organization }))
-              .catch(() => {});
+        existingAiFolderId: autoDriveAiId || undefined,
+      })
+        .then((mapped) => {
+          setAutoDriveRootId(mapped.rootFolderId);
+          setAutoDriveAiId(mapped.aiFolderId);
+          if (mapped.updatedOrg) {
+            handleOrgUpdated(mapped.updatedOrg);
           }
-        },
-      });
-    } else if (!activeOrg.driveRootFolderId && autoDriveRootId) {
+        })
+        .catch(() => {
+          void syncDriveIndustryStructure({
+            org: activeOrg,
+            folderNames: [...new Set(
+              getIndustryProfiles(activeOrg.industries, activeOrg.industry)
+                .flatMap((profile) => profile.driveFolders)
+            )],
+            existingRootId: autoDriveRootId || undefined,
+            onRootSynced: (rootFolderId, updatedOrg) => {
+              setAutoDriveRootId(rootFolderId);
+              if (updatedOrg) handleOrgUpdated(updatedOrg);
+            },
+          });
+        });
+    } else if (
+      (!activeOrg.driveRootFolderId && autoDriveRootId) ||
+      (!activeOrg.driveAiFolderId && autoDriveAiId)
+    ) {
       void mybukApi
         .updateOrgSettings(activeOrg.id, {
-          driveRootFolderId: autoDriveRootId,
+          ...(autoDriveRootId && !activeOrg.driveRootFolderId ? { driveRootFolderId: autoDriveRootId } : {}),
+          ...(autoDriveAiId && !activeOrg.driveAiFolderId ? { driveAiFolderId: autoDriveAiId } : {}),
           ...(autoDriveEmail ? { driveConnectedEmail: autoDriveEmail } : {}),
         })
         .then((r) => handleOrgUpdated({ ...activeOrg, ...r.organization }))
         .catch(() => {});
     }
-  }, [activeOrg?.id, activeOrg?.name, activeOrg?.industry, activeOrg?.industries, activeOrg?.driveRootFolderId, driveConnected, autoDriveRootId]);
+  }, [activeOrg?.id, activeOrg?.name, activeOrg?.industry, activeOrg?.industries, activeOrg?.driveRootFolderId, activeOrg?.driveAiFolderId, driveConnected, autoDriveRootId, autoDriveAiId]);
 
   const loadCurrentUser = async () => {
     setAuthError('');
@@ -398,39 +444,46 @@ export default function App() {
     }
   };
 
-  const handleGoogleSignIn = async (forceConsent = false) => {
-    setSignInBusy(true);
+  const handleWorkspaceSignIn = async (
+    provider: WorkspaceProvider = getWorkspaceProvider(),
+    forceConsent = false
+  ) => {
+    setSignInBusyProvider(provider);
     setAuthError('');
     try {
-      const res = await signInWithGoogle(forceConsent);
+      const res = await signInWithWorkspaceProvider(provider, forceConsent);
       if (!res) return;
       setDriveConnected(Boolean(res.workspaceAccessToken));
       if (res.workspaceAccessToken) {
         try {
-          const root = await ensureMyBukRootFolder(
-            res.workspaceAccessToken,
-            activeOrg?.driveRootFolderId || autoDriveRootId || undefined
-          );
-          setAutoDriveRootId(root.rootFolderId);
+          const mapped = await autoMapClientDriveWorkspace({
+            accessToken: res.workspaceAccessToken,
+            provider: res.provider,
+            org: activeOrg,
+            userEmail: res.user.email || undefined,
+            existingRootId: activeOrg?.driveRootFolderId || autoDriveRootId || undefined,
+            existingAiFolderId: activeOrg?.driveAiFolderId || autoDriveAiId || undefined,
+          });
+          setAutoDriveRootId(mapped.rootFolderId);
+          setAutoDriveAiId(mapped.aiFolderId);
           setAutoDriveEmail(res.user.email || '');
-          if (activeOrg?.id && !activeOrg.driveRootFolderId && root.rootFolderId) {
-            mybukApi
-              .updateOrgSettings(activeOrg.id, {
-                driveRootFolderId: root.rootFolderId,
-                ...(res.user.email ? { driveConnectedEmail: res.user.email } : {}),
-              })
-              .then((r) => handleOrgUpdated({ ...activeOrg, ...r.organization }))
-              .catch(() => {});
+          if (mapped.updatedOrg) {
+            handleOrgUpdated(mapped.updatedOrg);
           }
         } catch {
-          // Non-blocking: Drive authorization can also be re-synced inside the vault
+          // Non-blocking: Drive mapping can also be re-synced inside File Manager
         }
       }
       await loadCurrentUser();
     } catch (err: any) {
-      setAuthError(err?.message || 'Google authentication was cancelled or failed.');
+      setAuthError(
+        err?.message ||
+          (provider === 'microsoft'
+            ? 'Outlook / Microsoft sign-in was cancelled or failed.'
+            : 'Google sign-in was cancelled or failed.')
+      );
     } finally {
-      setSignInBusy(false);
+      setSignInBusyProvider(null);
     }
   };
 
@@ -441,6 +494,7 @@ export default function App() {
     setSignedInUid(null);
     setDriveConnected(false);
     setAutoDriveRootId('');
+    setAutoDriveAiId('');
     setAutoDriveEmail('');
     setAuthError('');
   };
@@ -457,8 +511,8 @@ export default function App() {
   if (!signedInUid) {
     return (
       <SignInScreen
-        onSignIn={() => handleGoogleSignIn(false)}
-        busy={signInBusy}
+        onSignIn={(provider) => handleWorkspaceSignIn(provider, false)}
+        busyProvider={signInBusyProvider}
         error={authError}
       />
     );
@@ -546,6 +600,12 @@ export default function App() {
     if (tab !== activeNav) {
       setNavHistory((prev) => [...prev.slice(-19), activeNav]);
       setActiveNav(tab);
+      const targetGroup = NAV_GROUPS.find((g) => g.items.some((item) => item.id === tab));
+      if (targetGroup) {
+        setCollapsedNavGroups((prev) =>
+          prev[targetGroup.heading] ? { ...prev, [targetGroup.heading]: false } : prev
+        );
+      }
       try {
         window.history.pushState({ nav: tab }, '', `#${tab}`);
       } catch {
@@ -555,6 +615,22 @@ export default function App() {
     setMobileMenuOpen(false);
     mainScrollRef.current?.scrollTo({ top: 0 });
   };
+
+  const managerPulse = computeBusinessManagerPulse({
+    tasks: businessTasks,
+    complianceItems,
+    arAgeing,
+    apAgeing,
+    bankTransactions,
+    inventoryItems,
+    journals,
+    employees,
+    payrollRuns,
+    contacts,
+    taxFilings,
+    budgets,
+    statements,
+  });
 
   return (
     <div className={`${activeNav === 'ai' ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-[#22252a] text-gray-100 flex flex-col app-shell-print-hide`}>
@@ -587,7 +663,7 @@ export default function App() {
             <ClaudiaRingMark size={32} />
             <div className="hidden sm:block">
               <div className="font-display font-bold text-white text-sm leading-none tracking-tight">MyBUK</div>
-              <div className="text-[11px] text-gray-400 mt-0.5">Your Business. Your Accountant.</div>
+              <div className="text-[11px] text-gray-400 mt-0.5">Your Business Manager.</div>
             </div>
           </div>
 
@@ -612,25 +688,11 @@ export default function App() {
             type="button"
             onClick={refreshAll}
             disabled={loadingOrgData}
-            title="Refresh Ledger"
+            title="Refresh Business Workspace"
             className="hidden sm:block p-2 text-gray-400 hover:text-white hover:bg-[#1c1f24] rounded-xl transition"
           >
             <RefreshCw className={`w-4 h-4 ${loadingOrgData ? 'animate-spin text-[#f5a623]' : ''}`} />
           </button>
-
-          {!driveConnected ? (
-            <button
-              type="button"
-              onClick={() => handleGoogleSignIn(true)}
-              className="hidden md:inline-flex px-3 py-1.5 text-xs font-semibold text-[#f5a623] bg-[#f5a623]/10 border border-[#f5a623]/40 hover:bg-[#f5a623]/20 rounded-xl whitespace-nowrap shrink-0 transition"
-            >
-              Connect Drive & Gmail
-            </button>
-          ) : (
-            <span className="hidden md:inline-block text-xs text-emerald-400 font-medium whitespace-nowrap">
-              Drive & Gmail Connected
-            </span>
-          )}
 
           <div ref={accountMenuRef} className="relative">
             <button
@@ -686,42 +748,80 @@ export default function App() {
         <aside
           className={`${
             mobileMenuOpen ? 'fixed inset-y-16 left-0 z-40 block' : 'hidden'
-          } ${desktopMenuCollapsed ? 'lg:hidden' : 'lg:block'} w-64 shrink-0 bg-[#2b2f36] border-r border-gray-800 overflow-y-auto p-4 space-y-5 no-print`}
+          } ${desktopMenuCollapsed ? 'lg:hidden' : 'lg:block'} w-64 shrink-0 bg-[#2b2f36] border-r border-gray-800 overflow-y-auto p-4 space-y-4 no-print`}
         >
-          {NAV_GROUPS.map((group) => (
-            <div key={group.heading} className="space-y-1">
-              <div className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-                {group.heading}
+          {NAV_GROUPS.map((group) => {
+            const isCollapsed = Boolean(collapsedNavGroups[group.heading]);
+            const hasActiveChild = group.items.some((item) => item.id === activeNav);
+            return (
+              <div key={group.heading} className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedNavGroups((prev) => ({
+                      ...prev,
+                      [group.heading]: !prev[group.heading],
+                    }))
+                  }
+                  className="w-full flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-gray-500 hover:text-gray-300 transition"
+                >
+                  <span className={hasActiveChild && isCollapsed ? 'text-[#f5a623]' : ''}>
+                    {group.heading}
+                  </span>
+                  {isCollapsed ? (
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                </button>
+                {!isCollapsed &&
+                  group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeNav === item.id;
+                    const attentionCount =
+                      item.id === 'manager'
+                        ? managerPulse.actionAlerts.length + managerPulse.openTasksCount
+                        : 0;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigateTo(item.id)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition ${
+                          active
+                            ? 'bg-[#f5a623]/15 text-[#f5a623] font-semibold'
+                            : 'text-gray-300 font-medium hover:text-white hover:bg-[#1c1f24]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#f5a623]' : 'text-gray-400'}`} />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {attentionCount > 0 && (
+                          <span
+                            className={`font-ledger text-[11px] tabular-nums shrink-0 ${
+                              managerPulse.actionAlerts.some((a) => a.severity === 'urgent')
+                                ? 'text-red-400 font-semibold'
+                                : 'text-[#f5a623]'
+                            }`}
+                          >
+                            {attentionCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
               </div>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = activeNav === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateTo(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs transition ${
-                      active
-                        ? 'bg-[#f5a623]/15 text-[#f5a623] font-semibold'
-                        : 'text-gray-300 font-medium hover:text-white hover:bg-[#1c1f24]'
-                    }`}
-                  >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#f5a623]' : 'text-gray-400'}`} />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+            );
+          })}
           <div className="rounded-xl border border-gray-700/80 bg-[#272a30] px-3 py-3">
             <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-gray-500">
               Active business
             </div>
             <div className="mt-1 truncate text-xs font-semibold text-gray-100">{activeOrg.name}</div>
             <div className="mt-1 text-[11px] text-gray-400">
-              {activeOrg.currency} <span className="mx-1 text-gray-600">·</span>
-              <span className="capitalize">{activeOrg.accountingBasis} basis</span>
+              {activeOrg.country || 'Business'} <span className="mx-1 text-gray-600">·</span>
+              <span>{activeOrg.currency}</span>
             </div>
           </div>
         </aside>
@@ -747,7 +847,33 @@ export default function App() {
               apAgeing={apAgeing}
               journals={journals}
               taxLive={taxLive}
+              managerPulse={managerPulse}
               onNavigate={navigateTo}
+            />
+          )}
+
+          {activeNav === 'manager' && (
+            <BusinessManagerView
+              org={activeOrg}
+              tasks={businessTasks}
+              complianceItems={complianceItems}
+              statements={statements}
+              arAgeing={arAgeing}
+              apAgeing={apAgeing}
+              bankTransactions={bankTransactions}
+              inventoryItems={inventoryItems}
+              journals={journals}
+              employees={employees}
+              payrollRuns={payrollRuns}
+              contacts={contacts}
+              taxFilings={taxFilings}
+              budgets={budgets}
+              onNavigate={navigateTo}
+              onRefresh={refreshAll}
+              onAskJasper={() => {
+                setStartContextualAiChat(true);
+                setContextualAiOpen(true);
+              }}
             />
           )}
 
@@ -758,6 +884,8 @@ export default function App() {
               screenContext={aiScreenContext}
               startWithNewChat={startContextualAiChat}
               layout="page"
+              driveConnected={driveConnected}
+              onConnectDrive={() => void handleWorkspaceSignIn(getWorkspaceProvider(), true)}
             />
           )}
 
@@ -912,6 +1040,7 @@ export default function App() {
               documents={documents}
               driveConnected={driveConnected}
               autoDriveRootId={autoDriveRootId}
+              autoDriveAiId={autoDriveAiId}
               onDriveConnected={() => setDriveConnected(true)}
               onOrgUpdated={handleOrgUpdated}
               onRefresh={refreshAll}
@@ -947,6 +1076,8 @@ export default function App() {
             startWithNewChat={startContextualAiChat}
             layout="popup"
             onClose={closeContextualAi}
+            driveConnected={driveConnected}
+            onConnectDrive={() => void handleWorkspaceSignIn(getWorkspaceProvider(), true)}
           />
         </aside>
       )}

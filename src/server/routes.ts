@@ -17,6 +17,13 @@ const SUBSCRIPTION_LIMITS: Record<
   enterprise: { label: 'Enterprise', maxBusinesses: 999, maxUsers: 999, pricePgkMonthly: 1499, aiMonthlyQuota: 99999 },
 };
 
+function toProxySafeErrorStatus(statusCode: number): number {
+  // Reverse proxy intercepts 403 -> /forbidden.html and 502/503/504 -> /warmup.html ("Starting Server...")
+  if (statusCode === 403) return 400;
+  if (statusCode === 502 || statusCode === 503 || statusCode === 504) return 500;
+  return statusCode >= 400 && statusCode < 600 ? statusCode : 500;
+}
+
 export function createMyBukRouter(): express.Router {
   const router = express.Router();
 
@@ -49,13 +56,17 @@ export function createMyBukRouter(): express.Router {
       });
       res.json({ extractedDataJson });
     } catch (error: any) {
-      const status = error instanceof GeminiServiceError ? error.statusCode : 500;
-      if (status === 503 || status === 429) {
+      const rawStatus = error instanceof GeminiServiceError ? error.statusCode : 500;
+      const safeStatus = toProxySafeErrorStatus(rawStatus);
+      if (rawStatus === 503 || rawStatus === 429) {
         console.warn('Gemini document extraction temporarily unavailable:', error?.message);
       } else {
         console.error('Gemini document extraction failed:', error);
       }
-      res.status(status).json({ error: error?.message || 'Document extraction failed.' });
+      res.status(safeStatus).json({
+        error: error?.message || 'Document extraction failed.',
+        upstreamStatus: rawStatus,
+      });
     }
   });
 
@@ -81,20 +92,24 @@ export function createMyBukRouter(): express.Router {
         country,
         question,
         history,
+        isFirstConversation: Boolean(req.body?.isFirstConversation),
         screenContext: req.body?.screenContext,
+        driveAiContext: req.body?.driveAiContext ?? null,
         financialContext,
       });
 
       res.json({ reply });
     } catch (error: any) {
-      const status = error instanceof GeminiServiceError ? error.statusCode : 500;
-      if (status === 503 || status === 429) {
+      const rawStatus = error instanceof GeminiServiceError ? error.statusCode : 500;
+      const safeStatus = toProxySafeErrorStatus(rawStatus);
+      if (rawStatus === 503 || rawStatus === 429) {
         console.warn('Jasper chat temporarily unavailable:', error?.message);
       } else {
         console.error('Jasper chat failed:', error);
       }
-      res.status(status).json({
+      res.status(safeStatus).json({
         error: error?.message || 'Jasper is temporarily unavailable.',
+        upstreamStatus: rawStatus,
       });
     }
   });

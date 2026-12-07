@@ -1,7 +1,13 @@
-import { getWorkspaceAccessToken } from './firebase';
+import {
+  getWorkspaceAccessToken,
+  getWorkspaceProvider,
+  type WorkspaceProvider,
+} from './firebase';
+import { getIndustryProfiles, type IndustryId } from './industryProfiles';
 import { mybukApi, type Organization } from '../services/mybukApi';
 
 export const MYBUK_ROOT_FOLDER_NAME = 'MyBUK';
+export const MYBUK_AI_FOLDER_NAME = 'MyBUK AI';
 
 export const MYBUK_TOP_FOLDERS = [
   'Business Documents',
@@ -15,6 +21,7 @@ export const MYBUK_TOP_FOLDERS = [
   'Tax Records',
   'Financial Reports',
   'Supporting Documents',
+  MYBUK_AI_FOLDER_NAME,
 ] as const;
 
 export const MYBUK_FINANCIAL_YEARS = ['2025', '2026', '2027'] as const;
@@ -26,11 +33,63 @@ export interface TrackedDriveFolder {
   createdAt: string;
 }
 
-// In-memory session cache of verified/created Google Drive folder IDs
+export interface DriveAiFileContext {
+  id: string;
+  name: string;
+  mimeType: string;
+  webViewLink: string;
+  modifiedTime: string;
+  textExcerpt?: string;
+  inlineBase64?: string;
+}
+
+export interface DriveAiFolderReadResult {
+  aiFolderId: string;
+  aiFolderUrl: string;
+  files: DriveAiFileContext[];
+}
+
+export interface DriveEntryItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  isFolder: boolean;
+  sizeBytes: number;
+  modifiedTime: string;
+  webViewLink: string;
+  parentId?: string;
+}
+
+export interface DriveTreeNode {
+  id: string;
+  name: string;
+  path: string;
+  webViewLink: string;
+  isAiFolder: boolean;
+  fileCount: number;
+  subfolders: DriveTreeNode[];
+  files: DriveEntryItem[];
+}
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
+
+// In-memory session cache of verified/created Drive/OneDrive folder IDs and web URLs
 const folderIdCache = new Map<string, string>();
+const folderWebUrlCache = new Map<string, string>();
 const trackedFoldersMap = new Map<string, TrackedDriveFolder>();
 
-export function getDriveFolderUrl(folderId: string): string {
+function resolveProvider(explicit?: WorkspaceProvider): WorkspaceProvider {
+  return explicit || getWorkspaceProvider();
+}
+
+export function getDriveFolderUrl(folderId: string, provider?: WorkspaceProvider): string {
+  const activeProvider = resolveProvider(provider);
+  const cachedUrl = folderWebUrlCache.get(`${activeProvider}::${folderId}`);
+  if (cachedUrl) return cachedUrl;
+  if (activeProvider === 'microsoft') {
+    return `https://onedrive.live.com/?id=${encodeURIComponent(folderId)}`;
+  }
   return `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
 }
 
@@ -40,16 +99,26 @@ export function getTrackedDriveFolders(): TrackedDriveFolder[] {
 
 export function clearDriveFolderCache(): void {
   folderIdCache.clear();
+  folderWebUrlCache.clear();
   trackedFoldersMap.clear();
 }
 
-function recordTrackedFolder(path: string, folderId: string): void {
+function recordTrackedFolder(
+  path: string,
+  folderId: string,
+  provider: WorkspaceProvider,
+  explicitUrl?: string
+): void {
   if (!folderId) return;
+  if (explicitUrl) {
+    folderWebUrlCache.set(`${provider}::${folderId}`, explicitUrl);
+  }
+  const url = explicitUrl || getDriveFolderUrl(folderId, provider);
   if (!trackedFoldersMap.has(path)) {
     trackedFoldersMap.set(path, {
       path,
       folderId,
-      url: getDriveFolderUrl(folderId),
+      url,
       createdAt: new Date().toISOString(),
     });
   }
@@ -70,7 +139,22 @@ async function driveJson(url: string, accessToken: string, init?: RequestInit) {
   return json;
 }
 
-async function findExistingFolder(
+async function graphJson(url: string, accessToken: string, init?: RequestInit) {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(init?.headers || {}),
+    },
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.error?.message || `OneDrive request failed (${res.status})`);
+  }
+  return json;
+}
+
+async function findExistingGoogleFolder(
   accessToken: string,
   candidateNames: string[],
   parentId?: string
@@ -82,11 +166,7 @@ async function findExistingFolder(
           .map((n) => `name = '${n.replace(/'/g, "\\'")}'`)
           .join(' or ')})`;
 
-  const qParts = [
-    `mimeType = 'application/vnd.google-apps.folder'`,
-    nameFilter,
-    `trashed = false`,
-  ];
+  const qParts = [`mimeType = '${FOLDER_MIME}'`, nameFilter, `trashed = false`];
   if (parentId) {
     qParts.push(`'${parentId}' in parents`);
   }
@@ -101,70 +181,139 @@ async function findExistingFolder(
   return null;
 }
 
+async function findExistingMicrosoftFolder(
+  accessToken: string,
+  candidateNames: string[],
+  parentId?: string
+): Promise<{ id: string; webUrl: string } | null> {
+  const endpoint = parentId
+    ? `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(parentId)}/children?$top=200&$select=id,name,folder,webUrl`
+    : `${GRAPH_BASE}/me/drive/root/children?$top=200&$select=id,name,folder,webUrl`;
+  const list = await graphJson(endpoint, accessToken);
+  const items: any[] = Array.isArray(list.value) ? list.value : [];
+  for (const candidate of candidateNames) {
+    const target = candidate.toLowerCase();
+    const match = items.find(
+      (item) => item.folder && String(item.name || '').toLowerCase() === target
+    );
+    if (match?.id) {
+      const id = String(match.id);
+      const webUrl = String(match.webUrl || getDriveFolderUrl(id, 'microsoft'));
+      folderWebUrlCache.set(`microsoft::${id}`, webUrl);
+      return { id, webUrl };
+    }
+  }
+  return null;
+}
+
 async function findOrCreateFolder(
   accessToken: string,
   name: string,
   parentId?: string,
-  aliasNames?: string[]
-): Promise<{ id: string; created: boolean }> {
-  const cacheKey = `${parentId || 'ROOT'}::${name}`;
+  aliasNames?: string[],
+  provider: WorkspaceProvider = getWorkspaceProvider()
+): Promise<{ id: string; created: boolean; webUrl: string }> {
+  const cacheKey = `${provider}::${parentId || 'ROOT'}::${name}`;
   const cached = folderIdCache.get(cacheKey);
   if (cached) {
-    return { id: cached, created: false };
+    return { id: cached, created: false, webUrl: getDriveFolderUrl(cached, provider) };
   }
 
-  const existingId = await findExistingFolder(
-    accessToken,
-    aliasNames && aliasNames.length > 0 ? aliasNames : [name],
-    parentId
-  );
+  const names = aliasNames && aliasNames.length > 0 ? aliasNames : [name];
+
+  if (provider === 'microsoft') {
+    const existing = await findExistingMicrosoftFolder(accessToken, names, parentId);
+    if (existing) {
+      folderIdCache.set(cacheKey, existing.id);
+      return { id: existing.id, created: false, webUrl: existing.webUrl };
+    }
+
+    const createUrl = parentId
+      ? `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(parentId)}/children`
+      : `${GRAPH_BASE}/me/drive/root/children`;
+    const created = await graphJson(createUrl, accessToken, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        folder: {},
+        '@microsoft.graph.conflictBehavior': 'fail',
+      }),
+    });
+    const newId = String(created.id || '');
+    const webUrl = String(created.webUrl || getDriveFolderUrl(newId, 'microsoft'));
+    folderIdCache.set(cacheKey, newId);
+    folderWebUrlCache.set(`microsoft::${newId}`, webUrl);
+    return { id: newId, created: true, webUrl };
+  }
+
+  const existingId = await findExistingGoogleFolder(accessToken, names, parentId);
   if (existingId) {
     folderIdCache.set(cacheKey, existingId);
-    return { id: existingId, created: false };
+    return { id: existingId, created: false, webUrl: getDriveFolderUrl(existingId, 'google') };
   }
 
   const created = await driveJson(
-    'https://www.googleapis.com/drive/v3/files?fields=id,name',
+    'https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink',
     accessToken,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name,
-        mimeType: 'application/vnd.google-apps.folder',
+        mimeType: FOLDER_MIME,
         ...(parentId ? { parents: [parentId] } : {}),
       }),
     }
   );
-  const newId = created.id as string;
+  const newId = String(created.id || '');
+  const webUrl = String(created.webViewLink || getDriveFolderUrl(newId, 'google'));
   folderIdCache.set(cacheKey, newId);
-  return { id: newId, created: true };
+  folderWebUrlCache.set(`google::${newId}`, webUrl);
+  return { id: newId, created: true, webUrl };
 }
 
 /**
- * Automatically ensures the client's root "MyBUK" folder exists in Google Drive.
+ * Automatically ensures the client's root "MyBUK" folder exists in Google Drive or OneDrive.
  * Reuses an existing "MyBUK" (or legacy "MYBUK") folder if already present.
  */
 export async function ensureMyBukRootFolder(
   accessToken: string,
-  existingRootId?: string
+  existingRootId?: string,
+  provider?: WorkspaceProvider
 ): Promise<{
   rootFolderId: string;
   rootFolderUrl: string;
   created: boolean;
 }> {
+  const activeProvider = resolveProvider(provider);
   let rootFolderId = existingRootId || '';
+  let rootFolderUrl = '';
   let created = false;
-  const cachedRootId = folderIdCache.get(`ROOT::${MYBUK_ROOT_FOLDER_NAME}`);
+  const cachedRootId = folderIdCache.get(`${activeProvider}::ROOT::${MYBUK_ROOT_FOLDER_NAME}`);
 
   if (rootFolderId && cachedRootId !== rootFolderId) {
     try {
-      const check = await driveJson(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(rootFolderId)}?fields=id,trashed`,
-        accessToken
-      );
-      if (check.trashed) {
-        rootFolderId = '';
+      if (activeProvider === 'microsoft') {
+        const check = await graphJson(
+          `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(rootFolderId)}?$select=id,webUrl,deleted`,
+          accessToken
+        );
+        if (check.deleted) {
+          rootFolderId = '';
+        } else if (check.webUrl) {
+          rootFolderUrl = String(check.webUrl);
+        }
+      } else {
+        const check = await driveJson(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(rootFolderId)}?fields=id,trashed,webViewLink`,
+          accessToken
+        );
+        if (check.trashed) {
+          rootFolderId = '';
+        } else if (check.webViewLink) {
+          rootFolderUrl = String(check.webViewLink);
+        }
       }
     } catch {
       rootFolderId = '';
@@ -176,61 +325,79 @@ export async function ensureMyBukRootFolder(
       accessToken,
       MYBUK_ROOT_FOLDER_NAME,
       undefined,
-      ['MyBUK', 'MYBUK']
+      ['MyBUK', 'MYBUK'],
+      activeProvider
     );
     rootFolderId = res.id;
+    rootFolderUrl = res.webUrl;
     created = res.created;
   }
 
-  folderIdCache.set(`ROOT::${MYBUK_ROOT_FOLDER_NAME}`, rootFolderId);
-  recordTrackedFolder(MYBUK_ROOT_FOLDER_NAME, rootFolderId);
+  if (!rootFolderUrl) {
+    rootFolderUrl = getDriveFolderUrl(rootFolderId, activeProvider);
+  }
+  folderIdCache.set(`${activeProvider}::ROOT::${MYBUK_ROOT_FOLDER_NAME}`, rootFolderId);
+  recordTrackedFolder(MYBUK_ROOT_FOLDER_NAME, rootFolderId, activeProvider, rootFolderUrl);
 
   return {
     rootFolderId,
-    rootFolderUrl: getDriveFolderUrl(rootFolderId),
+    rootFolderUrl,
     created,
   };
 }
 
 /**
  * Progressively ensures only the folder path needed for a specific client interaction
- * inside the root "MyBUK" Google Drive folder (e.g. ['Sales Invoices', '2026']).
+ * inside the root "MyBUK" cloud folder (e.g. ['Sales Invoices', '2026']).
  */
 export async function ensureInteractionFolder(params: {
   accessToken: string;
   rootFolderId?: string;
   folderPath: string[];
+  provider?: WorkspaceProvider;
 }): Promise<{
   rootFolderId: string;
   folderId: string;
   folderUrl: string;
   fullPath: string;
 }> {
-  const root = await ensureMyBukRootFolder(params.accessToken, params.rootFolderId);
+  const activeProvider = resolveProvider(params.provider);
+  const root = await ensureMyBukRootFolder(
+    params.accessToken,
+    params.rootFolderId,
+    activeProvider
+  );
   let currentParentId = root.rootFolderId;
+  let currentUrl = root.rootFolderUrl;
   const segments = [MYBUK_ROOT_FOLDER_NAME];
 
   for (const rawSegment of params.folderPath) {
     const segment = rawSegment.trim();
     if (!segment) continue;
-    const folder = await findOrCreateFolder(params.accessToken, segment, currentParentId);
+    const folder = await findOrCreateFolder(
+      params.accessToken,
+      segment,
+      currentParentId,
+      undefined,
+      activeProvider
+    );
     currentParentId = folder.id;
+    currentUrl = folder.webUrl;
     segments.push(segment);
-    recordTrackedFolder(segments.join(' / '), currentParentId);
+    recordTrackedFolder(segments.join(' / '), currentParentId, activeProvider, currentUrl);
   }
 
   return {
     rootFolderId: root.rootFolderId,
     folderId: currentParentId,
-    folderUrl: getDriveFolderUrl(currentParentId),
+    folderUrl: currentUrl || getDriveFolderUrl(currentParentId, activeProvider),
     fullPath: segments.join(' / '),
   };
 }
 
 /**
- * Non-blocking helper invoked after client interactions (invoicing, receipts,
- * banking, payroll, taxation, reporting, onboarding) to progressively create
- * the corresponding folder inside MyBUK when Google Drive is authorized.
+ * Non-blocking helper invoked after client interactions to progressively create
+ * the corresponding folder inside MyBUK when Google Drive or OneDrive is authorized.
  */
 export async function syncDriveFolderInteraction(params: {
   org?: Organization | null;
@@ -251,6 +418,7 @@ export async function syncDriveFolderInteraction(params: {
       accessToken: token,
       rootFolderId: params.org?.driveRootFolderId || params.existingRootId || undefined,
       folderPath: params.folderPath,
+      provider: getWorkspaceProvider(),
     });
 
     if (params.org?.id && !params.org.driveRootFolderId && res.rootFolderId) {
@@ -297,14 +465,409 @@ export async function syncDriveIndustryStructure(params: {
   }
 }
 
+export async function ensureMyBukAiFolder(
+  accessToken: string,
+  existingAiFolderId?: string,
+  existingRootId?: string,
+  provider?: WorkspaceProvider
+): Promise<{
+  aiFolderId: string;
+  aiFolderUrl: string;
+  rootFolderId: string;
+}> {
+  const activeProvider = resolveProvider(provider);
+  let aiFolderId = existingAiFolderId || '';
+  let aiFolderUrl = '';
+  const root = await ensureMyBukRootFolder(accessToken, existingRootId, activeProvider);
+
+  if (aiFolderId) {
+    try {
+      if (activeProvider === 'microsoft') {
+        const check = await graphJson(
+          `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(aiFolderId)}?$select=id,webUrl,deleted`,
+          accessToken
+        );
+        if (check.deleted) aiFolderId = '';
+        else if (check.webUrl) aiFolderUrl = String(check.webUrl);
+      } else {
+        const check = await driveJson(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(aiFolderId)}?fields=id,trashed,webViewLink`,
+          accessToken
+        );
+        if (check.trashed) aiFolderId = '';
+        else if (check.webViewLink) aiFolderUrl = String(check.webViewLink);
+      }
+    } catch {
+      aiFolderId = '';
+    }
+  }
+
+  if (!aiFolderId) {
+    const insideRoot =
+      activeProvider === 'microsoft'
+        ? await findExistingMicrosoftFolder(
+            accessToken,
+            [MYBUK_AI_FOLDER_NAME, 'MYBUK AI', 'MyBUK_AI'],
+            root.rootFolderId
+          )
+        : await findExistingGoogleFolder(
+            accessToken,
+            [MYBUK_AI_FOLDER_NAME, 'MYBUK AI', 'MyBUK_AI'],
+            root.rootFolderId
+          );
+
+    if (insideRoot) {
+      if (typeof insideRoot === 'string') {
+        aiFolderId = insideRoot;
+      } else {
+        aiFolderId = insideRoot.id;
+        aiFolderUrl = insideRoot.webUrl;
+      }
+    } else {
+      const topLevel =
+        activeProvider === 'microsoft'
+          ? await findExistingMicrosoftFolder(accessToken, [
+              MYBUK_AI_FOLDER_NAME,
+              'MYBUK AI',
+              'MyBUK_AI',
+            ])
+          : await findExistingGoogleFolder(accessToken, [
+              MYBUK_AI_FOLDER_NAME,
+              'MYBUK AI',
+              'MyBUK_AI',
+            ]);
+      if (topLevel) {
+        if (typeof topLevel === 'string') {
+          aiFolderId = topLevel;
+        } else {
+          aiFolderId = topLevel.id;
+          aiFolderUrl = topLevel.webUrl;
+        }
+      } else {
+        const created = await findOrCreateFolder(
+          accessToken,
+          MYBUK_AI_FOLDER_NAME,
+          root.rootFolderId,
+          undefined,
+          activeProvider
+        );
+        aiFolderId = created.id;
+        aiFolderUrl = created.webUrl;
+      }
+    }
+  }
+
+  if (!aiFolderUrl) {
+    aiFolderUrl = getDriveFolderUrl(aiFolderId, activeProvider);
+  }
+  folderIdCache.set(`${activeProvider}::${root.rootFolderId}::${MYBUK_AI_FOLDER_NAME}`, aiFolderId);
+  recordTrackedFolder(
+    `${MYBUK_ROOT_FOLDER_NAME} / ${MYBUK_AI_FOLDER_NAME}`,
+    aiFolderId,
+    activeProvider,
+    aiFolderUrl
+  );
+
+  return {
+    aiFolderId,
+    aiFolderUrl,
+    rootFolderId: root.rootFolderId,
+  };
+}
+
+export async function autoMapClientDriveWorkspace(params: {
+  accessToken: string;
+  org?: Organization | null;
+  userEmail?: string;
+  existingRootId?: string;
+  existingAiFolderId?: string;
+  provider?: WorkspaceProvider;
+}): Promise<{
+  rootFolderId: string;
+  aiFolderId: string;
+  updatedOrg?: Organization;
+}> {
+  const activeProvider = resolveProvider(params.provider);
+  const root = await ensureMyBukRootFolder(
+    params.accessToken,
+    params.org?.driveRootFolderId || params.existingRootId || undefined,
+    activeProvider
+  );
+  const aiRes = await ensureMyBukAiFolder(
+    params.accessToken,
+    params.org?.driveAiFolderId || params.existingAiFolderId || undefined,
+    root.rootFolderId,
+    activeProvider
+  );
+
+  if (params.org) {
+    const folderNames = [
+      ...new Set(
+        getIndustryProfiles(params.org.industries, params.org.industry).flatMap(
+          (profile) => profile.driveFolders
+        )
+      ),
+    ];
+    for (const folderName of folderNames) {
+      try {
+        const created = await findOrCreateFolder(
+          params.accessToken,
+          folderName,
+          root.rootFolderId,
+          undefined,
+          activeProvider
+        );
+        recordTrackedFolder(
+          `${MYBUK_ROOT_FOLDER_NAME} / ${folderName}`,
+          created.id,
+          activeProvider,
+          created.webUrl
+        );
+      } catch {
+        // Continue mapping remaining industry folders
+      }
+    }
+  }
+
+  let updatedOrg: Organization | undefined;
+  const email = (params.userEmail || '').trim().toLowerCase();
+  if (
+    params.org?.id &&
+    (params.org.driveRootFolderId !== root.rootFolderId ||
+      params.org.driveAiFolderId !== aiRes.aiFolderId ||
+      (email && params.org.driveConnectedEmail !== email))
+  ) {
+    try {
+      const upd = await mybukApi.updateOrgSettings(params.org.id, {
+        driveRootFolderId: root.rootFolderId,
+        driveAiFolderId: aiRes.aiFolderId,
+        ...(email ? { driveConnectedEmail: email } : {}),
+      });
+      updatedOrg = { ...params.org, ...upd.organization };
+    } catch {
+      // Non-blocking: local Drive mapping still active for this session
+    }
+  }
+
+  return {
+    rootFolderId: root.rootFolderId,
+    aiFolderId: aiRes.aiFolderId,
+    updatedOrg,
+  };
+}
+
+async function arrayBufferToBase64(buffer: ArrayBuffer): Promise<string> {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Reads metadata and content excerpts from the client's "MyBUK AI" cloud folder
+ * (Google Drive or Microsoft OneDrive) so Jasper can ground answers in Drive files.
+ */
+export async function readMyBukAiDriveFolder(params: {
+  accessToken: string;
+  existingAiFolderId?: string;
+  existingRootId?: string;
+  maxFiles?: number;
+  provider?: WorkspaceProvider;
+}): Promise<DriveAiFolderReadResult> {
+  const activeProvider = resolveProvider(params.provider);
+  const aiFolder = await ensureMyBukAiFolder(
+    params.accessToken,
+    params.existingAiFolderId,
+    params.existingRootId,
+    activeProvider
+  );
+
+  const maxFiles = Math.min(20, Math.max(1, params.maxFiles || 12));
+  const files: DriveAiFileContext[] = [];
+  let inlineBinaryCount = 0;
+
+  if (activeProvider === 'microsoft') {
+    const list = await graphJson(
+      `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(aiFolder.aiFolderId)}/children?$top=${maxFiles}&$select=id,name,size,lastModifiedDateTime,webUrl,folder,file,@microsoft.graph.downloadUrl`,
+      params.accessToken
+    );
+    const rawFiles: any[] = Array.isArray(list.value) ? list.value : [];
+    for (const f of rawFiles) {
+      if (!f.id || f.folder) continue;
+      const id = String(f.id);
+      const name = String(f.name || 'Untitled');
+      const mimeType = String(f.file?.mimeType || 'application/octet-stream');
+      const webViewLink = String(f.webUrl || getDriveFolderUrl(id, 'microsoft'));
+      const modifiedTime = String(f.lastModifiedDateTime || '');
+      const sizeBytes = Number(f.size || 0);
+      const downloadUrl = f['@microsoft.graph.downloadUrl']
+        ? String(f['@microsoft.graph.downloadUrl'])
+        : `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(id)}/content`;
+
+      let textExcerpt = '';
+      let inlineBase64: string | undefined;
+      try {
+        if (
+          mimeType.startsWith('text/') ||
+          mimeType === 'application/json' ||
+          mimeType === 'application/csv' ||
+          /\.(txt|csv|md|json)$/i.test(name)
+        ) {
+          if (!sizeBytes || sizeBytes <= 512 * 1024) {
+            const res = await fetch(downloadUrl, {
+              headers: f['@microsoft.graph.downloadUrl']
+                ? undefined
+                : { Authorization: `Bearer ${params.accessToken}` },
+            });
+            if (res.ok) textExcerpt = (await res.text()).slice(0, 8000);
+          }
+        } else if (
+          inlineBinaryCount < 2 &&
+          (mimeType === 'application/pdf' || mimeType.startsWith('image/')) &&
+          sizeBytes > 0 &&
+          sizeBytes <= 600_000
+        ) {
+          const res = await fetch(downloadUrl, {
+            headers: f['@microsoft.graph.downloadUrl']
+              ? undefined
+              : { Authorization: `Bearer ${params.accessToken}` },
+          });
+          if (res.ok) {
+            inlineBase64 = await arrayBufferToBase64(await res.arrayBuffer());
+            inlineBinaryCount++;
+          }
+        }
+      } catch {
+        // Keep file entry even if excerpt download fails
+      }
+
+      files.push({
+        id,
+        name,
+        mimeType,
+        webViewLink,
+        modifiedTime,
+        ...(textExcerpt ? { textExcerpt } : {}),
+        ...(inlineBase64 ? { inlineBase64 } : {}),
+      });
+    }
+
+    return {
+      aiFolderId: aiFolder.aiFolderId,
+      aiFolderUrl: aiFolder.aiFolderUrl,
+      files,
+    };
+  }
+
+  const q = encodeURIComponent(`'${aiFolder.aiFolderId}' in parents and trashed = false`);
+  const list = await driveJson(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&pageSize=${maxFiles}&fields=files(id,name,mimeType,size,modifiedTime,webViewLink)`,
+    params.accessToken
+  );
+
+  const rawFiles: any[] = Array.isArray(list.files) ? list.files : [];
+
+  for (const f of rawFiles) {
+    const id = String(f.id || '');
+    const name = String(f.name || 'Untitled');
+    const mimeType = String(f.mimeType || 'application/octet-stream');
+    const webViewLink = String(
+      f.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`
+    );
+    const modifiedTime = String(f.modifiedTime || '');
+    const sizeBytes = Number(f.size || 0);
+
+    if (!id || mimeType === FOLDER_MIME) continue;
+
+    let textExcerpt = '';
+    let inlineBase64: string | undefined;
+
+    try {
+      if (mimeType === 'application/vnd.google-apps.document') {
+        const res = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=text/plain`,
+          { headers: { Authorization: `Bearer ${params.accessToken}` } }
+        );
+        if (res.ok) textExcerpt = (await res.text()).slice(0, 8000);
+      } else if (mimeType === 'application/vnd.google-apps.spreadsheet') {
+        const res = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=text/csv`,
+          { headers: { Authorization: `Bearer ${params.accessToken}` } }
+        );
+        if (res.ok) textExcerpt = (await res.text()).slice(0, 8000);
+      } else if (mimeType === 'application/vnd.google-apps.presentation') {
+        const res = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}/export?mimeType=text/plain`,
+          { headers: { Authorization: `Bearer ${params.accessToken}` } }
+        );
+        if (res.ok) textExcerpt = (await res.text()).slice(0, 6000);
+      } else if (
+        mimeType.startsWith('text/') ||
+        mimeType === 'application/json' ||
+        mimeType === 'application/csv' ||
+        /\.(txt|csv|md|json)$/i.test(name)
+      ) {
+        if (!sizeBytes || sizeBytes <= 512 * 1024) {
+          const res = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`,
+            { headers: { Authorization: `Bearer ${params.accessToken}` } }
+          );
+          if (res.ok) textExcerpt = (await res.text()).slice(0, 8000);
+        }
+      } else if (
+        inlineBinaryCount < 2 &&
+        (mimeType === 'application/pdf' || mimeType.startsWith('image/')) &&
+        sizeBytes > 0 &&
+        sizeBytes <= 600_000
+      ) {
+        const res = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`,
+          { headers: { Authorization: `Bearer ${params.accessToken}` } }
+        );
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          inlineBase64 = await arrayBufferToBase64(buf);
+          inlineBinaryCount++;
+        }
+      }
+    } catch {
+      // Preserve file listing even if content download fails
+    }
+
+    files.push({
+      id,
+      name,
+      mimeType,
+      webViewLink,
+      modifiedTime,
+      ...(textExcerpt ? { textExcerpt } : {}),
+      ...(inlineBase64 ? { inlineBase64 } : {}),
+    });
+  }
+
+  return {
+    aiFolderId: aiFolder.aiFolderId,
+    aiFolderUrl: aiFolder.aiFolderUrl,
+    files,
+  };
+}
+
 export async function ensureMyBukDriveHierarchy(
   accessToken: string,
-  existingRootId?: string
+  existingRootId?: string,
+  industries?: IndustryId[] | null,
+  industryFallback?: IndustryId | null,
+  provider?: WorkspaceProvider
 ): Promise<{
   rootFolderId: string;
+  aiFolderId: string;
   folderMap: Record<string, string>;
 }> {
-  const root = await ensureMyBukRootFolder(accessToken, existingRootId);
+  const activeProvider = resolveProvider(provider);
+  const root = await ensureMyBukRootFolder(accessToken, existingRootId, activeProvider);
   const rootFolderId = root.rootFolderId;
 
   const folderMap: Record<string, string> = {
@@ -313,25 +876,134 @@ export async function ensureMyBukDriveHierarchy(
   };
 
   for (const name of MYBUK_TOP_FOLDERS) {
-    const res = await findOrCreateFolder(accessToken, name, rootFolderId);
+    if (name === MYBUK_AI_FOLDER_NAME) continue;
+    const res = await findOrCreateFolder(
+      accessToken,
+      name,
+      rootFolderId,
+      undefined,
+      activeProvider
+    );
     folderMap[name] = res.id;
-    recordTrackedFolder(`${MYBUK_ROOT_FOLDER_NAME} / ${name}`, res.id);
-  }
-  const financialRecordsId = folderMap['Financial Records'];
-  for (const yr of MYBUK_FINANCIAL_YEARS) {
-    const res = await findOrCreateFolder(accessToken, yr, financialRecordsId);
-    folderMap[`Financial Records/${yr}`] = res.id;
-    recordTrackedFolder(`${MYBUK_ROOT_FOLDER_NAME} / Financial Records / ${yr}`, res.id);
+    recordTrackedFolder(`${MYBUK_ROOT_FOLDER_NAME} / ${name}`, res.id, activeProvider, res.webUrl);
   }
 
-  return { rootFolderId, folderMap };
+  const aiFolder = await ensureMyBukAiFolder(
+    accessToken,
+    undefined,
+    rootFolderId,
+    activeProvider
+  );
+  folderMap[MYBUK_AI_FOLDER_NAME] = aiFolder.aiFolderId;
+
+  const financialRecordsId = folderMap['Financial Records'];
+  for (const yr of MYBUK_FINANCIAL_YEARS) {
+    const res = await findOrCreateFolder(
+      accessToken,
+      yr,
+      financialRecordsId,
+      undefined,
+      activeProvider
+    );
+    folderMap[`Financial Records/${yr}`] = res.id;
+    recordTrackedFolder(
+      `${MYBUK_ROOT_FOLDER_NAME} / Financial Records / ${yr}`,
+      res.id,
+      activeProvider,
+      res.webUrl
+    );
+  }
+
+  const industryFolderNames = [
+    ...new Set(
+      getIndustryProfiles(industries, industryFallback).flatMap(
+        (profile) => profile.driveFolders
+      )
+    ),
+  ];
+  for (const folderName of industryFolderNames) {
+    if (!folderMap[folderName]) {
+      const res = await findOrCreateFolder(
+        accessToken,
+        folderName,
+        rootFolderId,
+        undefined,
+        activeProvider
+      );
+      folderMap[folderName] = res.id;
+      recordTrackedFolder(
+        `${MYBUK_ROOT_FOLDER_NAME} / ${folderName}`,
+        res.id,
+        activeProvider,
+        res.webUrl
+      );
+    }
+  }
+
+  return { rootFolderId, aiFolderId: aiFolder.aiFolderId, folderMap };
 }
 
 export async function uploadFileToDrive(params: {
   accessToken: string;
   folderId: string;
   file: File;
+  provider?: WorkspaceProvider;
 }): Promise<{ id: string; name: string; webViewLink: string }> {
+  const activeProvider = resolveProvider(params.provider);
+
+  if (activeProvider === 'microsoft') {
+    const encodedName = encodeURIComponent(params.file.name);
+    let uploaded: any;
+    if (params.file.size <= 4 * 1024 * 1024) {
+      const res = await fetch(
+        `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(params.folderId)}:/${encodedName}:/content`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${params.accessToken}`,
+            'Content-Type': params.file.type || 'application/octet-stream',
+          },
+          body: params.file,
+        }
+      );
+      uploaded = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(uploaded?.error?.message || `OneDrive upload failed (${res.status})`);
+      }
+    } else {
+      const session = await graphJson(
+        `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(params.folderId)}:/${encodedName}:/createUploadSession`,
+        params.accessToken,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            item: { '@microsoft.graph.conflictBehavior': 'rename', name: params.file.name },
+          }),
+        }
+      );
+      const res = await fetch(String(session.uploadUrl), {
+        method: 'PUT',
+        headers: {
+          'Content-Length': String(params.file.size),
+          'Content-Range': `bytes 0-${params.file.size - 1}/${params.file.size}`,
+        },
+        body: params.file,
+      });
+      uploaded = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(uploaded?.error?.message || `OneDrive upload failed (${res.status})`);
+      }
+    }
+
+    const id = String(uploaded.id || '');
+    return {
+      id,
+      name: String(uploaded.name || params.file.name),
+      webViewLink: String(uploaded.webUrl || getDriveFolderUrl(id, 'microsoft')),
+    };
+  }
+
   const metadata = {
     name: params.file.name,
     parents: [params.folderId],
@@ -369,12 +1041,47 @@ export async function uploadFileToDrive(params: {
   };
 }
 
-export async function sendEmailViaGmail(params: {
+export async function sendWorkspaceEmail(params: {
   accessToken: string;
   toEmail: string;
   subject: string;
   bodyText: string;
+  provider?: WorkspaceProvider;
 }): Promise<{ id: string }> {
+  const activeProvider = resolveProvider(params.provider);
+
+  if (activeProvider === 'microsoft') {
+    const res = await fetch(`${GRAPH_BASE}/me/sendMail`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: {
+          subject: params.subject,
+          body: {
+            contentType: 'Text',
+            content: params.bodyText,
+          },
+          toRecipients: [
+            {
+              emailAddress: {
+                address: params.toEmail,
+              },
+            },
+          ],
+        },
+        saveToSentItems: true,
+      }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      throw new Error(json?.error?.message || `Outlook mail send failed (${res.status})`);
+    }
+    return { id: `outlook-${Date.now()}` };
+  }
+
   const rawLines = [
     `To: ${params.toEmail}`,
     `Subject: ${params.subject}`,
@@ -408,4 +1115,342 @@ export async function sendEmailViaGmail(params: {
     throw new Error(json?.error?.message || `Gmail send failed (${res.status})`);
   }
   return { id: String(json.id || '') };
+}
+
+export async function sendEmailViaGmail(params: {
+  accessToken: string;
+  toEmail: string;
+  subject: string;
+  bodyText: string;
+}): Promise<{ id: string }> {
+  return sendWorkspaceEmail(params);
+}
+
+export async function listDriveFolderChildren(params: {
+  accessToken: string;
+  folderId: string;
+  maxItems?: number;
+  provider?: WorkspaceProvider;
+}): Promise<{ folders: DriveEntryItem[]; files: DriveEntryItem[] }> {
+  const activeProvider = resolveProvider(params.provider);
+  const pageSize = Math.min(200, Math.max(1, params.maxItems || 100));
+
+  if (activeProvider === 'microsoft') {
+    const list = await graphJson(
+      `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(params.folderId)}/children?$top=${pageSize}&$select=id,name,size,lastModifiedDateTime,webUrl,folder,file,parentReference`,
+      params.accessToken
+    );
+    const raw: any[] = Array.isArray(list.value) ? list.value : [];
+    const folders: DriveEntryItem[] = [];
+    const files: DriveEntryItem[] = [];
+
+    for (const f of raw) {
+      const id = String(f.id || '');
+      if (!id) continue;
+      const isFolder = Boolean(f.folder);
+      const mimeType = isFolder
+        ? FOLDER_MIME
+        : String(f.file?.mimeType || 'application/octet-stream');
+      const webViewLink = String(f.webUrl || getDriveFolderUrl(id, 'microsoft'));
+      if (isFolder) folderWebUrlCache.set(`microsoft::${id}`, webViewLink);
+      const entry: DriveEntryItem = {
+        id,
+        name: String(f.name || 'Untitled'),
+        mimeType,
+        isFolder,
+        sizeBytes: Number(f.size || 0),
+        modifiedTime: String(f.lastModifiedDateTime || ''),
+        webViewLink,
+        parentId: String(f.parentReference?.id || params.folderId),
+      };
+      if (isFolder) folders.push(entry);
+      else files.push(entry);
+    }
+
+    folders.sort((a, b) => a.name.localeCompare(b.name));
+    files.sort((a, b) => a.name.localeCompare(b.name));
+    return { folders, files };
+  }
+
+  const q = encodeURIComponent(`'${params.folderId}' in parents and trashed = false`);
+  const list = await driveJson(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=folder,name&pageSize=${pageSize}&fields=files(id,name,mimeType,size,modifiedTime,webViewLink,parents)`,
+    params.accessToken
+  );
+
+  const raw: any[] = Array.isArray(list.files) ? list.files : [];
+  const folders: DriveEntryItem[] = [];
+  const files: DriveEntryItem[] = [];
+
+  for (const f of raw) {
+    const id = String(f.id || '');
+    if (!id) continue;
+    const mimeType = String(f.mimeType || 'application/octet-stream');
+    const isFolder = mimeType === FOLDER_MIME;
+    const entry: DriveEntryItem = {
+      id,
+      name: String(f.name || 'Untitled'),
+      mimeType,
+      isFolder,
+      sizeBytes: Number(f.size || 0),
+      modifiedTime: String(f.modifiedTime || ''),
+      webViewLink: String(
+        f.webViewLink ||
+          (isFolder
+            ? getDriveFolderUrl(id, 'google')
+            : `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`)
+      ),
+      parentId: Array.isArray(f.parents) && f.parents[0] ? String(f.parents[0]) : params.folderId,
+    };
+    if (isFolder) {
+      folders.push(entry);
+    } else {
+      files.push(entry);
+    }
+  }
+
+  return { folders, files };
+}
+
+export async function mapMyBukDriveTree(params: {
+  accessToken: string;
+  existingRootId?: string;
+  existingAiFolderId?: string;
+  maxDepth?: number;
+  provider?: WorkspaceProvider;
+}): Promise<{
+  rootFolderId: string;
+  aiFolderId: string;
+  tree: DriveTreeNode;
+  nodesById: Record<string, DriveTreeNode>;
+  totalFolders: number;
+  totalFiles: number;
+}> {
+  const activeProvider = resolveProvider(params.provider);
+  const root = await ensureMyBukRootFolder(
+    params.accessToken,
+    params.existingRootId,
+    activeProvider
+  );
+  const aiRes = await ensureMyBukAiFolder(
+    params.accessToken,
+    params.existingAiFolderId,
+    root.rootFolderId,
+    activeProvider
+  );
+
+  const maxDepth = Math.min(3, Math.max(1, params.maxDepth || 2));
+  const nodesById: Record<string, DriveTreeNode> = {};
+  let totalFolders = 1;
+  let totalFiles = 0;
+
+  const buildNode = async (
+    folderId: string,
+    name: string,
+    path: string,
+    depth: number
+  ): Promise<DriveTreeNode> => {
+    const folderUrl = getDriveFolderUrl(folderId, activeProvider);
+    recordTrackedFolder(path, folderId, activeProvider, folderUrl);
+    const { folders, files } = await listDriveFolderChildren({
+      accessToken: params.accessToken,
+      folderId,
+      maxItems: 100,
+      provider: activeProvider,
+    });
+    totalFiles += files.length;
+
+    let subfolders: DriveTreeNode[] = [];
+    if (depth < maxDepth && folders.length > 0 && totalFolders < 50) {
+      const slice = folders.slice(0, Math.max(0, 50 - totalFolders));
+      totalFolders += slice.length;
+      subfolders = await Promise.all(
+        slice.map((sf) => buildNode(sf.id, sf.name, `${path} / ${sf.name}`, depth + 1))
+      );
+    } else {
+      totalFolders += folders.length;
+      subfolders = folders.map((sf) => {
+        const subPath = `${path} / ${sf.name}`;
+        recordTrackedFolder(subPath, sf.id, activeProvider, sf.webViewLink);
+        const leaf: DriveTreeNode = {
+          id: sf.id,
+          name: sf.name,
+          path: subPath,
+          webViewLink: sf.webViewLink,
+          isAiFolder: sf.id === aiRes.aiFolderId || sf.name === MYBUK_AI_FOLDER_NAME,
+          fileCount: 0,
+          subfolders: [],
+          files: [],
+        };
+        nodesById[leaf.id] = leaf;
+        return leaf;
+      });
+    }
+
+    const node: DriveTreeNode = {
+      id: folderId,
+      name,
+      path,
+      webViewLink: folderUrl,
+      isAiFolder: folderId === aiRes.aiFolderId || name === MYBUK_AI_FOLDER_NAME,
+      fileCount: files.length,
+      subfolders,
+      files,
+    };
+    nodesById[node.id] = node;
+    return node;
+  };
+
+  const tree = await buildNode(root.rootFolderId, MYBUK_ROOT_FOLDER_NAME, MYBUK_ROOT_FOLDER_NAME, 0);
+
+  return {
+    rootFolderId: root.rootFolderId,
+    aiFolderId: aiRes.aiFolderId,
+    tree,
+    nodesById,
+    totalFolders,
+    totalFiles,
+  };
+}
+
+export async function searchDriveWorkspaceFiles(params: {
+  accessToken: string;
+  queryText: string;
+  maxResults?: number;
+  provider?: WorkspaceProvider;
+}): Promise<DriveEntryItem[]> {
+  const activeProvider = resolveProvider(params.provider);
+  const clean = params.queryText.trim().replace(/'/g, "\\'");
+  if (!clean) return [];
+  const pageSize = Math.min(50, Math.max(1, params.maxResults || 25));
+
+  if (activeProvider === 'microsoft') {
+    const list = await graphJson(
+      `${GRAPH_BASE}/me/drive/root/search(q='${encodeURIComponent(params.queryText.trim())}')?$top=${pageSize}&$select=id,name,size,lastModifiedDateTime,webUrl,folder,file,parentReference`,
+      params.accessToken
+    );
+    const raw: any[] = Array.isArray(list.value) ? list.value : [];
+    return raw
+      .filter((f) => Boolean(f.id))
+      .map((f) => {
+        const id = String(f.id);
+        const isFolder = Boolean(f.folder);
+        return {
+          id,
+          name: String(f.name || 'Untitled'),
+          mimeType: isFolder
+            ? FOLDER_MIME
+            : String(f.file?.mimeType || 'application/octet-stream'),
+          isFolder,
+          sizeBytes: Number(f.size || 0),
+          modifiedTime: String(f.lastModifiedDateTime || ''),
+          webViewLink: String(f.webUrl || getDriveFolderUrl(id, 'microsoft')),
+          parentId: f.parentReference?.id ? String(f.parentReference.id) : undefined,
+        };
+      });
+  }
+
+  const q = encodeURIComponent(`name contains '${clean}' and trashed = false`);
+  const list = await driveJson(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&pageSize=${pageSize}&fields=files(id,name,mimeType,size,modifiedTime,webViewLink,parents)`,
+    params.accessToken
+  );
+
+  const raw: any[] = Array.isArray(list.files) ? list.files : [];
+  return raw
+    .filter((f) => Boolean(f.id))
+    .map((f) => {
+      const id = String(f.id);
+      const mimeType = String(f.mimeType || 'application/octet-stream');
+      const isFolder = mimeType === FOLDER_MIME;
+      return {
+        id,
+        name: String(f.name || 'Untitled'),
+        mimeType,
+        isFolder,
+        sizeBytes: Number(f.size || 0),
+        modifiedTime: String(f.modifiedTime || ''),
+        webViewLink: String(
+          f.webViewLink ||
+            (isFolder
+              ? getDriveFolderUrl(id, 'google')
+              : `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`)
+        ),
+        parentId: Array.isArray(f.parents) && f.parents[0] ? String(f.parents[0]) : undefined,
+      };
+    });
+}
+
+export async function createDriveSubfolder(params: {
+  accessToken: string;
+  parentFolderId: string;
+  parentPath: string;
+  name: string;
+  provider?: WorkspaceProvider;
+}): Promise<DriveEntryItem> {
+  const activeProvider = resolveProvider(params.provider);
+  const cleanName = params.name.trim();
+  if (!cleanName) throw new Error('Folder name is required.');
+
+  if (activeProvider === 'microsoft') {
+    const created = await graphJson(
+      `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(params.parentFolderId)}/children`,
+      params.accessToken,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          folder: {},
+          '@microsoft.graph.conflictBehavior': 'rename',
+        }),
+      }
+    );
+    const id = String(created.id || '');
+    const fullPath = `${params.parentPath} / ${cleanName}`;
+    const webUrl = String(created.webUrl || getDriveFolderUrl(id, 'microsoft'));
+    folderIdCache.set(`microsoft::${params.parentFolderId}::${cleanName}`, id);
+    recordTrackedFolder(fullPath, id, 'microsoft', webUrl);
+    return {
+      id,
+      name: String(created.name || cleanName),
+      mimeType: FOLDER_MIME,
+      isFolder: true,
+      sizeBytes: 0,
+      modifiedTime: String(created.lastModifiedDateTime || new Date().toISOString()),
+      webViewLink: webUrl,
+      parentId: params.parentFolderId,
+    };
+  }
+
+  const created = await driveJson(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,modifiedTime,webViewLink,parents',
+    params.accessToken,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: cleanName,
+        mimeType: FOLDER_MIME,
+        parents: [params.parentFolderId],
+      }),
+    }
+  );
+
+  const id = String(created.id || '');
+  const fullPath = `${params.parentPath} / ${cleanName}`;
+  const webUrl = String(created.webViewLink || getDriveFolderUrl(id, 'google'));
+  folderIdCache.set(`google::${params.parentFolderId}::${cleanName}`, id);
+  recordTrackedFolder(fullPath, id, 'google', webUrl);
+
+  return {
+    id,
+    name: String(created.name || cleanName),
+    mimeType: FOLDER_MIME,
+    isFolder: true,
+    sizeBytes: 0,
+    modifiedTime: String(created.modifiedTime || new Date().toISOString()),
+    webViewLink: webUrl,
+    parentId: params.parentFolderId,
+  };
 }

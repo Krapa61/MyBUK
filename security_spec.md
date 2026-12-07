@@ -32,5 +32,7 @@
 | `/organizations/{orgDocId}/budgets/{budgetId}` | Writers | member | writer | writer | deny |
 | `/organizations/{orgDocId}/documents/{docId}` | Writers | member | writer | writer | deny |
 | `/organizations/{orgDocId}/auditLogs/{logId}` | Org Members | member | member or bootstrap | deny (immutable) | deny |
-| `/organizations/{orgDocId}/aiConversations/{convId}` | Conversation Owner (`userUid == uid`) within Org | member & owner | member & owner | member & owner | deny |
+| `/organizations/{orgDocId}/aiConversations/{convId}` | Conversation Owner (`userUid == uid`) within Org | member & owner | member & owner | member & owner | owner |
+| `/organizations/{orgDocId}/businessTasks/{taskId}` | Writers / Admins | member | writer | writer (terminal lock on `done` unless admin) | admin |
+| `/organizations/{orgDocId}/complianceItems/{itemId}` | Writers / Admins | member | writer | writer (terminal lock on `completed` unless admin) | admin |
 | `/test/connection` | Signed-in connectivity probe | get (`docId == 'connection'`) | deny | deny | deny |

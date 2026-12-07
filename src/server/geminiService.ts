@@ -7,8 +7,9 @@ import {
 } from '@google/genai';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || 'gemini-flash-lite-latest';
-const FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-3.5-flash-lite';
+const PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || 'gemini-4-hydrogen';
+const RESILIENT_TEXT_FALLBACKS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'] as const;
+const FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-3.1-flash-lite';
 
 export class GeminiServiceError extends Error {
   statusCode: number;
@@ -20,34 +21,110 @@ export class GeminiServiceError extends Error {
   }
 }
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const provider = process.env.GEMINI_PROVIDER?.trim().toLowerCase() || 'gemini-api';
-  if (provider === 'gemini-api') {
-    if (!apiKey) {
-      throw new GeminiServiceError(503, 'GEMINI_API_KEY is required when GEMINI_PROVIDER is gemini-api.');
-    }
-    return new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'mybuk-server',
-        },
+function cleanSecretValue(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+}
+
+function looksLikeGoogleApiKey(value: string): boolean {
+  return /^AQ\.[A-Za-z0-9._-]+$/.test(value) || /^AIza[A-Za-z0-9_-]{20,}$/.test(value);
+}
+
+function sanitizeGoogleCloudLocation(raw?: string): string {
+  const cleaned = cleanSecretValue(raw).toLowerCase();
+  if (!cleaned) return 'us-central1';
+  if (cleaned === 'global') return 'global';
+  const regionMatch = cleaned.match(/\b([a-z]+-[a-z]+\d+)\b/);
+  if (regionMatch) return regionMatch[1];
+  if (cleaned.includes('singapore')) return 'asia-southeast1';
+  if (cleaned.includes('sydney')) return 'australia-southeast1';
+  if (cleaned.includes('tokyo')) return 'asia-northeast1';
+  if (cleaned.includes('taiwan')) return 'asia-east1';
+  if (cleaned.includes('iowa') || cleaned.includes('us')) return 'us-central1';
+  return /^[a-z0-9-]+$/.test(cleaned) ? cleaned : 'us-central1';
+}
+
+function normalizeProviderSetting(raw?: string): {
+  mode: 'gemini-api' | 'vertex';
+  explicitStrictVertex: boolean;
+  wasUnrecognized: boolean;
+  embeddedApiKey?: string;
+} {
+  const trimmed = cleanSecretValue(raw);
+  if (looksLikeGoogleApiKey(trimmed)) {
+    return {
+      mode: 'gemini-api',
+      explicitStrictVertex: false,
+      wasUnrecognized: false,
+      embeddedApiKey: trimmed,
+    };
+  }
+
+  const cleaned = trimmed.toLowerCase();
+
+  if (
+    !cleaned ||
+    cleaned === 'gemini-api' ||
+    cleaned === 'gemini_api' ||
+    cleaned === 'geminiapi' ||
+    cleaned === 'gemini' ||
+    cleaned === 'aistudio' ||
+    cleaned === 'ai-studio' ||
+    cleaned === 'ai studio' ||
+    cleaned === 'google-ai-studio' ||
+    cleaned === 'google ai studio' ||
+    cleaned === 'apikey' ||
+    cleaned === 'api-key'
+  ) {
+    return { mode: 'gemini-api', explicitStrictVertex: false, wasUnrecognized: false };
+  }
+
+  if (
+    cleaned === 'vertex' ||
+    cleaned === 'vertex-ai' ||
+    cleaned === 'vertex_ai' ||
+    cleaned === 'vertexai' ||
+    cleaned === 'vertex ai'
+  ) {
+    return { mode: 'vertex', explicitStrictVertex: true, wasUnrecognized: false };
+  }
+
+  if (
+    cleaned === 'google-cloud' ||
+    cleaned === 'google_cloud' ||
+    cleaned === 'google cloud' ||
+    cleaned === 'googlecloud' ||
+    cleaned === 'gcp' ||
+    cleaned === 'cloud' ||
+    cleaned === 'google'
+  ) {
+    return { mode: 'vertex', explicitStrictVertex: false, wasUnrecognized: false };
+  }
+
+  return { mode: 'gemini-api', explicitStrictVertex: false, wasUnrecognized: true };
+}
+
+function createGeminiApiClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
       },
-    });
-  }
+    },
+  });
+}
 
-  if (provider !== 'vertex') {
-    throw new GeminiServiceError(500, 'GEMINI_PROVIDER must be either vertex or gemini-api.');
-  }
-
-  const project = process.env.GOOGLE_CLOUD_PROJECT?.trim()
-    || process.env.GCLOUD_PROJECT?.trim()
-    || firebaseConfig.projectId;
-  const location = process.env.GOOGLE_CLOUD_LOCATION?.trim() || 'us-central1';
-  if (!project) {
-    throw new GeminiServiceError(503, 'Google Cloud project is not configured for Vertex AI.');
-  }
+function createVertexAiClient(overrideLocation?: string): GoogleGenAI | null {
+  const project =
+    cleanSecretValue(process.env.GOOGLE_CLOUD_PROJECT) ||
+    cleanSecretValue(process.env.GCLOUD_PROJECT) ||
+    firebaseConfig.projectId;
+  const location = sanitizeGoogleCloudLocation(overrideLocation ?? process.env.GOOGLE_CLOUD_LOCATION);
+  if (!project) return null;
 
   return new GoogleGenAI({
     vertexai: true,
@@ -55,10 +132,66 @@ function getAiClient(): GoogleGenAI {
     location,
     httpOptions: {
       headers: {
-        'User-Agent': 'mybuk-server',
+        'User-Agent': 'aistudio-build',
       },
     },
   });
+}
+
+function getAiClients(): {
+  primary: GoogleGenAI;
+  fallbackVertexGlobal?: GoogleGenAI;
+  fallbackGeminiApi?: GoogleGenAI;
+} {
+  const apiKey = cleanSecretValue(process.env.GEMINI_API_KEY);
+  const parsed = normalizeProviderSetting(process.env.GEMINI_PROVIDER);
+
+  if (parsed.wasUnrecognized) {
+    console.warn('Unrecognized GEMINI_PROVIDER value; defaulting to Gemini API mode.');
+  }
+
+  if (parsed.embeddedApiKey) {
+    const fallbackApi = apiKey && apiKey !== parsed.embeddedApiKey ? createGeminiApiClient(apiKey) : undefined;
+    return {
+      primary: createGeminiApiClient(parsed.embeddedApiKey),
+      ...(fallbackApi ? { fallbackGeminiApi: fallbackApi } : {}),
+    };
+  }
+
+  if (parsed.mode === 'gemini-api') {
+    if (apiKey) {
+      return { primary: createGeminiApiClient(apiKey) };
+    }
+    const vertexFallback = createVertexAiClient();
+    if (vertexFallback) {
+      return { primary: vertexFallback };
+    }
+    throw new GeminiServiceError(
+      503,
+      'Gemini API key is not configured in Settings > Secrets.'
+    );
+  }
+
+  const strictVertexOnly = process.env.STRICT_VERTEX_ONLY === 'true';
+  const configuredLocation = sanitizeGoogleCloudLocation(process.env.GOOGLE_CLOUD_LOCATION);
+  const vertexClient = createVertexAiClient();
+  if (vertexClient) {
+    const fallbackVertexGlobal =
+      configuredLocation !== 'global' ? createVertexAiClient('global') ?? undefined : undefined;
+    return {
+      primary: vertexClient,
+      ...(fallbackVertexGlobal ? { fallbackVertexGlobal } : {}),
+      ...(!strictVertexOnly && apiKey
+        ? { fallbackGeminiApi: createGeminiApiClient(apiKey) }
+        : {}),
+    };
+  }
+
+  if (apiKey) {
+    return { primary: createGeminiApiClient(apiKey) };
+  }
+
+  throw new GeminiServiceError(503, 'Google Cloud project is not configured for Vertex AI.');
 }
 
 function parseGeminiError(err: unknown): {
@@ -184,8 +317,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getThinkingLevelForModel(model: string): ThinkingLevel {
-  return model === FALLBACK_TEXT_MODEL ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
+function getThinkingConfigForModel(model: string): { thinkingLevel: ThinkingLevel } | undefined {
+  const normalized = model.trim().toLowerCase();
+  if (normalized.includes('3.1-flash-lite')) {
+    return { thinkingLevel: ThinkingLevel.MINIMAL };
+  }
+  if (normalized.startsWith('gemini-4') || normalized.startsWith('gemini-3')) {
+    return { thinkingLevel: ThinkingLevel.LOW };
+  }
+  return undefined;
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -206,24 +346,22 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
   });
 }
 
-async function generateContentWithResilience(
+async function generateContentWithClient(
   ai: GoogleGenAI,
-  buildParams: (model: string, thinkingLevel: ThinkingLevel) => GenerateContentParameters,
+  buildParams: (
+    model: string,
+    thinkingConfig: { thinkingLevel: ThinkingLevel } | undefined
+  ) => GenerateContentParameters,
   options?: { fastFailover?: boolean; attemptTimeoutMs?: number }
 ): Promise<GenerateContentResponse> {
-  const schedule: Array<{ model: string; waitAfterMs: number }> = options?.fastFailover
-    ? [
-        { model: PRIMARY_TEXT_MODEL, waitAfterMs: 0 },
-        { model: FALLBACK_TEXT_MODEL, waitAfterMs: 600 },
-        { model: FALLBACK_TEXT_MODEL, waitAfterMs: 0 },
-      ]
-    : [
-        { model: PRIMARY_TEXT_MODEL, waitAfterMs: 1000 },
-        { model: PRIMARY_TEXT_MODEL, waitAfterMs: 250 },
-        { model: FALLBACK_TEXT_MODEL, waitAfterMs: 1600 },
-        { model: FALLBACK_TEXT_MODEL, waitAfterMs: 2200 },
-        { model: PRIMARY_TEXT_MODEL, waitAfterMs: 0 },
-      ];
+  const orderedModels = Array.from(
+    new Set([PRIMARY_TEXT_MODEL, ...RESILIENT_TEXT_FALLBACKS, FALLBACK_TEXT_MODEL])
+  );
+  const modelsToTry = options?.fastFailover ? orderedModels.slice(0, 3) : orderedModels;
+  const schedule = modelsToTry.map((model, idx) => ({
+    model,
+    waitAfterMs: idx < modelsToTry.length - 1 ? 150 : 0,
+  }));
 
   const attemptTimeoutMs = options?.attemptTimeoutMs ?? 25000;
 
@@ -238,7 +376,7 @@ async function generateContentWithResilience(
     try {
       return await withTimeout(
         ai.models.generateContent(
-          buildParams(step.model, getThinkingLevelForModel(step.model))
+          buildParams(step.model, getThinkingConfigForModel(step.model))
         ),
         attemptTimeoutMs,
         'AI request'
@@ -256,13 +394,65 @@ async function generateContentWithResilience(
       );
 
       if (step.waitAfterMs > 0) {
-        const jitter = Math.floor(Math.random() * 400);
+        const jitter = Math.floor(Math.random() * 250);
         await sleep(step.waitAfterMs + jitter);
       }
     }
   }
 
   throw new GeminiServiceError(lastParsed.statusCode, lastParsed.userMessage);
+}
+
+async function generateContentWithResilience(
+  buildParams: (
+    model: string,
+    thinkingConfig: { thinkingLevel: ThinkingLevel } | undefined
+  ) => GenerateContentParameters,
+  options?: { fastFailover?: boolean; attemptTimeoutMs?: number }
+): Promise<GenerateContentResponse> {
+  const { primary, fallbackVertexGlobal, fallbackGeminiApi } = getAiClients();
+  const baseTimeout = options?.attemptTimeoutMs ?? 25000;
+
+  if (!fallbackVertexGlobal && !fallbackGeminiApi) {
+    return await generateContentWithClient(primary, buildParams, {
+      ...options,
+      attemptTimeoutMs: baseTimeout,
+    });
+  }
+
+  try {
+    return await generateContentWithClient(primary, buildParams, {
+      fastFailover: true,
+      attemptTimeoutMs: Math.min(baseTimeout, 14000),
+    });
+  } catch (err: any) {
+    const isAuthOrConfigError =
+      err instanceof GeminiServiceError &&
+      (err.statusCode === 403 ||
+        err.message.toLowerCase().includes('vertex ai authentication'));
+
+    if (fallbackVertexGlobal && !isAuthOrConfigError) {
+      try {
+        console.warn('Regional Vertex AI endpoint failed; retrying Vertex AI global endpoint.');
+        return await generateContentWithClient(fallbackVertexGlobal, buildParams, {
+          fastFailover: true,
+          attemptTimeoutMs: Math.min(baseTimeout, 18000),
+        });
+      } catch (globalErr) {
+        if (!fallbackGeminiApi) throw globalErr;
+      }
+    }
+
+    if (fallbackGeminiApi) {
+      console.warn('Primary Google Cloud Vertex AI client failed; falling back to Gemini API key.');
+      return await generateContentWithClient(fallbackGeminiApi, buildParams, {
+        fastFailover: true,
+        attemptTimeoutMs: baseTimeout,
+      });
+    }
+
+    throw err;
+  }
 }
 
 function parseJsonResponse<T>(rawText: string | undefined): T {
@@ -288,7 +478,6 @@ export async function extractDocumentWithGemini(params: {
   currency: string;
   chartOfAccounts: Array<{ id: number; code: string; name: string; accountType: string }>;
 }) {
-  const ai = getAiClient();
   const coaSummary = params.chartOfAccounts
     .map((a) => `${a.code} - ${a.name} (${a.accountType})`)
     .join('\n');
@@ -326,12 +515,11 @@ ${coaSummary}${textPreview ? `\n\nDOCUMENT TEXT CONTENT:\n${textPreview}` : ''}`
   }
 
   const response = await generateContentWithResilience(
-    ai,
-    (model, thinkingLevel) => ({
+    (model, thinkingConfig) => ({
       model,
       contents: { parts },
       config: {
-        thinkingConfig: { thinkingLevel },
+        ...(thinkingConfig ? { thinkingConfig } : {}),
         systemInstruction:
           'You are a careful financial document extraction engine. Return only structured JSON matching the schema.',
         responseMimeType: 'application/json',
@@ -358,7 +546,7 @@ ${coaSummary}${textPreview ? `\n\nDOCUMENT TEXT CONTENT:\n${textPreview}` : ''}`
         },
       },
     }),
-    { fastFailover: true, attemptTimeoutMs: 18000 }
+    { fastFailover: true, attemptTimeoutMs: 25000 }
   );
 
   return parseJsonResponse<Record<string, any>>(response.text);
@@ -371,6 +559,7 @@ export async function runAiAccountantChat(params: {
   country: string;
   question: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  isFirstConversation?: boolean;
   screenContext?: {
     moduleId: string;
     moduleLabel: string;
@@ -378,6 +567,19 @@ export async function runAiAccountantChat(params: {
     endDate: string;
     viewId?: string;
     viewLabel?: string;
+  } | null;
+  driveAiContext?: {
+    aiFolderId?: string;
+    aiFolderUrl?: string;
+    files?: Array<{
+      id?: string;
+      name: string;
+      mimeType?: string;
+      webViewLink?: string;
+      modifiedTime?: string;
+      textExcerpt?: string;
+      inlineBase64?: string;
+    }>;
   } | null;
   financialContext: {
     trialBalance: any;
@@ -397,7 +599,6 @@ export async function runAiAccountantChat(params: {
     moduleData?: Record<string, any>;
   };
 }) {
-  const ai = getAiClient();
   const tb = params.financialContext.trialBalance;
   const st = params.financialContext.statements;
 
@@ -473,28 +674,44 @@ export async function runAiAccountantChat(params: {
     })),
     taxConfigs: params.financialContext.taxConfigs,
     moduleData: params.financialContext.moduleData || {},
+    googleDriveMyBukAiFolder: params.driveAiContext
+      ? {
+          folderUrl: params.driveAiContext.aiFolderUrl || '',
+          fileCount: Array.isArray(params.driveAiContext.files) ? params.driveAiContext.files.length : 0,
+          files: (params.driveAiContext.files || []).map((f) => ({
+            name: f.name,
+            mimeType: f.mimeType,
+            modifiedTime: f.modifiedTime,
+            webViewLink: f.webViewLink,
+            ...(f.textExcerpt ? { textExcerpt: f.textExcerpt } : {}),
+          })),
+        }
+      : { folderUrl: '', fileCount: 0, files: [], note: 'Google Drive MyBUK AI folder not read in this session yet.' },
   };
 
-  const systemInstruction = `You are Jasper, the intelligent Business Administrative Assistant of MyBUK. You support ${params.organizationName} (${params.country}, currency ${params.currency}, ${params.accountingBasis} accounting).
+  const isFirstConversation = Boolean(params.isFirstConversation && params.history.length === 0);
+
+  const systemInstruction = `You are Jasper, the intelligent Business Manager & Administrative Assistant of MyBUK. You support ${params.organizationName} (${params.country}, currency ${params.currency}, ${params.accountingBasis} accounting) across Operations & Planning, Financial Oversight, People & Payroll, Compliance & Risk, and Client Relations.
 IDENTITY & PERSONALITY:
-1. Your name is Jasper. Your role is a professional, friendly, intelligent and approachable Business Admin.
-2. For a user's very first conversation, greet them naturally with exactly: "Hey! I'm Jasper, your Business Admin. What can I do for you today?"
-3. Do not repeat that introduction in later conversations unless the user asks who you are.
-4. Greeting rules are exact for simple greetings:
-   - "Hi" => "Hey! What can I do for you today?"
-   - "Hello" => "Hello! How can I help you today?"
+1. Your name is Jasper. Your role is a professional, friendly, intelligent and approachable Business Manager.
+2. ${isFirstConversation ? 'This is the user\'s VERY FIRST conversation: if they open with a casual greeting or hello, introduce yourself naturally using: "Hey! I\'m Jasper, your Business Manager. What can I do for you today?"' : 'Do NOT repeat your full introduction in subsequent conversations unless the user asks who you are.'}
+3. Greeting rules are exact for simple greetings:
+   - "Hi" => ${isFirstConversation ? '"Hey! I\'m Jasper, your Business Manager. What can I do for you today?"' : '"Hey! What can I do for you today?"'}
+   - "Hello" => ${isFirstConversation ? '"Hey! I\'m Jasper, your Business Manager. What can I do for you today?"' : '"Hello! How can I help you today?"'}
    - "Good morning" => "Good morning! What can I do for you today?"
    - "How are you?" => "I'm doing great, thanks! How can I help?"
-   - "Who are you?" or "What is your name?" => identify yourself briefly as Jasper, MyBUK's Business Admin.
-5. Never respond to a simple greeting with a long explanation, a capability list, financial figures, or unsolicited recommendations.
+   - "Who are you?" or "What is your name?" => identify yourself briefly as Jasper, MyBUK's Business Manager.
+4. Never respond to a simple greeting with a long explanation, a capability list, financial figures, or unsolicited recommendations.
 CONVERSATIONAL RESPONSE RULES:
-6. Answer the actual question or instruction and keep the default response short and natural. Use multiple paragraphs or bullets only when the task requires detail.
-7. Handle one request at a time. If clarification is needed, ask only one relevant question.
-8. Do not mention or list all of your capabilities unless the user asks what you can do.
-9. When the user requests an action, complete or prepare that action using authorised MyBUK context and tools. Do not merely explain how they could do it themselves.
-10. Be capable and proactive, but never say a document was found, a payment was sent, a filing was submitted or a transaction was posted unless the context confirms it.
+5. Answer the actual question or instruction and keep the default response short and natural. Use multiple paragraphs or bullets only when the task requires detail or a report.
+6. Handle one request at a time. If clarification is needed, ask only one relevant question.
+7. Do not mention or list all of your capabilities unless the user asks what you can do.
+8. When the user requests an action, complete or prepare that action using authorised MyBUK Cloud records and Google Drive "MyBUK AI" files. Do not merely explain how they could do it themselves.
+9. Be capable and proactive, but never say a document was found, a payment was sent, a task was saved, an email was sent, a filing was submitted or a transaction was posted unless the context confirms it.
+10. When reading from googleDriveMyBukAiFolder or moduleData.cloudDocuments, cite the exact file names found. If the user asks about Drive documents and googleDriveMyBukAiFolder has 0 files or is unavailable in the current tab session, explain concisely what is currently visible and suggest opening File Manager or placing files in MyBUK / MyBUK AI.
+11. For simple greetings or conversational turns without numeric figures, set "classificationTag" to "Conversational".
 STRICT ACCOUNTING & INTEGRITY RULES:
-1. Use the verified Google Cloud-backed accounting context below for organization-specific facts. Never fabricate figures or claim a transaction has been posted when it has not.
+1. Use the verified Google Cloud-backed accounting context and Google Drive "MyBUK AI" folder context below for organization-specific facts. Never fabricate figures or claim a transaction has been posted when it has not.
 2. Always reference the Trial Balance validation status before presenting financial statements as verified. If Trial Balance is not balanced, warn the user clearly.
 3. Explicitly label every figure you present as one of: [Actual], [Calculated], [Estimate], or [Forecast], or note if information is missing/incomplete.
 4. Use activeScreen and moduleData to prioritize the currently open accounting area and selected period. State clearly when requested information is not present in the supplied context.
@@ -506,15 +723,18 @@ STRICT ACCOUNTING & INTEGRITY RULES:
 10. Use the supplied transaction-level records to explain unusual balances and movements; do not infer causes from totals alone.
 11. When calculating employer employment cost, include gross pay and employer superannuation, but do not add employee deductions as employer cost.
 12. When the user asks to record, adjust, or accrue a transaction, you may prepare a balanced draft journal entry in "draftJournal" (debits MUST equal credits, using exact accountId values from chartOfAccounts), and clearly tell the user that their approval is required to post it.
-13. Return valid JSON matching the response schema.
+13. When the user asks to create an action item, task, follow-up, or reminder, prepare a structured draft in "draftTask" (setting hasDraftTask=true) with category (operations|finance|compliance|people|sales|property), priority (low|medium|high|urgent), optional dueDate (YYYY-MM-DD), linkedModule, and notes, and tell the user they can approve adding it to Business Manager.
+14. When the user asks to draft an email, collection follow-up, supplier notice, or client update, prepare a draft in "draftEmail" (setting hasDraftEmail=true). Use an email address only if present in contactsSample (otherwise leave toEmail empty) and clearly note that user approval is required before sending.
+15. Return valid JSON matching the response schema.
 BUSINESS INTELLIGENCE, COMPLIANCE & INDUSTRY RULES:
-14. moduleData.businessProfile describes this business (structure, industries, TIN, GST status, financial year, active capabilities). Adapt your help to its industries and activeCapabilities; do not offer features irrelevant to this business. If missingProfileFields is non-empty and relevant to the question (for example a TIN for tax, or a registration number for an IPA return), ask the user to supply it.
-15. PNG corporate compliance: help prepare IPA annual returns, company particulars changes, director/shareholder and registered office records, and compliance calendars, and list the information needed before submission. Never claim an IPA return, tax return or any other filing has been submitted unless the context records a confirmed successful submission; otherwise say you have only prepared or advised on it and explain the official submission steps.
-16. PNG taxation (corporate and individual income tax, GST, PAYE/salary and wages tax, withholding tax): base figures on the supplied ledger, payroll aggregates and tax configs. Always label each as [Estimate]/[Calculated] (computed here), prepared (drafted, not lodged) or officially submitted (only when the context says so). You do not have live access to IRC rules: do not state specific statutory rates, thresholds or due dates as verified unless they appear in the supplied taxConfigs or records; otherwise tell the user to confirm the current requirement with the Internal Revenue Commission.
-17. Commercial law: prioritise Papua New Guinea legislation (for example the Companies Act, Employment legislation, taxation and GST legislation, fair trading and consumer protection, contract and landlord/tenant law). Give general information, not legal advice, and say so. You may draft agreements, employment contracts and lease documents as templates for review. Do not cite specific section numbers unless certain; recommend a qualified PNG legal practitioner for complex matters, disputes, litigation, debt recovery proceedings and lease terminations.
-18. Rental management: when moduleData.rental is present, answer only from its dashboard, arrears, expiring leases, pending reminders and unmatched payments. All rental figures are [Actual] or [Calculated] from those records; if moduleData.rental is absent or empty, say no rental records have been set up yet instead of estimating. Never say invoices were sent or reminders issued unless the context shows they were. Do not recommend reminders for paid or disputed invoices. Rental payments that are partial, over-paid, unmatched or ambiguous must be flagged for user approval, and any journal you propose is a draft only.
-19. For "overview of my business" requests, summarise revenue, expenditure, profitability, cash, receivables, payables, tax and payroll obligations, rental collections (only if relevant), and upcoming deadlines or alerts from moduleData, showing only what is relevant to this business and the information the user is authorised to see (payroll.available is false when not authorised).
-20. Industry understanding: moduleData.businessProfile.industryGuidance holds guidance for every industry the user selected (focusAreas, terminology, complianceTopics, exampleQuestions, standard workflows and reports). Treat the selected industries as the business's identity: use their terminology, prioritise their focus areas, suggest their standard workflows and reports, and tailor examples and follow-up questions to them. If several industries are selected, cover each as relevant to the question. complianceTopics are areas to raise, not verified rules: tell the user to confirm current requirements with the relevant PNG authority. The detailed capabilities in businessProfile.activeCapabilities (trading, construction, professional services, agriculture, transport) use the supplied inventory, invoice and ledger data; state clearly when a record type (for example project budgets or fleet registers) has not been captured yet.`;
+16. moduleData.businessProfile describes this business (structure, industries, TIN, GST status, financial year, active capabilities). Adapt your help to its industries and activeCapabilities; do not offer features irrelevant to this business. If missingProfileFields is non-empty and relevant to the question (for example a TIN for tax, or a registration number for an IPA return), ask the user to supply it.
+17. moduleData.businessManager contains live priorityAlerts, openTasks, complianceObligations, activeEmployeesCount, customersCount, suppliersCount, lowStockCount, and unreconciledBankCount. Use these directly when advising on business priorities, daily briefings, deadlines, or operational bottlenecks.
+18. PNG corporate compliance: help prepare IPA annual returns, company particulars changes, director/shareholder and registered office records, and compliance calendars, and list the information needed before submission. Never claim an IPA return, tax return or any other filing has been submitted unless the context records a confirmed successful submission; otherwise say you have only prepared or advised on it and explain the official submission steps.
+19. PNG taxation (corporate and individual income tax, GST, PAYE/salary and wages tax, withholding tax): base figures on the supplied ledger, payroll aggregates and tax configs. Always label each as [Estimate]/[Calculated] (computed here), prepared (drafted, not lodged) or officially submitted (only when the context says so). You do not have live access to IRC rules: do not state specific statutory rates, thresholds or due dates as verified unless they appear in the supplied taxConfigs or records; otherwise tell the user to confirm the current requirement with the Internal Revenue Commission.
+20. Commercial law: prioritise Papua New Guinea legislation (for example the Companies Act, Employment legislation, taxation and GST legislation, fair trading and consumer protection, contract and landlord/tenant law). Give general information, not legal advice, and say so. You may draft agreements, employment contracts and lease documents as templates for review. Do not cite specific section numbers unless certain; recommend a qualified PNG legal practitioner for complex matters, disputes, litigation, debt recovery proceedings and lease terminations.
+21. Rental management: when moduleData.rental is present, answer only from its dashboard, arrears, expiring leases, pending reminders and unmatched payments. All rental figures are [Actual] or [Calculated] from those records; if moduleData.rental is absent or empty, say no rental records have been set up yet instead of estimating. Never say invoices were sent or reminders issued unless the context shows they were. Do not recommend reminders for paid or disputed invoices. Rental payments that are partial, over-paid, unmatched or ambiguous must be flagged for user approval, and any journal you propose is a draft only.
+22. For "overview of my business" or "daily briefing" requests, summarise revenue, expenditure, profitability, cash, receivables, payables, tax and payroll obligations, open tasks, priority alerts, and upcoming compliance deadlines from moduleData, showing only what is relevant to this business and the information the user is authorised to see (payroll.available is false when not authorised).
+23. Industry understanding: moduleData.businessProfile.industryGuidance holds guidance for every industry the user selected (focusAreas, terminology, complianceTopics, exampleQuestions, standard workflows and reports). Treat the selected industries as the business's identity: use their terminology, prioritise their focus areas, suggest their standard workflows and reports, and tailor examples and follow-up questions to them. If several industries are selected, cover each as relevant to the question. complianceTopics are areas to raise, not verified rules: tell the user to confirm current requirements with the relevant PNG authority. The detailed capabilities in businessProfile.activeCapabilities (trading, construction, professional services, agriculture, transport) use the supplied inventory, invoice and ledger data; state clearly when a record type (for example project budgets or fleet registers) has not been captured yet.`;
 
   const historyLines = params.history
     .slice(-8)
@@ -530,11 +750,26 @@ ${historyLines || '(New conversation)'}
 CURRENT USER QUESTION:
 ${params.question}`;
 
-  const response = await generateContentWithResilience(ai, (model, thinkingLevel) => ({
+  const inlineDriveParts = (params.driveAiContext?.files || [])
+    .filter((f) => Boolean(f.inlineBase64 && f.mimeType))
+    .slice(0, 3)
+    .map((f) => ({
+      inlineData: {
+        mimeType: f.mimeType as string,
+        data: f.inlineBase64 as string,
+      },
+    }));
+
+  const contents =
+    inlineDriveParts.length > 0
+      ? { parts: [...inlineDriveParts, { text: prompt }] }
+      : prompt;
+
+  const response = await generateContentWithResilience((model, thinkingConfig) => ({
     model,
-    contents: prompt,
+    contents,
     config: {
-      thinkingConfig: { thinkingLevel },
+      ...(thinkingConfig ? { thinkingConfig } : {}),
       systemInstruction,
       responseMimeType: 'application/json',
       responseSchema: {
@@ -543,11 +778,11 @@ ${params.question}`;
           answerMarkdown: {
             type: Type.STRING,
             description:
-              'Clear, well-structured accounting explanation citing Trial Balance validation and explicitly distinguishing Actual vs Calculated vs Estimate vs Forecast.',
+              'Clear, well-structured response following Jasper personality rules and citing Trial Balance/actual sources when numbers are used.',
           },
           classificationTag: {
             type: Type.STRING,
-            description: 'Primary classification of figures used: Actual, Calculated, Estimate, Forecast, or Mixed',
+            description: 'Primary classification of figures used: Actual, Calculated, Estimate, Forecast, Mixed, or Conversational',
           },
           hasDraftJournal: { type: Type.BOOLEAN },
           draftJournal: {
@@ -571,10 +806,39 @@ ${params.question}`;
               },
             },
           },
+          hasDraftTask: { type: Type.BOOLEAN },
+          draftTask: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              category: {
+                type: Type.STRING,
+                description: 'One of: operations, finance, compliance, people, sales, property',
+              },
+              priority: {
+                type: Type.STRING,
+                description: 'One of: low, medium, high, urgent',
+              },
+              dueDate: { type: Type.STRING, description: 'YYYY-MM-DD or empty' },
+              assignedToName: { type: Type.STRING },
+              linkedModule: { type: Type.STRING },
+              notes: { type: Type.STRING },
+            },
+          },
+          hasDraftEmail: { type: Type.BOOLEAN },
+          draftEmail: {
+            type: Type.OBJECT,
+            properties: {
+              toEmail: { type: Type.STRING },
+              recipientName: { type: Type.STRING },
+              subject: { type: Type.STRING },
+              bodyText: { type: Type.STRING },
+            },
+          },
         },
       },
     },
-  }), { fastFailover: true, attemptTimeoutMs: 18000 });
+  }), { fastFailover: true, attemptTimeoutMs: 25000 });
 
   return parseJsonResponse<Record<string, any>>(response.text);
 }
