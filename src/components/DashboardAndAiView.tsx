@@ -21,6 +21,8 @@ import {
   ListChecks,
   Mail,
   Send,
+  Inbox,
+  RefreshCw,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -35,10 +37,13 @@ import type {
   TaskPriority,
 } from '../lib/businessManagerPure';
 import { getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
+import { classifyEmailForReply } from '../lib/inboxFilter';
 import {
+  listInboxEmails,
   readMyBukAiDriveFolder,
   sendWorkspaceEmail,
   type DriveAiFolderReadResult,
+  type InboxEmailMessage,
 } from '../lib/workspaceClient';
 import { ClaudiaRingMark, ConfirmActionModal, StatusTag, formatMoney } from './Formatters';
 import { Modal } from './Modal';
@@ -604,6 +609,7 @@ export function AiAccountantView({
   onClose,
   driveConnected,
   onConnectDrive,
+  invoices = [],
 }: {
   org: Organization;
   onJournalPosted: () => void;
@@ -612,7 +618,8 @@ export function AiAccountantView({
   layout: 'page' | 'popup';
   onClose?: () => void;
   driveConnected?: boolean;
-  onConnectDrive?: () => void;
+  onConnectDrive?: () => void | Promise<void>;
+  invoices?: any[];
 }) {
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
@@ -630,11 +637,22 @@ export function AiAccountantView({
     recipientName?: string;
     subject: string;
     bodyText: string;
+    replyToMessageId?: string;
+    replyToThreadId?: string;
+    inReplyToHeader?: string;
+    referencesHeader?: string;
+    approvedSalesDocId?: number;
+    approvedSalesDocNumber?: string;
     key: string;
   } | null>(null);
   const [sendingDraftEmail, setSendingDraftEmail] = useState(false);
   const [sentEmailKeys, setSentEmailKeys] = useState<Record<string, boolean>>({});
   const [copiedEmailIdx, setCopiedEmailIdx] = useState<number | null>(null);
+  const [pendingDraftSalesDoc, setPendingDraftSalesDoc] = useState<any | null>(null);
+  const [savingSalesDoc, setSavingSalesDoc] = useState(false);
+  const [approvedSalesDocsByKey, setApprovedSalesDocsByKey] = useState<
+    Record<string, { id: number; invoiceNumber: string; docKind: string; status: string }>
+  >({});
   const [actionNotice, setActionNotice] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(layout === 'page');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
@@ -646,6 +664,10 @@ export function AiAccountantView({
   const [deletingConversation, setDeletingConversation] = useState(false);
   const [driveAiSnapshot, setDriveAiSnapshot] = useState<DriveAiFolderReadResult | null>(null);
   const [syncingDriveAi, setSyncingDriveAi] = useState(false);
+  const [inboxEmails, setInboxEmails] = useState<InboxEmailMessage[]>([]);
+  const [syncingInbox, setSyncingInbox] = useState(false);
+  const [inboxError, setInboxError] = useState('');
+  const [inboxOpen, setInboxOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -672,6 +694,42 @@ export function AiAccountantView({
     }
   };
 
+  const syncCustomerInbox = async (silent = false): Promise<InboxEmailMessage[] | null> => {
+    const token = getWorkspaceAccessToken();
+    if (!token) {
+      setInboxEmails([]);
+      return null;
+    }
+    if (!silent) {
+      setSyncingInbox(true);
+    }
+    setInboxError('');
+    try {
+      const msgs = await listInboxEmails({
+        accessToken: token,
+        maxResults: 12,
+      });
+      setInboxEmails(msgs);
+      return msgs;
+    } catch (err: any) {
+      setInboxError(err?.message || 'Could not read inbox emails.');
+      return null;
+    } finally {
+      if (!silent) {
+        setSyncingInbox(false);
+      }
+    }
+  };
+
+  const handleVerifyMailSession = async () => {
+    if (!onConnectDrive) return;
+    await Promise.resolve(onConnectDrive());
+    if (getWorkspaceAccessToken()) {
+      void syncMyBukAiDrive();
+      void syncCustomerInbox();
+    }
+  };
+
   const loadConversations = async (selectLatest = true) => {
     try {
       const res = await mybukApi.getAiConversations(org.id);
@@ -692,10 +750,24 @@ export function AiAccountantView({
     void loadConversations(!startWithNewChat);
     if (getWorkspaceAccessToken()) {
       void syncMyBukAiDrive();
+      void syncCustomerInbox();
     } else {
       setDriveAiSnapshot(null);
+      setInboxEmails([]);
     }
   }, [org.id, startWithNewChat, driveConnected]);
+
+  useEffect(() => {
+    if (!getWorkspaceAccessToken()) return;
+    const timer = window.setInterval(() => {
+      void syncCustomerInbox(true);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [org.id, driveConnected]);
+
+  const hasMailToken = Boolean(getWorkspaceAccessToken());
+  const unreadInboxEmails = inboxEmails.filter((m) => m.isUnread);
+  const connectedMailboxLabel = org.driveConnectedEmail || '';
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
@@ -713,26 +785,33 @@ export function AiAccountantView({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [question]);
 
-  const handleSend = async (promptText?: string) => {
+  const handleSend = async (promptText?: string, overrideInbox?: InboxEmailMessage[] | null) => {
     const q = (promptText ?? question).trim();
     if (!q || busy) return;
     setBusy(true);
     setError('');
-    setQuestion('');
+    if (!promptText) setQuestion('');
     setOptimisticUserMsg(q);
-    if (textareaRef.current) {
+    if (textareaRef.current && !promptText) {
       textareaRef.current.style.height = 'auto';
     }
     try {
       let freshDriveContext = driveAiSnapshot;
+      let freshInboxContext: InboxEmailMessage[] | null = overrideInbox ?? inboxEmails;
       if (getWorkspaceAccessToken()) {
-        freshDriveContext = (await syncMyBukAiDrive()) || driveAiSnapshot;
+        const [driveSnap, inboxSnap] = await Promise.all([
+          syncMyBukAiDrive(),
+          overrideInbox ? Promise.resolve(overrideInbox) : syncCustomerInbox(),
+        ]);
+        freshDriveContext = driveSnap || driveAiSnapshot;
+        freshInboxContext = inboxSnap || inboxEmails;
       }
       const res = await mybukApi.sendAiChat(org.id, {
         question: q,
         conversationId: activeConvId,
         screenContext,
         driveAiContext: freshDriveContext,
+        inboxEmailsContext: freshInboxContext,
       });
       setOptimisticUserMsg(null);
       setActiveConvId(res.conversation.id);
@@ -744,7 +823,7 @@ export function AiAccountantView({
       });
     } catch (err: any) {
       setOptimisticUserMsg(null);
-      setQuestion(q);
+      if (!promptText) setQuestion(q);
       setError(err?.message || 'Jasper could not answer right now.');
     } finally {
       setBusy(false);
@@ -938,9 +1017,121 @@ export function AiAccountantView({
     }
   };
 
+  const handleSaveDraftSalesDoc = async () => {
+    if (!pendingDraftSalesDoc) return;
+    setSavingSalesDoc(true);
+    setError('');
+    setActionNotice('');
+    try {
+      const contactName = String(pendingDraftSalesDoc.contactName || '').trim() || 'Customer';
+      const contactEmail = String(pendingDraftSalesDoc.contactEmail || '').trim().toLowerCase();
+      let matchedContactId: number | null = null;
+      try {
+        const contactsRes = await mybukApi.getContacts(org.id);
+        const existing = (contactsRes?.contacts || []).find(
+          (c: any) =>
+            (contactEmail && String(c.email || '').trim().toLowerCase() === contactEmail) ||
+            String(c.name || '').trim().toLowerCase() === contactName.toLowerCase()
+        );
+        if (existing?.id) {
+          matchedContactId = Number(existing.id);
+        } else if (contactName) {
+          const createdContact = await mybukApi.createContact(org.id, {
+            name: contactName,
+            email: contactEmail,
+            contactType: 'customer',
+          });
+          matchedContactId = Number(createdContact?.contact?.id || 0) || null;
+        }
+      } catch {
+        // Proceed with contactName even if contact lookup/create fails
+      }
+
+      const accountsRes = await mybukApi.getAccounts(org.id);
+      const revAccount =
+        (accountsRes?.accounts || []).find((a) => a.accountType === 'revenue' && a.code === '4000') ||
+        (accountsRes?.accounts || []).find((a) => a.accountType === 'revenue') ||
+        accountsRes?.accounts?.[0];
+
+      const docKind =
+        pendingDraftSalesDoc.docKind === 'invoice' ? 'invoice' : 'quotation';
+      const issueDate =
+        String(pendingDraftSalesDoc.issueDate || '').trim() ||
+        new Date().toISOString().slice(0, 10);
+      const dueDate = String(pendingDraftSalesDoc.dueDate || '').trim() || issueDate;
+
+      const lines = (Array.isArray(pendingDraftSalesDoc.lines) ? pendingDraftSalesDoc.lines : []).map(
+        (line: any) => ({
+          description: String(line.description || 'Item').trim(),
+          accountId: Number(line.accountId) || Number(revAccount?.id || 1),
+          quantity: Math.max(0.01, Number(line.quantity) || 1),
+          unitPrice: Math.max(0, Number(line.unitPrice) || 0),
+          taxRate: Math.max(0, Number(line.taxRate) || 0),
+        })
+      );
+
+      const created = await mybukApi.createInvoice(org.id, {
+        direction: 'sales',
+        docKind,
+        contactId: matchedContactId,
+        contactName,
+        issueDate,
+        dueDate,
+        notes: String(pendingDraftSalesDoc.notes || '').trim(),
+        approveAndPost: true,
+        lines,
+      });
+      const createdId = Number(created?.invoice?.id || 0);
+      const createdNum =
+        created?.invoice?.invoiceNumber || (docKind === 'quotation' ? 'Quotation' : 'Invoice');
+      const createdStatus = String(created?.invoice?.status || 'approved');
+      if (pendingDraftSalesDoc.__msgKey) {
+        setApprovedSalesDocsByKey((prev) => ({
+          ...prev,
+          [pendingDraftSalesDoc.__msgKey]: {
+            id: createdId,
+            invoiceNumber: createdNum,
+            docKind,
+            status: createdStatus,
+          },
+        }));
+      }
+      setActionNotice(
+        `Approved ${createdNum} (${docKind === 'invoice' ? 'Invoice posted' : 'Quotation approved'}) for ${contactName}. You can now send the customer reply.`
+      );
+      setPendingDraftSalesDoc(null);
+      onJournalPosted();
+    } catch (err: any) {
+      setError(err?.message || 'Could not approve Quotation / Invoice.');
+    } finally {
+      setSavingSalesDoc(false);
+    }
+  };
+
+  const handleDraftReplyForInboxEmail = (email: InboxEmailMessage) => {
+    setInboxOpen(false);
+    const prompt = [
+      `Reply to this incoming email and prepare any quote, invoice, vacancy, or business response needed:`,
+      `Message ID: ${email.id}`,
+      `Thread ID: ${email.threadId}`,
+      `From: ${email.fromName} <${email.fromEmail}>`,
+      `Subject: ${email.subject}`,
+      `Body:\n${email.bodyText || email.snippet}`,
+    ].join('\n');
+    void handleSend(prompt, inboxEmails);
+  };
+
   const handleSendDraftEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingDraftEmail) return;
+    if (
+      !pendingDraftEmail.replyToMessageId &&
+      !pendingDraftEmail.replyToThreadId &&
+      !pendingDraftEmail.inReplyToHeader
+    ) {
+      setError('Jasper only sends replies to incoming emails from Email Inbox.');
+      return;
+    }
     const toEmail = pendingDraftEmail.toEmail.trim();
     const subject = pendingDraftEmail.subject.trim();
     const bodyText = pendingDraftEmail.bodyText.trim();
@@ -948,8 +1139,18 @@ export function AiAccountantView({
       setError('Recipient email, subject, and message body are required.');
       return;
     }
+    const senderCheck = classifyEmailForReply({
+      fromEmail: toEmail,
+      fromName: pendingDraftEmail.recipientName,
+      subject,
+    });
+    if (!senderCheck.replyEligible) {
+      setError('Jasper does not reply to subscriptions, newsletters, or generic automated emails.');
+      return;
+    }
     const token = getWorkspaceAccessToken();
-    const providerLabel = getWorkspaceProvider() === 'microsoft' ? 'Outlook' : 'Gmail';
+    const provider = getWorkspaceProvider();
+    const providerLabel = provider === 'microsoft' ? 'Outlook' : 'Gmail';
     if (!token) {
       setError(`Verify your ${providerLabel} mail session before sending email from Jasper.`);
       return;
@@ -963,9 +1164,32 @@ export function AiAccountantView({
         toEmail,
         subject,
         bodyText,
+        threadId: pendingDraftEmail.replyToThreadId || undefined,
+        inReplyToMessageId: pendingDraftEmail.inReplyToHeader || undefined,
+        references: pendingDraftEmail.referencesHeader || undefined,
+        replyToGraphMessageId:
+          provider === 'microsoft' ? pendingDraftEmail.replyToMessageId || undefined : undefined,
+        provider,
       });
+      if (pendingDraftEmail.approvedSalesDocId) {
+        try {
+          await mybukApi.markInvoiceSent(
+            org.id,
+            pendingDraftEmail.approvedSalesDocId,
+            toEmail
+          );
+          onJournalPosted();
+        } catch {
+          // Email reply already delivered; keep success feedback intact
+        }
+      }
       setSentEmailKeys((prev) => ({ ...prev, [pendingDraftEmail.key]: true }));
-      setActionNotice(`Email sent to ${toEmail} via ${providerLabel}.`);
+      void syncCustomerInbox(true);
+      setActionNotice(
+        pendingDraftEmail.approvedSalesDocNumber
+          ? `Sent ${pendingDraftEmail.approvedSalesDocNumber} in reply to ${toEmail} via ${providerLabel}.`
+          : `Reply sent in thread to ${toEmail} via ${providerLabel}.`
+      );
       setPendingDraftEmail(null);
     } catch (err: any) {
       setError(err?.message || `Could not send email via ${providerLabel}.`);
@@ -1204,7 +1428,32 @@ export function AiAccountantView({
                 ) : null}
               </div>
             )}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !inboxOpen;
+                  setInboxOpen(next);
+                  if (next && getWorkspaceAccessToken() && inboxEmails.length === 0 && !syncingInbox) {
+                    void syncCustomerInbox();
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                  inboxOpen
+                    ? 'border-[#f5a623]/70 bg-[#f5a623]/15 text-[#ffd18a]'
+                    : 'border-gray-700 bg-[#252930] text-gray-300 hover:border-[#f5a623]/50 hover:text-white'
+                }`}
+              >
+                <Inbox className="h-3.5 w-3.5 text-[#f5a623]" />
+                <span>
+                  Email Inbox
+                  {unreadInboxEmails.length > 0
+                    ? ` (${unreadInboxEmails.length} unread)`
+                    : inboxEmails.length > 0
+                      ? ` (${inboxEmails.length})`
+                      : ''}
+                </span>
+              </button>
               {activeConv && (
                 <button
                   type="button"
@@ -1243,6 +1492,181 @@ export function AiAccountantView({
                 >
                   <X className="h-4 w-4" />
                 </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!inboxOpen && (!hasMailToken || inboxError) && (
+          <div className="border-b border-amber-800/60 bg-amber-950/35 px-4 py-2 text-xs text-amber-200">
+            <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
+              <span>
+                {inboxError ||
+                  `Verify your mail session${connectedMailboxLabel ? ` (${connectedMailboxLabel})` : ''} so Jasper can check incoming emails and draft replies.`}
+              </span>
+              {onConnectDrive && (
+                <button
+                  type="button"
+                  onClick={() => void handleVerifyMailSession()}
+                  className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] shrink-0"
+                >
+                  Verify Session
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!inboxOpen && hasMailToken && !inboxError && unreadInboxEmails.length > 0 && (
+          <div className="border-b border-gray-700/70 bg-[#202328] px-4 py-2 text-xs">
+            <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[#f5a623]" />
+                <span className="truncate text-gray-200">
+                  New email from{' '}
+                  <strong className="text-white">
+                    {unreadInboxEmails[0].fromName || unreadInboxEmails[0].fromEmail}
+                  </strong>
+                  : &ldquo;{unreadInboxEmails[0].subject}&rdquo;
+                  {unreadInboxEmails.length > 1 ? ` (+${unreadInboxEmails.length - 1} more unread)` : ''}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleDraftReplyForInboxEmail(unreadInboxEmails[0])}
+                  className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] disabled:opacity-40 transition"
+                >
+                  Draft Reply
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInboxOpen(true)}
+                  className="rounded-lg border border-gray-700 bg-[#292c32] px-2.5 py-1 text-[11px] text-gray-200 hover:bg-[#32363e] transition"
+                >
+                  View Inbox
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {inboxOpen && (
+          <div className="border-b border-gray-700/80 bg-[#202328] px-4 py-3 text-xs">
+            <div className="mx-auto max-w-4xl space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-white">
+                    Email Inbox{connectedMailboxLabel ? ` · ${connectedMailboxLabel}` : ''}
+                  </span>
+                  <span className="ml-2 text-[11px] text-gray-400">
+                    All incoming emails (subscriptions &amp; generic automated emails excluded).
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {inboxEmails.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setInboxOpen(false);
+                        void handleSend(
+                          'Review my recent inbox emails and draft the highest-priority reply (quotes, invoices, vacancies, suppliers, or general inquiries), skipping subscriptions and automated emails.',
+                          inboxEmails
+                        );
+                      }}
+                      className="rounded-lg bg-[#f5a623] hover:bg-[#ffb638] disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-bold text-gray-950 transition"
+                    >
+                      Triage & Draft Next Reply
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={syncingInbox || !getWorkspaceAccessToken()}
+                    onClick={() => void syncCustomerInbox()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-[#292c32] px-2.5 py-1.5 text-[11px] text-gray-200 hover:bg-[#32363e] disabled:opacity-40 transition"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${syncingInbox ? 'animate-spin text-[#f5a623]' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
+              {!getWorkspaceAccessToken() ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-800/70 bg-amber-950/40 px-3 py-2 text-amber-200">
+                  <span>Verify your mail session to load incoming emails.</span>
+                  {onConnectDrive && (
+                    <button
+                      type="button"
+                      onClick={() => void handleVerifyMailSession()}
+                      className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] shrink-0"
+                    >
+                      Verify Session
+                    </button>
+                  )}
+                </div>
+              ) : inboxError ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-red-800/70 bg-red-950/40 px-3 py-2 text-red-200">
+                  <span>{inboxError}</span>
+                  {onConnectDrive && (
+                    <button
+                      type="button"
+                      onClick={() => void handleVerifyMailSession()}
+                      className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] shrink-0"
+                    >
+                      Verify Session
+                    </button>
+                  )}
+                </div>
+              ) : syncingInbox && inboxEmails.length === 0 ? (
+                <div className="py-2 text-gray-400">Loading recent incoming emails...</div>
+              ) : inboxEmails.length === 0 ? (
+                <div className="py-2 text-gray-400">
+                  No actionable incoming emails found (subscriptions and generic automated emails are excluded).
+                </div>
+              ) : (
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  {inboxEmails.map((email) => (
+                    <div
+                      key={email.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-gray-700/70 bg-[#17191d] px-3 py-2 hover:border-gray-600 transition"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          {email.isUnread && (
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-[#f5a623]" />
+                          )}
+                          <span className="truncate font-semibold text-white">
+                            {email.fromName || email.fromEmail}
+                          </span>
+                          <span className="truncate text-[11px] text-gray-400">
+                            &lt;{email.fromEmail}&gt;
+                          </span>
+                          {email.receivedAt && (
+                            <span className="ml-auto shrink-0 text-[10px] text-gray-500">
+                              {new Date(email.receivedAt).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-gray-200 mt-0.5">{email.subject}</div>
+                        {email.snippet && (
+                          <div className="truncate text-[11px] text-gray-500 mt-0.5">
+                            {email.snippet}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleDraftReplyForInboxEmail(email)}
+                        className="shrink-0 rounded-lg border border-[#f5a623]/40 bg-[#f5a623]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#ffd18a] hover:bg-[#f5a623] hover:text-gray-950 disabled:opacity-40 transition"
+                      >
+                        Draft Reply
+                      </button>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -1401,20 +1825,131 @@ export function AiAccountantView({
                         );
                       })()}
 
+                      {m.draftAction?.draftSalesDoc?.lines?.length > 0 && (() => {
+                        const docDraft = m.draftAction.draftSalesDoc;
+                        const msgKey = `${activeConvId ?? 'new'}:${idx}`;
+                        const approvedDoc = approvedSalesDocsByKey[msgKey];
+                        const docLabel = docDraft.docKind === 'invoice' ? 'Sales Invoice' : 'Quotation';
+                        return (
+                          <div className="mt-4 border border-amber-700/60 bg-[#1b1e23] rounded-xl p-4 space-y-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                                <FileText className="w-3.5 h-3.5 text-[#f5a623]" />
+                                Draft {docLabel} Proposal · {docDraft.contactName || 'Customer'}
+                              </span>
+                              <span className="text-[11px] font-medium text-[#f5a623]">
+                                {approvedDoc
+                                  ? `Approved (${approvedDoc.invoiceNumber})`
+                                  : 'Approval Required Before Sending'}
+                              </span>
+                            </div>
+                            <table className="w-full text-xs border-collapse">
+                              <thead>
+                                <tr className="border-b border-gray-700 text-gray-400">
+                                  <th className="text-left py-1">Item</th>
+                                  <th className="text-right py-1">Qty</th>
+                                  <th className="text-right py-1">Unit Price</th>
+                                  <th className="text-right py-1">Tax %</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {docDraft.lines.map((line: any, lIdx: number) => (
+                                  <tr key={lIdx} className="border-b border-gray-800">
+                                    <td className="py-1.5 text-gray-200">{line.description}</td>
+                                    <td className="py-1.5 text-right font-ledger">{Number(line.quantity) || 1}</td>
+                                    <td className="py-1.5 text-right font-ledger">
+                                      {Number(line.unitPrice || 0).toFixed(2)}
+                                    </td>
+                                    <td className="py-1.5 text-right font-ledger">
+                                      {Number(line.taxRate || 0)}%
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                            <div className="flex justify-end pt-1">
+                              <button
+                                type="button"
+                                disabled={Boolean(approvedDoc)}
+                                onClick={() => setPendingDraftSalesDoc({ ...docDraft, __msgKey: msgKey })}
+                                className="px-3.5 py-2 bg-[#f5a623] hover:bg-[#e0951f] disabled:bg-emerald-950/60 disabled:text-emerald-300 disabled:border disabled:border-emerald-800/80 text-gray-950 font-bold rounded-lg whitespace-nowrap transition"
+                              >
+                                {approvedDoc
+                                  ? `Approved ${approvedDoc.invoiceNumber}`
+                                  : docDraft.docKind === 'invoice'
+                                    ? 'Approve & Post Invoice'
+                                    : 'Approve Quotation'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {m.draftAction?.draftEmail &&
                         (m.draftAction.draftEmail.subject || m.draftAction.draftEmail.bodyText) && (() => {
-                          const emailKey = `${activeConvId ?? 'new'}:${idx}:${m.draftAction.draftEmail.subject || 'email'}`;
+                          const msgKey = `${activeConvId ?? 'new'}:${idx}`;
+                          const emailKey = `${msgKey}:${m.draftAction.draftEmail.subject || 'email'}`;
                           const alreadySent = Boolean(sentEmailKeys[emailKey]);
                           const draftEmail = m.draftAction.draftEmail;
+                          const isCustomerReply = Boolean(
+                            draftEmail.replyToMessageId ||
+                              draftEmail.replyToThreadId ||
+                              draftEmail.inReplyToHeader
+                          );
+                          const hasLinkedSalesDoc = Boolean(m.draftAction?.draftSalesDoc?.lines?.length);
+                          const approvedDoc = approvedSalesDocsByKey[msgKey];
+                          const docLabel =
+                            m.draftAction?.draftSalesDoc?.docKind === 'invoice'
+                              ? 'Sales Invoice'
+                              : 'Quotation';
+                          const referencedMatches = String(draftEmail.bodyText || '').match(
+                            /\b(?:INV|QUO)-\d{4}-\d+\b/gi
+                          ) || [];
+                          const referencedDraftDoc = invoices.find(
+                            (inv) =>
+                              inv.status === 'draft' &&
+                              referencedMatches.some(
+                                (ref) =>
+                                  String(inv.invoiceNumber || '').toUpperCase() === ref.toUpperCase()
+                              )
+                          );
+                          const referencedApprovedDoc =
+                            approvedDoc ||
+                            invoices.find(
+                              (inv) =>
+                                inv.status !== 'draft' &&
+                                referencedMatches.some(
+                                  (ref) =>
+                                    String(inv.invoiceNumber || '').toUpperCase() === ref.toUpperCase()
+                                )
+                            );
+                          const recipientEligibility = classifyEmailForReply({
+                            fromEmail: draftEmail.toEmail,
+                            fromName: draftEmail.recipientName,
+                            subject: draftEmail.subject,
+                          });
+                          const sendGateMessage = !isCustomerReply
+                            ? 'Jasper only sends replies to incoming emails from Email Inbox.'
+                            : !recipientEligibility.replyEligible
+                              ? 'Jasper does not reply to subscriptions, newsletters, or generic automated emails.'
+                              : hasLinkedSalesDoc && !approvedDoc
+                                ? `Approve the ${docLabel} above before sending this reply.`
+                                : referencedDraftDoc
+                                  ? `${referencedDraftDoc.invoiceNumber} is still a draft. Approve it in Sales & Receivables before sending.`
+                                  : '';
                           return (
                             <div className="mt-4 border border-amber-700/60 bg-[#1b1e23] rounded-xl p-4 space-y-2.5 text-xs">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="inline-flex items-center gap-1.5 font-semibold text-white">
                                   <Mail className="w-3.5 h-3.5 text-[#f5a623]" />
-                                  Draft Email Proposal
+                                  Draft Email Reply Proposal
                                 </span>
                                 <span className="text-[11px] font-medium text-[#f5a623]">
-                                  {alreadySent ? 'Sent by Email' : 'Requires Confirmation'}
+                                  {alreadySent
+                                    ? 'Sent'
+                                    : sendGateMessage
+                                      ? 'Locked'
+                                      : 'Ready for Confirmation'}
                                 </span>
                               </div>
                               <div className="space-y-1 text-[11px] text-gray-400">
@@ -1442,6 +1977,11 @@ export function AiAccountantView({
                                   {draftEmail.bodyText}
                                 </pre>
                               )}
+                              {sendGateMessage && (
+                                <div className="rounded-lg border border-amber-800/70 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200">
+                                  {sendGateMessage}
+                                </div>
+                              )}
                               <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                                 <button
                                   type="button"
@@ -1462,19 +2002,28 @@ export function AiAccountantView({
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={Boolean(sendGateMessage)}
                                   onClick={() =>
                                     setPendingDraftEmail({
                                       toEmail: String(draftEmail.toEmail || ''),
                                       recipientName: String(draftEmail.recipientName || ''),
                                       subject: String(draftEmail.subject || ''),
                                       bodyText: String(draftEmail.bodyText || ''),
+                                      replyToMessageId: draftEmail.replyToMessageId ? String(draftEmail.replyToMessageId) : undefined,
+                                      replyToThreadId: draftEmail.replyToThreadId ? String(draftEmail.replyToThreadId) : undefined,
+                                      inReplyToHeader: draftEmail.inReplyToHeader ? String(draftEmail.inReplyToHeader) : undefined,
+                                      referencesHeader: draftEmail.referencesHeader ? String(draftEmail.referencesHeader) : undefined,
+                                      approvedSalesDocId: referencedApprovedDoc?.id ? Number(referencedApprovedDoc.id) : undefined,
+                                      approvedSalesDocNumber: referencedApprovedDoc?.invoiceNumber
+                                        ? String(referencedApprovedDoc.invoiceNumber)
+                                        : undefined,
                                       key: emailKey,
                                     })
                                   }
-                                  className="px-3.5 py-2 bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 font-bold rounded-lg whitespace-nowrap transition inline-flex items-center gap-1.5"
+                                  className="px-3.5 py-2 bg-[#f5a623] hover:bg-[#e0951f] disabled:cursor-not-allowed disabled:opacity-40 text-gray-950 font-bold rounded-lg whitespace-nowrap transition inline-flex items-center gap-1.5"
                                 >
                                   <Send className="w-3.5 h-3.5" />
-                                  {alreadySent ? 'Send Again' : 'Review & Send Email'}
+                                  {alreadySent ? 'Send Reply Again' : 'Review & Send Reply'}
                                 </button>
                               </div>
                             </div>
@@ -1668,16 +2217,53 @@ export function AiAccountantView({
           )
         }
       />
+      <ConfirmActionModal
+        isOpen={Boolean(pendingDraftSalesDoc)}
+        onClose={() => setPendingDraftSalesDoc(null)}
+        onConfirm={handleSaveDraftSalesDoc}
+        busy={savingSalesDoc}
+        title={
+          pendingDraftSalesDoc?.docKind === 'invoice'
+            ? 'Approve & Post Sales Invoice'
+            : 'Approve Quotation'
+        }
+        description={
+          pendingDraftSalesDoc?.docKind === 'invoice'
+            ? 'Confirm approving and posting this Sales Invoice to Sales & Receivables and the General Ledger before sending it to the customer.'
+            : 'Confirm approving this Quotation in Sales & Receivables before sending it to the customer.'
+        }
+        confirmLabel={
+          pendingDraftSalesDoc?.docKind === 'invoice'
+            ? 'Approve & Post Invoice'
+            : 'Approve Quotation'
+        }
+        busyLabel="Approving..."
+        details={
+          pendingDraftSalesDoc && (
+            <div className="space-y-1">
+              <div>
+                <strong>Customer:</strong> {pendingDraftSalesDoc.contactName}
+              </div>
+              <div>
+                <strong>Line Items:</strong> {pendingDraftSalesDoc.lines?.length || 0} item(s)
+              </div>
+            </div>
+          )
+        }
+      />
       <Modal
         isOpen={Boolean(pendingDraftEmail)}
         onClose={() => {
           if (!sendingDraftEmail) setPendingDraftEmail(null);
         }}
-        title="Review & Send Email"
+        title="Review & Send Email Reply"
         size="lg"
       >
         {pendingDraftEmail && (
           <form onSubmit={handleSendDraftEmail} className="space-y-4 text-xs">
+            <div className="rounded-xl border border-gray-700 bg-[#1b1e23] px-3 py-2 text-[11px] text-gray-300">
+              Replying directly inside the incoming email thread.
+            </div>
             {!getWorkspaceAccessToken() && (
               <div className="bg-amber-950/60 border border-amber-800/80 text-amber-200 rounded-xl p-3 flex items-center justify-between gap-3">
                 <span>
@@ -1686,7 +2272,7 @@ export function AiAccountantView({
                 {onConnectDrive && (
                   <button
                     type="button"
-                    onClick={onConnectDrive}
+                    onClick={() => void handleVerifyMailSession()}
                     className="px-3 py-1.5 bg-[#f5a623] hover:bg-[#ffb638] text-gray-950 font-bold rounded-lg shrink-0 transition"
                   >
                     Verify Session
@@ -1696,17 +2282,14 @@ export function AiAccountantView({
             )}
             <div>
               <label className="block text-gray-300 font-medium mb-1">
-                Recipient Email (To)
+                Recipient Email (Locked to Incoming Sender)
               </label>
               <input
                 type="email"
                 required
+                readOnly
                 value={pendingDraftEmail.toEmail}
-                onChange={(e) =>
-                  setPendingDraftEmail({ ...pendingDraftEmail, toEmail: e.target.value })
-                }
-                placeholder="client@company.com"
-                className="w-full rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-sm text-white outline-none focus:border-[#f5a623]"
+                className="w-full rounded-lg border border-gray-700 bg-[#15171c] px-3 py-2 text-sm text-gray-300 outline-none"
               />
             </div>
             <div>

@@ -905,7 +905,8 @@ export default function App() {
               startWithNewChat={startContextualAiChat}
               layout="page"
               driveConnected={driveConnected}
-              onConnectDrive={() => void handleWorkspaceSignIn(getWorkspaceProvider(), true)}
+              onConnectDrive={() => handleWorkspaceSignIn(getWorkspaceProvider(), true)}
+              invoices={invoices}
             />
           )}
 
@@ -1100,7 +1101,8 @@ export default function App() {
             layout="popup"
             onClose={closeContextualAi}
             driveConnected={driveConnected}
-            onConnectDrive={() => void handleWorkspaceSignIn(getWorkspaceProvider(), true)}
+            onConnectDrive={() => handleWorkspaceSignIn(getWorkspaceProvider(), true)}
+            invoices={invoices}
           />
         </aside>
       )}

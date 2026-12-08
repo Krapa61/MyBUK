@@ -71,7 +71,7 @@ export function SignInScreen({
                 Jasper AI Business Manager
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Draft tasks, client emails, and balanced journal adjustments from live business and cloud drive records with explicit user approval.
+                Read incoming emails (filtering out subscriptions and automated alerts) and draft quotes, invoices, vacancy replies, tasks, and journals with explicit approval.
               </p>
             </div>
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
@@ -91,7 +91,7 @@ export function SignInScreen({
             <div className="space-y-1">
               <h2 className="font-display text-xl font-semibold text-white">Sign in to MyBUK</h2>
               <p className="text-sm text-gray-400">
-                Sign in with Google to access your businesses and connect your Google Drive for file management.
+                Sign in with Google to access your businesses, map Google Drive for file management, and enable Jasper to reply to incoming emails.
               </p>
             </div>
 
@@ -111,7 +111,7 @@ export function SignInScreen({
             </div>
 
             <div className="border-t border-gray-700 pt-4 text-xs text-gray-400 space-y-1">
-              <div>Your Google Drive MyBUK workspace is mapped for file management on sign-in.</div>
+              <div>Your Google Drive workspace and Gmail inbox are mapped on sign-in for File Manager and Jasper inbox replies (excluding subscriptions and generic alerts).</div>
             </div>
           </div>
         </div>

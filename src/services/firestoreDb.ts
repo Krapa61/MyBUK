@@ -77,7 +77,10 @@ import type {
   SubscriptionPlan,
   TrialBalanceReport,
 } from './mybukApi';
-import type { DriveAiFolderReadResult } from '../lib/workspaceClient';
+import type {
+  DriveAiFolderReadResult,
+  InboxEmailMessage,
+} from '../lib/workspaceClient';
 
 const WRITE_ROLES: OrgRole[] = ['owner', 'admin', 'accountant', 'bookkeeper', 'finance_officer'];
 const APPROVE_ROLES: OrgRole[] = ['owner', 'admin', 'accountant'];
@@ -1903,7 +1906,14 @@ export const firestoreDbApi = {
     }
 
     const invoiceId = nextNumericId();
-    const status = canPostToGl ? (paidImmediately ? 'paid' : 'approved') : 'draft';
+    const isApproved = Boolean(approveAndPost);
+    const status = canPostToGl
+      ? paidImmediately
+        ? 'paid'
+        : 'approved'
+      : isApproved
+        ? 'approved'
+        : 'draft';
     const invData = {
       id: invoiceId,
       organizationId: Math.trunc(orgId),
@@ -1925,7 +1935,7 @@ export const firestoreDbApi = {
       journalId,
       documentId: body?.documentId ? Math.trunc(Number(body.documentId)) : null,
       createdByUserId: Math.trunc(dbUser.id),
-      approvedByUserId: canPostToGl ? Math.trunc(dbUser.id) : null,
+      approvedByUserId: isApproved ? Math.trunc(dbUser.id) : null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -1935,11 +1945,19 @@ export const firestoreDbApi = {
       organizationId: orgId,
       entityType: 'invoice',
       entityId: String(invoiceId),
-      action: canPostToGl ? `${direction}_${docKind}_posted` : `${direction}_${docKind}_draft`,
+      action: canPostToGl
+        ? `${direction}_${docKind}_posted`
+        : isApproved
+          ? `${direction}_${docKind}_approved`
+          : `${direction}_${docKind}_draft`,
       requestedByUserId: dbUser.id,
-      approvedByUserId: canPostToGl ? dbUser.id : null,
+      approvedByUserId: isApproved ? dbUser.id : null,
       afterJson: { invoiceNumber, totalCents, status, journalId },
-      outcome: canPostToGl ? `Approved and posted (${invoiceNumber})` : `Saved draft (${invoiceNumber})`,
+      outcome: canPostToGl
+        ? `Approved and posted (${invoiceNumber})`
+        : isApproved
+          ? `Approved (${invoiceNumber})`
+          : `Saved draft (${invoiceNumber})`,
     });
 
     await wrapFs(OperationType.CREATE, `organizations/${orgDocId}/invoices/${invoiceId}`, () => batch.commit());
@@ -2041,29 +2059,193 @@ export const firestoreDbApi = {
     return { invoice: serializeSnap(updSnap) };
   },
 
-  markInvoiceSent: async (orgId: number, invoiceId: number, toEmail: string) => {
-    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+  approveInvoice: async (orgId: number, invoiceId: number) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
     const invPath = `organizations/${orgDocId}/invoices/${invoiceId}`;
+    const invRef = doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId));
+    const invSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    if (!invSnap.exists()) {
+      throw new Error('Invoice or quotation not found.');
+    }
+    const inv = serializeSnap(invSnap);
+    if (inv.status !== 'draft') {
+      return { invoice: inv };
+    }
+
+    const direction = inv.direction === 'purchase' ? 'purchase' : 'sales';
+    const docKind = String(inv.docKind || (direction === 'sales' ? 'invoice' : 'bill'));
+    const shouldPostToGl =
+      docKind !== 'quotation' && docKind !== 'purchase_order' && !inv.journalId;
     const batch = writeBatch(db);
-    batch.update(doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId)), {
-      status: 'sent',
+    let journalId: number | null = inv.journalId ? Number(inv.journalId) : null;
+
+    if (shouldPostToGl) {
+      const [accounts, periods, existingJournals] = await Promise.all([
+        fetchOrgSubcollection<Account>(orgDocId, 'accounts'),
+        fetchOrgSubcollection<any>(orgDocId, 'periods'),
+        fetchOrgSubcollection<any>(orgDocId, 'journals'),
+      ]);
+      const byCode = new Map(accounts.map((a) => [a.code, a]));
+      const arAcc = byCode.get('1100');
+      const apAcc = byCode.get('2000');
+      const gstOutAcc = byCode.get('2100');
+      const gstInAcc = byCode.get('1300');
+      const lines = Array.isArray(inv.linesJson) ? inv.linesJson : [];
+      const totalCents = Math.trunc(Number(inv.totalCents) || 0);
+      const taxCents = Math.trunc(Number(inv.taxCents) || 0);
+      const contactId = inv.contactId ? Math.trunc(Number(inv.contactId)) : null;
+      const isCreditNote = docKind === 'credit_note';
+      const journalLinesToPost: JournalLineInput[] = [];
+
+      if (direction === 'sales') {
+        if (!arAcc) throw new Error('Accounts Receivable (1100) account missing.');
+        journalLinesToPost.push({
+          accountId: arAcc.id,
+          description: `${inv.invoiceNumber} - ${inv.contactName}`,
+          debitCents: isCreditNote ? 0 : totalCents,
+          creditCents: isCreditNote ? totalCents : 0,
+          contactId,
+        });
+        for (const l of lines) {
+          const net = Math.trunc((Number(l.lineTotalCents) || 0) - (Number(l.taxCents) || 0));
+          if (net > 0) {
+            journalLinesToPost.push({
+              accountId: Number(l.accountId),
+              description: String(l.description || 'Line item'),
+              debitCents: isCreditNote ? net : 0,
+              creditCents: isCreditNote ? 0 : net,
+              contactId,
+            });
+          }
+        }
+        if (taxCents > 0) {
+          if (!gstOutAcc) throw new Error('GST Output Tax Payable (2100) account missing.');
+          journalLinesToPost.push({
+            accountId: gstOutAcc.id,
+            description: `GST on ${inv.invoiceNumber}`,
+            debitCents: isCreditNote ? taxCents : 0,
+            creditCents: isCreditNote ? 0 : taxCents,
+            taxAmountCents: taxCents,
+            taxCode: 'GST_10',
+          });
+        }
+      } else {
+        if (!apAcc) throw new Error('Accounts Payable (2000) account missing.');
+        for (const l of lines) {
+          const net = Math.trunc((Number(l.lineTotalCents) || 0) - (Number(l.taxCents) || 0));
+          if (net > 0) {
+            journalLinesToPost.push({
+              accountId: Number(l.accountId),
+              description: String(l.description || 'Line item'),
+              debitCents: isCreditNote ? 0 : net,
+              creditCents: isCreditNote ? net : 0,
+              contactId,
+            });
+          }
+        }
+        if (taxCents > 0) {
+          if (!gstInAcc) throw new Error('GST Input Tax Credit (1300) account missing.');
+          journalLinesToPost.push({
+            accountId: gstInAcc.id,
+            description: `GST Input on ${inv.invoiceNumber}`,
+            debitCents: isCreditNote ? 0 : taxCents,
+            creditCents: isCreditNote ? taxCents : 0,
+            taxAmountCents: taxCents,
+            taxCode: 'GST_10',
+          });
+        }
+        journalLinesToPost.push({
+          accountId: apAcc.id,
+          description: `${inv.invoiceNumber} - ${inv.contactName}`,
+          debitCents: isCreditNote ? totalCents : 0,
+          creditCents: isCreditNote ? 0 : totalCents,
+          contactId,
+        });
+      }
+
+      const { journal } = await prepareAndQueueJournal({
+        batch,
+        orgDocId,
+        organizationId: orgId,
+        entryDate: String(inv.issueDate || new Date().toISOString().slice(0, 10)),
+        description: `${direction === 'sales' ? 'Sales' : 'Purchase'} ${docKind} ${inv.invoiceNumber} (${inv.contactName})`,
+        reference: String(inv.invoiceNumber || ''),
+        entryType: direction === 'sales' ? 'invoice' : 'bill',
+        sourceModule: direction,
+        documentId: inv.documentId ? Number(inv.documentId) : null,
+        createdByUserId: dbUser.id,
+        approvedByUserId: dbUser.id,
+        lines: journalLinesToPost,
+        status: 'posted',
+        accounts,
+        periods,
+        existingJournalCount: existingJournals.length,
+      });
+      journalId = journal.id;
+    }
+
+    batch.update(invRef, {
+      status: 'approved',
+      approvedByUserId: Math.trunc(dbUser.id),
+      ...(journalId ? { journalId } : {}),
       updatedAt: serverTimestamp(),
     });
     addAuditLogToBatch(batch, orgDocId, {
       organizationId: orgId,
       entityType: 'invoice',
       entityId: String(invoiceId),
-      action: 'invoice_sent_gmail',
+      action: shouldPostToGl
+        ? `${direction}_${docKind}_posted`
+        : `${direction}_${docKind}_approved`,
       requestedByUserId: dbUser.id,
       approvedByUserId: dbUser.id,
-      afterJson: { recipient: toEmail },
-      outcome: `Sent invoice via Gmail to ${toEmail || 'customer'}`,
+      afterJson: {
+        invoiceNumber: inv.invoiceNumber,
+        totalCents: inv.totalCents,
+        status: 'approved',
+        journalId,
+      },
+      outcome: shouldPostToGl
+        ? `Approved and posted (${inv.invoiceNumber})`
+        : `Approved (${inv.invoiceNumber})`,
     });
 
     await wrapFs(OperationType.UPDATE, invPath, () => batch.commit());
-    const updSnap = await wrapFs(OperationType.GET, invPath, () =>
-      getDoc(doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId)))
-    );
+    const updSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    return { invoice: serializeSnap(updSnap) };
+  },
+
+  markInvoiceSent: async (orgId: number, invoiceId: number, toEmail: string) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const invPath = `organizations/${orgDocId}/invoices/${invoiceId}`;
+    const invRef = doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId));
+    const invSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    if (!invSnap.exists()) {
+      throw new Error('Invoice or quotation not found.');
+    }
+    const inv = serializeSnap(invSnap);
+    if (inv.status === 'draft') {
+      throw new Error('Invoice or quotation must be approved before it can be sent.');
+    }
+
+    const batch = writeBatch(db);
+    batch.update(invRef, {
+      status: inv.status === 'paid' ? 'paid' : 'sent',
+      updatedAt: serverTimestamp(),
+    });
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'invoice',
+      entityId: String(invoiceId),
+      action: `${inv.docKind || 'invoice'}_sent_email`,
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: { recipient: toEmail, invoiceNumber: inv.invoiceNumber },
+      outcome: `Sent ${inv.docKind === 'quotation' ? 'quotation' : 'invoice'} (${inv.invoiceNumber}) to ${toEmail || 'customer'}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, invPath, () => batch.commit());
+    const updSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
     return { invoice: serializeSnap(updSnap) };
   },
 
@@ -3655,6 +3837,7 @@ export const firestoreDbApi = {
     conversationId?: number | null;
     screenContext?: AiScreenContext | null;
     driveAiContext?: DriveAiFolderReadResult | null;
+    inboxEmailsContext?: InboxEmailMessage[] | null;
   }) => {
     const { uid, dbUser, orgDocId, org, role } = await getOrgAccess(orgId);
     const question = String(body?.question || '').trim();
@@ -4172,6 +4355,17 @@ export const firestoreDbApi = {
           paidDate: String(journal.entryDate || ''),
         }));
       if (rentalUnits.length || rentalLeases.length || rentalInvoices.length) {
+        const occupiedUnitIds = new Set(
+          rentalLeases.filter((lease) => lease.status === 'active').map((lease) => String(lease.unitId))
+        );
+        const vacantUnits = rentalUnits
+          .filter((unit) => !occupiedUnitIds.has(String(unit.id)))
+          .map((unit) => ({
+            unitId: unit.id,
+            propertyName: unit.propertyName,
+            unitLabel: unit.label,
+            marketRentCents: Number(unit.marketRentCents) || 0,
+          }));
         rentalContext = {
           dashboard: computeRentalDashboard({
             units: rentalUnits,
@@ -4180,11 +4374,40 @@ export const firestoreDbApi = {
             payments: rentalPayments,
             today,
           }),
+          vacantUnits,
           pendingReminders: getPendingReminders({ invoices: rentalInvoices, leases: rentalLeases, today }).slice(0, 50),
           activeLeaseCount: rentalLeases.filter((lease) => lease.status === 'active').length,
         };
       }
     }
+
+    const salesDocuments = [...invRows]
+      .filter((invoice) => invoice.direction === 'sales')
+      .sort((a, b) => String(b.issueDate || '').localeCompare(String(a.issueDate || '')))
+      .slice(0, 40)
+      .map((invoice) => ({
+        id: invoice.id,
+        docKind: invoice.docKind,
+        invoiceNumber: invoice.invoiceNumber,
+        contactName: invoice.contactName,
+        issueDate: invoice.issueDate,
+        dueDate: invoice.dueDate,
+        status: invoice.status,
+        totalCents: Number(invoice.totalCents) || 0,
+        paidCents: Number(invoice.paidCents) || 0,
+        outstandingCents: Math.max(
+          0,
+          (Number(invoice.totalCents) || 0) - (Number(invoice.paidCents) || 0)
+        ),
+        lines: Array.isArray(invoice.linesJson)
+          ? invoice.linesJson.slice(0, 12).map((line: any) => ({
+              description: line.description,
+              quantity: line.quantity,
+              unitPriceCents: Number(line.unitPriceCents) || 0,
+              lineTotalCents: Number(line.lineTotalCents) || 0,
+            }))
+          : [],
+      }));
 
     const priorMsgs: Array<{ role: 'user' | 'assistant'; content: string; createdAt: string; draftAction?: Record<string, any> }> =
       existingConv?.messagesJson || [];
@@ -4201,6 +4424,7 @@ export const firestoreDbApi = {
       isFirstConversation,
       screenContext,
       driveAiContext: body.driveAiContext ?? null,
+      inboxEmailsContext: Array.isArray(body.inboxEmailsContext) ? body.inboxEmailsContext : null,
       financialContext: {
         trialBalance: tb,
         statements,
@@ -4221,12 +4445,16 @@ export const firestoreDbApi = {
             extractionStatus: d.extractionStatus,
             extractedData: d.extractedDataJson || null,
           })),
-          contactsSample: contacts.slice(0, 20).map((c: any) => ({
+          contactsSample: contacts.slice(0, 60).map((c: any) => ({
+            id: c.id,
             name: c.name,
             type: c.contactType,
             email: c.email || '',
+            phone: c.phone || '',
+            paymentTermsDays: Number(c.paymentTermsDays) || 30,
           })),
           recentInvoices,
+          salesDocuments,
           recentJournals,
           banking: {
             accounts: bankAccounts.map((account) => ({
@@ -4282,7 +4510,7 @@ export const firestoreDbApi = {
                 (Number(item.quantityOnHand) || 0) * (Number(item.unitCostCents) || 0),
               0
             ),
-            items: inventoryItems.slice(0, 30).map((item) => ({
+            items: inventoryItems.slice(0, 60).map((item) => ({
               sku: item.sku,
               name: item.name,
               quantityOnHand: Number(item.quantityOnHand) || 0,
@@ -4397,6 +4625,9 @@ export const firestoreDbApi = {
     }
     if (aiResult.hasDraftEmail && aiResult.draftEmail) {
       draftActionPayload.draftEmail = aiResult.draftEmail;
+    }
+    if (aiResult.hasDraftSalesDoc && aiResult.draftSalesDoc) {
+      draftActionPayload.draftSalesDoc = aiResult.draftSalesDoc;
     }
 
     const nextMsgs = [

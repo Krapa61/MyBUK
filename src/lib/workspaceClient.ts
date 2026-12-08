@@ -4,6 +4,7 @@ import {
   type WorkspaceProvider,
 } from './firebase';
 import { getIndustryProfiles, type IndustryId } from './industryProfiles';
+import { classifyEmailForReply } from './inboxFilter';
 import { mybukApi, type Organization } from '../services/mybukApi';
 
 export const MYBUK_ROOT_FOLDER_NAME = 'MyBUK';
@@ -585,14 +586,21 @@ export async function autoMapClientDriveWorkspace(params: {
 }): Promise<{
   rootFolderId: string;
   aiFolderId: string;
+  mailboxEmail?: string;
   updatedOrg?: Organization;
 }> {
   const activeProvider = resolveProvider(params.provider);
-  const root = await ensureMyBukRootFolder(
-    params.accessToken,
-    params.org?.driveRootFolderId || params.existingRootId || undefined,
-    activeProvider
-  );
+  const [root, mailbox] = await Promise.all([
+    ensureMyBukRootFolder(
+      params.accessToken,
+      params.org?.driveRootFolderId || params.existingRootId || undefined,
+      activeProvider
+    ),
+    verifyMailboxConnection({
+      accessToken: params.accessToken,
+      provider: activeProvider,
+    }).catch(() => null),
+  ]);
   const aiRes = await ensureMyBukAiFolder(
     params.accessToken,
     params.org?.driveAiFolderId || params.existingAiFolderId || undefined,
@@ -630,7 +638,7 @@ export async function autoMapClientDriveWorkspace(params: {
   }
 
   let updatedOrg: Organization | undefined;
-  const email = (params.userEmail || '').trim().toLowerCase();
+  const email = (params.userEmail || mailbox?.emailAddress || '').trim().toLowerCase();
   if (
     params.org?.id &&
     (params.org.driveRootFolderId !== root.rootFolderId ||
@@ -652,6 +660,7 @@ export async function autoMapClientDriveWorkspace(params: {
   return {
     rootFolderId: root.rootFolderId,
     aiFolderId: aiRes.aiFolderId,
+    ...(email ? { mailboxEmail: email } : {}),
     updatedOrg,
   };
 }
@@ -1041,16 +1050,375 @@ export async function uploadFileToDrive(params: {
   };
 }
 
+export interface InboxEmailMessage {
+  id: string;
+  threadId: string;
+  internetMessageId?: string;
+  references?: string;
+  fromName: string;
+  fromEmail: string;
+  subject: string;
+  receivedAt: string;
+  snippet: string;
+  bodyText: string;
+  isUnread: boolean;
+  provider: WorkspaceProvider;
+}
+
+function decodeBase64UrlUtf8(rawData: string): string {
+  if (!rawData) return '';
+  try {
+    const normalized = rawData.replace(/-/g, '+').replace(/_/g, '/');
+    const padLength = (4 - (normalized.length % 4)) % 4;
+    const padded = normalized + '='.repeat(padLength);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+function stripHtmlToPlainText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function extractPlainTextFromGmailPayload(payload: any): string {
+  if (!payload) return '';
+  const mime = String(payload.mimeType || '').toLowerCase();
+  if (mime === 'text/plain' && payload.body?.data) {
+    return decodeBase64UrlUtf8(String(payload.body.data)).trim();
+  }
+  if (Array.isArray(payload.parts) && payload.parts.length > 0) {
+    for (const part of payload.parts) {
+      const plain = extractPlainTextFromGmailPayload(part);
+      if (plain) return plain;
+    }
+  }
+  if (mime === 'text/html' && payload.body?.data) {
+    return stripHtmlToPlainText(decodeBase64UrlUtf8(String(payload.body.data)));
+  }
+  if (payload.body?.data) {
+    return decodeBase64UrlUtf8(String(payload.body.data)).trim();
+  }
+  return '';
+}
+
+function parseEmailAddressHeader(raw: string): { name: string; email: string } {
+  const cleaned = String(raw || '').trim();
+  const bracketMatch = cleaned.match(/^(?:"?([^"]*)"?\s*)?<([^>\s]+@[^>\s]+)>$/);
+  if (bracketMatch) {
+    return {
+      name: (bracketMatch[1] || '').trim(),
+      email: bracketMatch[2].trim().toLowerCase(),
+    };
+  }
+  const emailMatch = cleaned.match(/([^\s<>]+@[^\s<>]+)/);
+  if (emailMatch) {
+    return {
+      name: cleaned.replace(emailMatch[0], '').replace(/["<>]/g, '').trim(),
+      email: emailMatch[1].trim().toLowerCase(),
+    };
+  }
+  return { name: cleaned, email: '' };
+}
+
+function encodeRfc2047Subject(subject: string): string {
+  if (!subject || /^[\x20-\x7E]*$/.test(subject)) return subject;
+  const bytes = new TextEncoder().encode(subject);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return `=?UTF-8?B?${btoa(binary)}?=`;
+}
+
+export async function verifyMailboxConnection(params: {
+  accessToken: string;
+  provider?: WorkspaceProvider;
+}): Promise<{ emailAddress: string; provider: WorkspaceProvider } | null> {
+  const activeProvider = resolveProvider(params.provider);
+  try {
+    if (activeProvider === 'microsoft') {
+      const res = await fetch(`${GRAPH_BASE}/me?$select=mail,userPrincipalName`, {
+        headers: { Authorization: `Bearer ${params.accessToken}` },
+      });
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => ({}));
+      return {
+        emailAddress: String(json.mail || json.userPrincipalName || ''),
+        provider: 'microsoft',
+      };
+    }
+
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
+      headers: { Authorization: `Bearer ${params.accessToken}` },
+    });
+    if (!res.ok) return null;
+    const json = await res.json().catch(() => ({}));
+    return {
+      emailAddress: String(json.emailAddress || ''),
+      provider: 'google',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function listInboxEmails(params: {
+  accessToken: string;
+  maxResults?: number;
+  query?: string;
+  provider?: WorkspaceProvider;
+}): Promise<InboxEmailMessage[]> {
+  const activeProvider = resolveProvider(params.provider);
+  const maxResults = Math.min(20, Math.max(1, params.maxResults || 12));
+  const fetchLimit = Math.min(35, maxResults * 3);
+
+  if (activeProvider === 'microsoft') {
+    const res = await fetch(
+      `${GRAPH_BASE}/me/mailFolders/inbox/messages?$top=${fetchLimit}&$orderby=receivedDateTime desc&$select=id,conversationId,subject,from,replyTo,receivedDateTime,bodyPreview,body,internetMessageId,isRead,inferenceClassification,internetMessageHeaders`,
+      {
+        headers: { Authorization: `Bearer ${params.accessToken}` },
+      }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(
+          'Outlook inbox permission needs verification. Sign in again to allow Jasper to read incoming emails.'
+        );
+      }
+      throw new Error(json?.error?.message || `Outlook inbox read failed (${res.status})`);
+    }
+
+    const items: any[] = Array.isArray(json.value) ? json.value : [];
+    const results: InboxEmailMessage[] = [];
+    for (const m of items) {
+      if (!m?.id) continue;
+      const rawFromEmail = String(m.from?.emailAddress?.address || '').trim().toLowerCase();
+      const rawReplyTo = Array.isArray(m.replyTo) && m.replyTo[0]?.emailAddress?.address
+        ? String(m.replyTo[0].emailAddress.address).trim().toLowerCase()
+        : '';
+      const fromEmail = rawReplyTo || rawFromEmail;
+      if (!fromEmail) continue;
+      const fromName = String(
+        m.replyTo?.[0]?.emailAddress?.name || m.from?.emailAddress?.name || fromEmail || 'Sender'
+      ).trim();
+      const rawBody = String(m.body?.content || m.bodyPreview || '');
+      const bodyText =
+        String(m.body?.contentType || '').toLowerCase() === 'html'
+          ? stripHtmlToPlainText(rawBody)
+          : rawBody.trim();
+      const subject = String(m.subject || '(No subject)');
+      const snippet = String(m.bodyPreview || bodyText).slice(0, 240);
+      const headers = Array.isArray(m.internetMessageHeaders) ? m.internetMessageHeaders : [];
+
+      const verdict = classifyEmailForReply({
+        fromEmail: rawFromEmail || fromEmail,
+        replyToEmail: rawReplyTo || undefined,
+        fromName,
+        subject,
+        bodyText,
+        snippet,
+        headers,
+        inferenceClassification: m.inferenceClassification ? String(m.inferenceClassification) : undefined,
+      });
+      if (!verdict.replyEligible) continue;
+
+      results.push({
+        id: String(m.id),
+        threadId: String(m.conversationId || m.id),
+        internetMessageId: m.internetMessageId ? String(m.internetMessageId) : undefined,
+        fromName,
+        fromEmail,
+        subject,
+        receivedAt: String(m.receivedDateTime || ''),
+        snippet,
+        bodyText: bodyText.slice(0, 2500),
+        isUnread: !Boolean(m.isRead),
+        provider: 'microsoft' as const,
+      });
+      if (results.length >= maxResults) break;
+    }
+    return results;
+  }
+
+  const q = encodeURIComponent(
+    params.query ||
+      'in:inbox -category:promotions -category:social -category:forums -from:noreply -from:no-reply -from:donotreply -from:do-not-reply -from:mailer-daemon'
+  );
+  const listRes = await fetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${q}&maxResults=${fetchLimit}`,
+    {
+      headers: { Authorization: `Bearer ${params.accessToken}` },
+    }
+  );
+  const listJson = await listRes.json().catch(() => ({}));
+  if (!listRes.ok) {
+    const errMsg = String(listJson?.error?.message || '');
+    if (
+      listRes.status === 401 ||
+      listRes.status === 403 ||
+      /insufficient|scope|permission/i.test(errMsg)
+    ) {
+      throw new Error(
+        'Gmail inbox permission needs verification. Click Verify Session to allow Jasper to read incoming emails.'
+      );
+    }
+    throw new Error(errMsg || `Gmail inbox read failed (${listRes.status})`);
+  }
+
+  const refs: Array<{ id: string; threadId?: string }> = Array.isArray(listJson.messages)
+    ? listJson.messages
+    : [];
+  if (refs.length === 0) return [];
+
+  const details = await Promise.all(
+    refs.slice(0, fetchLimit).map(async (ref) => {
+      try {
+        const msgRes = await fetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(ref.id)}?format=full`,
+          { headers: { Authorization: `Bearer ${params.accessToken}` } }
+        );
+        if (!msgRes.ok) return null;
+        return await msgRes.json();
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  const parsed: InboxEmailMessage[] = [];
+  for (const msg of details) {
+    if (!msg?.id) continue;
+    const headers: Array<{ name?: string; value?: string }> = Array.isArray(msg.payload?.headers)
+      ? msg.payload.headers
+      : [];
+    const headerVal = (name: string) =>
+      headers.find((h) => String(h.name || '').toLowerCase() === name.toLowerCase())?.value || '';
+
+    const rawFromParsed = parseEmailAddressHeader(headerVal('From'));
+    const replyToParsed = parseEmailAddressHeader(headerVal('Reply-To'));
+    const fromParsed = replyToParsed.email ? replyToParsed : rawFromParsed;
+    if (!fromParsed.email) continue;
+
+    const subject = headerVal('Subject') || '(No subject)';
+    const dateRaw = headerVal('Date');
+    const internalMs = Number(msg.internalDate || 0);
+    const receivedAt = internalMs
+      ? new Date(internalMs).toISOString()
+      : dateRaw
+        ? new Date(dateRaw).toISOString()
+        : '';
+    const bodyText = (
+      extractPlainTextFromGmailPayload(msg.payload) ||
+      String(msg.snippet || '')
+    ).slice(0, 2500);
+    const snippet = String(msg.snippet || bodyText).slice(0, 240);
+    const labelIds: string[] = Array.isArray(msg.labelIds) ? msg.labelIds : [];
+
+    const verdict = classifyEmailForReply({
+      fromEmail: rawFromParsed.email || fromParsed.email,
+      replyToEmail: replyToParsed.email || undefined,
+      fromName: fromParsed.name || rawFromParsed.name,
+      subject,
+      bodyText,
+      snippet,
+      headers,
+      labelIds,
+    });
+    if (!verdict.replyEligible) continue;
+
+    parsed.push({
+      id: String(msg.id),
+      threadId: String(msg.threadId || refThreadFallback(msg)),
+      internetMessageId: headerVal('Message-ID') || headerVal('Message-Id') || undefined,
+      references: headerVal('References') || undefined,
+      fromName: fromParsed.name || fromParsed.email,
+      fromEmail: fromParsed.email,
+      subject,
+      receivedAt,
+      snippet,
+      bodyText,
+      isUnread: labelIds.includes('UNREAD'),
+      provider: 'google',
+    });
+    if (parsed.length >= maxResults) break;
+  }
+
+  return parsed;
+}
+
+export const listCustomerInboxEmails = listInboxEmails;
+
+function refThreadFallback(msg: any): string {
+  return String(msg.threadId || msg.id || '');
+}
+
 export async function sendWorkspaceEmail(params: {
   accessToken: string;
   toEmail: string;
   subject: string;
   bodyText: string;
+  threadId?: string;
+  inReplyToMessageId?: string;
+  references?: string;
+  replyToGraphMessageId?: string;
   provider?: WorkspaceProvider;
-}): Promise<{ id: string }> {
+}): Promise<{ id: string; threadId?: string }> {
   const activeProvider = resolveProvider(params.provider);
 
   if (activeProvider === 'microsoft') {
+    if (params.replyToGraphMessageId) {
+      const replyRes = await fetch(
+        `${GRAPH_BASE}/me/messages/${encodeURIComponent(params.replyToGraphMessageId)}/reply`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${params.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: {
+              subject: params.subject,
+              toRecipients: [
+                {
+                  emailAddress: {
+                    address: params.toEmail,
+                  },
+                },
+              ],
+            },
+            comment: params.bodyText,
+          }),
+        }
+      );
+      if (replyRes.ok) {
+        return {
+          id: `outlook-reply-${Date.now()}`,
+          threadId: params.threadId,
+        };
+      }
+    }
+
     const res = await fetch(`${GRAPH_BASE}/me/sendMail`, {
       method: 'POST',
       headers: {
@@ -1082,16 +1450,28 @@ export async function sendWorkspaceEmail(params: {
     return { id: `outlook-${Date.now()}` };
   }
 
-  const rawLines = [
+  const normalizedSubject =
+    (params.inReplyToMessageId || params.threadId) && !/^\s*re:/i.test(params.subject)
+      ? `Re: ${params.subject}`
+      : params.subject;
+
+  const referenceChain = [params.references, params.inReplyToMessageId]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean)
+    .join(' ');
+
+  const rawHeaders = [
     `To: ${params.toEmail}`,
-    `Subject: ${params.subject}`,
+    `Subject: ${encodeRfc2047Subject(normalizedSubject)}`,
+    ...(params.inReplyToMessageId ? [`In-Reply-To: ${params.inReplyToMessageId}`] : []),
+    ...(referenceChain ? [`References: ${referenceChain}`] : []),
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset="UTF-8"',
     '',
     params.bodyText,
   ].join('\r\n');
 
-  const bytes = new TextEncoder().encode(rawLines);
+  const bytes = new TextEncoder().encode(rawHeaders);
   let binary = '';
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
@@ -1107,14 +1487,20 @@ export async function sendWorkspaceEmail(params: {
       Authorization: `Bearer ${params.accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ raw: encoded }),
+    body: JSON.stringify({
+      raw: encoded,
+      ...(params.threadId ? { threadId: params.threadId } : {}),
+    }),
   });
 
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(json?.error?.message || `Gmail send failed (${res.status})`);
   }
-  return { id: String(json.id || '') };
+  return {
+    id: String(json.id || ''),
+    threadId: json.threadId ? String(json.threadId) : params.threadId,
+  };
 }
 
 export async function sendEmailViaGmail(params: {
@@ -1122,7 +1508,10 @@ export async function sendEmailViaGmail(params: {
   toEmail: string;
   subject: string;
   bodyText: string;
-}): Promise<{ id: string }> {
+  threadId?: string;
+  inReplyToMessageId?: string;
+  references?: string;
+}): Promise<{ id: string; threadId?: string }> {
   return sendWorkspaceEmail(params);
 }
 

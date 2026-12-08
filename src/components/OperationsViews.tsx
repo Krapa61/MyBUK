@@ -269,12 +269,31 @@ export function InvoicesAndExpensesView({
     }
   };
 
+  const handleApproveDoc = async (inv: any) => {
+    setBusy(true);
+    setError('');
+    try {
+      await mybukApi.approveInvoice(org.id, inv.id);
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Approval failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleConfirmSendGmail = async () => {
     if (!gmailTarget || !gmailToEmail.trim()) return;
+    if (gmailTarget.status === 'draft') {
+      setError('Approve this invoice or quotation before sending it to a customer.');
+      return;
+    }
     setBusy(true);
     setError('');
     const provider = getWorkspaceProvider();
     const providerLabel = provider === 'microsoft' ? 'Outlook' : 'Gmail';
+    const isQuote = gmailTarget.docKind === 'quotation';
+    const docLabel = isQuote ? 'Quotation' : 'Invoice';
     try {
       let token = getWorkspaceAccessToken();
       if (!token) {
@@ -283,18 +302,20 @@ export function InvoicesAndExpensesView({
         token = res.workspaceAccessToken;
       }
       if (!token) {
-        throw new Error(`${providerLabel} mail authorization is required to send this invoice.`);
+        throw new Error(`${providerLabel} mail authorization is required to send this ${docLabel.toLowerCase()}.`);
       }
-      const subject = `Invoice ${gmailTarget.invoiceNumber} from ${org.name}`;
+      const subject = `${docLabel} ${gmailTarget.invoiceNumber} from ${org.name}`;
       const bodyText = [
         `Dear ${gmailTarget.contactName},`,
         '',
-        `Please find your invoice summary from ${org.name}:`,
-        `Invoice Number: ${gmailTarget.invoiceNumber}`,
+        `Please find your ${docLabel.toLowerCase()} summary from ${org.name}:`,
+        `${docLabel} Number: ${gmailTarget.invoiceNumber}`,
         `Issue Date: ${gmailTarget.issueDate}`,
-        `Due Date: ${gmailTarget.dueDate}`,
+        `${isQuote ? 'Valid Until' : 'Due Date'}: ${gmailTarget.dueDate}`,
         `Total Amount: ${formatMoney(gmailTarget.totalCents, org.currency)}`,
-        `Outstanding Balance: ${formatMoney(gmailTarget.totalCents - gmailTarget.paidCents, org.currency)}`,
+        ...(isQuote
+          ? []
+          : [`Outstanding Balance: ${formatMoney(gmailTarget.totalCents - gmailTarget.paidCents, org.currency)}`]),
         '',
         gmailTarget.notes ? `Notes: ${gmailTarget.notes}` : '',
         '',
@@ -312,7 +333,7 @@ export function InvoicesAndExpensesView({
       setGmailTarget(null);
       onRefresh();
     } catch (err: any) {
-      setError(err?.message || `Failed to send invoice via ${providerLabel}.`);
+      setError(err?.message || `Failed to send ${docLabel.toLowerCase()} via ${providerLabel}.`);
     } finally {
       setBusy(false);
     }
@@ -454,7 +475,17 @@ export function InvoicesAndExpensesView({
                         >
                           View
                         </button>
-                        {isSales && inv.docKind === 'invoice' && (
+                        {inv.status === 'draft' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleApproveDoc(inv)}
+                            className="px-2 py-1 text-[11px] font-semibold bg-emerald-950/70 border border-emerald-700/70 text-emerald-200 rounded-lg hover:bg-emerald-900/80 disabled:opacity-40"
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {isSales && (inv.docKind === 'invoice' || inv.docKind === 'quotation') && inv.status !== 'draft' && (
                           <button
                             type="button"
                             onClick={() => {
@@ -744,7 +775,7 @@ export function InvoicesAndExpensesView({
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-700 pt-3">
             <div className="space-y-1.5 text-xs text-gray-300">
-              {docKind !== 'quotation' && docKind !== 'purchase_order' && (
+              {docKind !== 'purchase_order' && (
                 <>
                   <label className="flex items-center gap-2">
                     <input
@@ -753,9 +784,11 @@ export function InvoicesAndExpensesView({
                       onChange={(e) => setApproveAndPost(e.target.checked)}
                       className="rounded border-gray-600 bg-[#1c1f24] text-[#f5a623]"
                     />
-                    Approve & Post immediately to General Ledger & Trial Balance
+                    {docKind === 'quotation'
+                      ? 'Approve Quotation immediately (ready to send to customer)'
+                      : 'Approve & Post immediately to General Ledger & Trial Balance'}
                   </label>
-                  {approveAndPost && (
+                  {approveAndPost && docKind !== 'quotation' && (
                     <label className="flex items-center gap-2">
                       <input
                         type="checkbox"

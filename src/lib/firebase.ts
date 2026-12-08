@@ -20,17 +20,23 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.readonly',
 ] as const;
 
 export const MICROSOFT_WORKSPACE_SCOPES = [
   'User.Read',
   'Files.ReadWrite',
   'Mail.Send',
+  'Mail.Read',
 ] as const;
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(
+  app,
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+    'ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36'
+);
 
 export const googleAuthProvider = new GoogleAuthProvider();
 for (const scope of WORKSPACE_SCOPES) {

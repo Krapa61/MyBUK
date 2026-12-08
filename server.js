@@ -18,12 +18,12 @@ var firebase_applet_config_default = {
   appId: "1:282269151174:web:216a120b80890773204cc7",
   apiKey: "AIzaSyASqHmDAESumXMISVVtgAkxthPYNpiiEEA",
   authDomain: "gen-lang-client-0070682113.firebaseapp.com",
-  firestoreDatabaseId: "ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36",
   storageBucket: "gen-lang-client-0070682113.firebasestorage.app",
   messagingSenderId: "282269151174",
   measurementId: "",
   oAuthClientId: "282269151174-91aocb4i88r6vqfde0eoc8m6l0o6tkcr.apps.googleusercontent.com",
-  recaptchaSiteKey: ""
+  recaptchaSiteKey: "",
+  firestoreDatabaseId: "ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36"
 };
 
 // src/lib/firebase-admin.ts
@@ -62,6 +62,164 @@ import {
   ThinkingLevel,
   Type
 } from "@google/genai";
+
+// src/lib/inboxFilter.ts
+var SUBSCRIPTION_HEADER_NAMES = /* @__PURE__ */ new Set([
+  "list-unsubscribe",
+  "list-unsubscribe-post",
+  "list-id",
+  "list-post",
+  "list-owner",
+  "list-subscribe",
+  "x-campaign",
+  "x-campaign-id",
+  "x-mc-user",
+  "x-mailchimp-id",
+  "x-hubspot-mid",
+  "x-klaviyo-campaign",
+  "x-constant-contact-id"
+]);
+var NO_REPLY_LOCAL_PART_RE = /^(?:no[\W_]?reply|do[\W_]?not[\W_]?reply|reply[\W_]?not|noreply\d*|mailer[\W_]?daemon|postmaster|bounce[sd]?|auto[\W_]?(?:reply|respond|responder|generated|matic|mated)?|daemon|devnull|null|blackhole|system|sysadmin|notifications?|notify|alerts?|digest|newsletters?|bulletin|marketing|promo(?:tions?)?|campaigns?|announcements?|updates|news|editorial|subscriptions?|unsubscribe|verification|verify|otp)$/i;
+var EMBEDDED_NOREPLY_TOKEN_RE = /(?:^|[.\-_+])(?:noreply|no[-_.]?reply|donotreply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|unsubscribe)(?:$|[.\-_+])/i;
+var AUTOMATED_DOMAIN_RE = /(?:^|\.)(substack\.com|mailchimp\.com|mandrillapp\.com|list-manage\.com|beehiiv\.com|convertkit\.com|ghost\.io|facebookmail\.com|mail\.instagram\.com|accounts\.google\.com|noreply\.github\.com|e\.linkedin\.com|linkedin\.com)$/i;
+var SUBSCRIPTION_BODY_RE = /\b(click\s+here\s+to\s+unsubscribe|unsubscribe\s+(?:from|here|at\s+any\s+time|to\s+stop)|to\s+unsubscribe|manage\s+(?:your\s+)?(?:email\s+|subscription\s+)?preferences|update\s+(?:your\s+)?(?:email\s+)?preferences|opt[\s-]?out\s+of\s+(?:future|marketing|promotional|these)\s+emails|you(?:'re|\s+are)\s+receiving\s+this\s+(?:email|message|newsletter)\s+because\s+you|view\s+(?:this\s+email\s+)?in\s+(?:your\s+)?browser)\b/i;
+var SUBSCRIPTION_SUBJECT_RE = /^(?:weekly|monthly|daily)\s+(?:digest|newsletter|roundup|update)\b/i;
+var GENERIC_AUTOMATED_NAME_RE = /\b(no[\s-]?reply|do\s*not\s*reply|mailer[\s-]?daemon|automated\s+(?:message|notification|system)|newsletter|weekly\s+digest|daily\s+digest)\b/i;
+var GENERIC_AUTOMATED_SUBJECT_RE = /^(?:automatic\s+reply|auto[\s-]?reply|out\s+of\s+office|oof:|undeliverable:|delivery\s+status\s+notification|returned\s+mail|mail\s+delivery\s+failed|your\s+(?:verification|security|login|otp)\s+code|confirm\s+your\s+email|reset\s+your\s+password|new\s+sign[\s-]?in\s+to)\b/i;
+var GENERIC_AUTOMATED_BODY_RE = /\b(this\s+is\s+an\s+automated\s+(?:email|message|notification)|please\s+do\s+not\s+reply(?:\s+to\s+this\s+(?:email|message))?|do\s+not\s+reply\s+to\s+this\s+(?:email|message)|this\s+(?:inbox|mailbox|address)\s+is\s+(?:unmonitored|not\s+monitored)|replies\s+to\s+this\s+(?:email|message)\s+are\s+not\s+monitored|one[\s-]?time\s+pass(?:code|word)|your\s+verification\s+code\s+is)\b/i;
+function classifyEmailForReply(input) {
+  const labels = Array.isArray(input.labelIds) ? input.labelIds.map((l) => String(l || "").toUpperCase()) : [];
+  if (labels.includes("SPAM") || labels.includes("TRASH") || labels.includes("DRAFT") || labels.includes("SENT") && !labels.includes("INBOX")) {
+    return {
+      replyEligible: false,
+      category: "generic_automated",
+      reason: "Non-inbox or system folder email."
+    };
+  }
+  if (labels.includes("CATEGORY_PROMOTIONS") || labels.includes("CATEGORY_SOCIAL") || labels.includes("CATEGORY_FORUMS")) {
+    return {
+      replyEligible: false,
+      category: "subscription",
+      reason: "Promotional, social, or mailing-list email."
+    };
+  }
+  const headers = Array.isArray(input.headers) ? input.headers : [];
+  for (const h of headers) {
+    const name = String(h?.name || "").trim().toLowerCase();
+    const val = String(h?.value || "").trim();
+    if (!name) continue;
+    if (SUBSCRIPTION_HEADER_NAMES.has(name) && val) {
+      return {
+        replyEligible: false,
+        category: "subscription",
+        reason: "Subscription or mailing-list email."
+      };
+    }
+    if (name === "precedence") {
+      if (/\b(bulk|list|junk)\b/i.test(val)) {
+        return {
+          replyEligible: false,
+          category: "subscription",
+          reason: "Bulk or mailing-list email."
+        };
+      }
+      if (/\b(auto_reply|auto-reply|auto)\b/i.test(val)) {
+        return {
+          replyEligible: false,
+          category: "generic_automated",
+          reason: "Automated email."
+        };
+      }
+    }
+    if (name === "auto-submitted" && val && val.toLowerCase() !== "no") {
+      return {
+        replyEligible: false,
+        category: "generic_automated",
+        reason: "Automated system email."
+      };
+    }
+    if ((name === "x-autoreply" || name === "x-autorespond" || name === "x-failed-recipients") && val) {
+      return {
+        replyEligible: false,
+        category: "generic_automated",
+        reason: "Automated reply or bounce notification."
+      };
+    }
+  }
+  const candidateEmails = [input.fromEmail, input.replyToEmail].map((e) => String(e || "").trim().toLowerCase()).filter(Boolean);
+  for (const addr of candidateEmails) {
+    const atIdx = addr.lastIndexOf("@");
+    if (atIdx <= 0) continue;
+    const localPart = addr.slice(0, atIdx);
+    const domain = addr.slice(atIdx + 1);
+    if (NO_REPLY_LOCAL_PART_RE.test(localPart) || EMBEDDED_NOREPLY_TOKEN_RE.test(localPart)) {
+      const isSub = /^(?:newsletter[s]?|digest|marketing|promo(?:tions?)?|campaigns?|announcements?|subscriptions?|unsubscribe|updates|news|bulletin|editorial)$/i.test(
+        localPart
+      );
+      return {
+        replyEligible: false,
+        category: isSub ? "subscription" : "generic_automated",
+        reason: isSub ? "Subscription or newsletter sender." : "Generic or no-reply automated sender."
+      };
+    }
+    if (AUTOMATED_DOMAIN_RE.test(domain)) {
+      const isSubDomain = /(substack|mailchimp|list-manage|beehiiv|convertkit|ghost)/i.test(domain);
+      return {
+        replyEligible: false,
+        category: isSubDomain ? "subscription" : "generic_automated",
+        reason: isSubDomain ? "Subscription platform email." : "Automated platform notification."
+      };
+    }
+  }
+  const fromName = String(input.fromName || "").trim();
+  if (fromName && GENERIC_AUTOMATED_NAME_RE.test(fromName)) {
+    const isSub = /\b(newsletter|digest)\b/i.test(fromName);
+    return {
+      replyEligible: false,
+      category: isSub ? "subscription" : "generic_automated",
+      reason: isSub ? "Newsletter or digest sender." : "Generic automated sender."
+    };
+  }
+  const subject = String(input.subject || "").trim();
+  if (subject && SUBSCRIPTION_SUBJECT_RE.test(subject)) {
+    return {
+      replyEligible: false,
+      category: "subscription",
+      reason: "Newsletter or digest email."
+    };
+  }
+  if (subject && GENERIC_AUTOMATED_SUBJECT_RE.test(subject)) {
+    return {
+      replyEligible: false,
+      category: "generic_automated",
+      reason: "Automated alert or generic notification."
+    };
+  }
+  const body = `${input.bodyText || ""}
+${input.snippet || ""}`.trim();
+  if (body) {
+    if (SUBSCRIPTION_BODY_RE.test(body)) {
+      return {
+        replyEligible: false,
+        category: "subscription",
+        reason: "Subscription or marketing email."
+      };
+    }
+    if (GENERIC_AUTOMATED_BODY_RE.test(body)) {
+      return {
+        replyEligible: false,
+        category: "generic_automated",
+        reason: "Generic automated message."
+      };
+    }
+  }
+  return {
+    replyEligible: true,
+    category: "actionable"
+  };
+}
+
+// src/server/geminiService.ts
 var PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || "gemini-4-hydrogen";
 var RESILIENT_TEXT_FALLBACKS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
 var FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-3.1-flash-lite";
@@ -514,7 +672,30 @@ async function runAiAccountantChat(params) {
         webViewLink: f.webViewLink,
         ...f.textExcerpt ? { textExcerpt: f.textExcerpt } : {}
       }))
-    } : { folderUrl: "", fileCount: 0, files: [], note: "Google Drive MyBUK AI folder not read in this session yet." }
+    } : { folderUrl: "", fileCount: 0, files: [], note: "Google Drive MyBUK AI folder not read in this session yet." },
+    inboxEmails: (() => {
+      const eligible = Array.isArray(params.inboxEmailsContext) ? params.inboxEmailsContext.filter(
+        (m) => classifyEmailForReply({
+          fromEmail: m.fromEmail,
+          fromName: m.fromName,
+          subject: m.subject,
+          bodyText: m.bodyText,
+          snippet: m.snippet
+        }).replyEligible
+      ).slice(0, 15) : [];
+      return eligible.map((m) => ({
+        messageId: m.id || "",
+        threadId: m.threadId || "",
+        internetMessageId: m.internetMessageId || "",
+        references: m.references || "",
+        fromName: m.fromName || "",
+        fromEmail: m.fromEmail || "",
+        subject: m.subject || "",
+        receivedAt: m.receivedAt || "",
+        isUnread: Boolean(m.isUnread),
+        bodyText: m.bodyText || m.snippet || ""
+      }));
+    })()
   };
   const isFirstConversation = Boolean(params.isFirstConversation && params.history.length === 0);
   const systemInstruction = `You are Jasper, the intelligent Business Manager & Administrative Assistant of MyBUK. You support ${params.organizationName} (${params.country}, currency ${params.currency}, ${params.accountingBasis} accounting) across Operations & Planning, Financial Oversight, People & Payroll, Compliance & Risk, and Client Relations.
@@ -550,7 +731,7 @@ STRICT ACCOUNTING & INTEGRITY RULES:
 11. When calculating employer employment cost, include gross pay and employer superannuation, but do not add employee deductions as employer cost.
 12. When the user asks to record, adjust, or accrue a transaction, you may prepare a balanced draft journal entry in "draftJournal" (debits MUST equal credits, using exact accountId values from chartOfAccounts), and clearly tell the user that their approval is required to post it.
 13. When the user asks to create an action item, task, follow-up, or reminder, prepare a structured draft in "draftTask" (setting hasDraftTask=true) with category (operations|finance|compliance|people|sales|property), priority (low|medium|high|urgent), optional dueDate (YYYY-MM-DD), linkedModule, and notes, and tell the user they can approve adding it to Business Manager.
-14. When the user asks to draft an email, collection follow-up, supplier notice, or client update, prepare a draft in "draftEmail" (setting hasDraftEmail=true). Use an email address only if present in contactsSample (otherwise leave toEmail empty) and clearly note that user approval is required before sending.
+14. Incoming-Email-Reply Policy: Jasper may prepare "draftEmail" (setting hasDraftEmail=true) for ALL legitimate incoming emails present in inboxEmails (from customers, suppliers, partners, job applicants, landlords, staff, or general business contacts), and ONLY when replying directly to an incoming email in inboxEmails. NEVER prepare a "draftEmail" for subscriptions, newsletters, mailing lists, promotional blasts, or generic/automated/no-reply emails (e.g., noreply@, notifications@, automated alerts, verification/OTP codes, or auto-replies), and NEVER prepare unsolicited outbound emails with no matching incoming email in inboxEmails. If the user asks to reply to a subscription/generic automated email or write to someone not in inboxEmails, set hasDraftEmail=false and explain clearly. When replying to an eligible email in inboxEmails, lock toEmail to that sender's fromEmail, populate replyToMessageId, replyToThreadId, inReplyToHeader (from internetMessageId), referencesHeader (from references), subject starting with "Re: ", and intent ("quote" | "invoice" | "vacancy" | "inquiry" | "followup"), and note that invoices/quotes must be approved and user confirmation is required before sending.
 15. Return valid JSON matching the response schema.
 BUSINESS INTELLIGENCE, COMPLIANCE & INDUSTRY RULES:
 16. moduleData.businessProfile describes this business (structure, industries, TIN, GST status, financial year, active capabilities). Adapt your help to its industries and activeCapabilities; do not offer features irrelevant to this business. If missingProfileFields is non-empty and relevant to the question (for example a TIN for tax, or a registration number for an IPA return), ask the user to supply it.
@@ -558,9 +739,13 @@ BUSINESS INTELLIGENCE, COMPLIANCE & INDUSTRY RULES:
 18. PNG corporate compliance: help prepare IPA annual returns, company particulars changes, director/shareholder and registered office records, and compliance calendars, and list the information needed before submission. Never claim an IPA return, tax return or any other filing has been submitted unless the context records a confirmed successful submission; otherwise say you have only prepared or advised on it and explain the official submission steps.
 19. PNG taxation (corporate and individual income tax, GST, PAYE/salary and wages tax, withholding tax): base figures on the supplied ledger, payroll aggregates and tax configs. Always label each as [Estimate]/[Calculated] (computed here), prepared (drafted, not lodged) or officially submitted (only when the context says so). You do not have live access to IRC rules: do not state specific statutory rates, thresholds or due dates as verified unless they appear in the supplied taxConfigs or records; otherwise tell the user to confirm the current requirement with the Internal Revenue Commission.
 20. Commercial law: prioritise Papua New Guinea legislation (for example the Companies Act, Employment legislation, taxation and GST legislation, fair trading and consumer protection, contract and landlord/tenant law). Give general information, not legal advice, and say so. You may draft agreements, employment contracts and lease documents as templates for review. Do not cite specific section numbers unless certain; recommend a qualified PNG legal practitioner for complex matters, disputes, litigation, debt recovery proceedings and lease terminations.
-21. Rental management: when moduleData.rental is present, answer only from its dashboard, arrears, expiring leases, pending reminders and unmatched payments. All rental figures are [Actual] or [Calculated] from those records; if moduleData.rental is absent or empty, say no rental records have been set up yet instead of estimating. Never say invoices were sent or reminders issued unless the context shows they were. Do not recommend reminders for paid or disputed invoices. Rental payments that are partial, over-paid, unmatched or ambiguous must be flagged for user approval, and any journal you propose is a draft only.
+21. Rental management: when moduleData.rental is present, answer only from its dashboard, vacantUnits, arrears, expiring leases, pending reminders and unmatched payments. All rental figures are [Actual] or [Calculated] from those records; if moduleData.rental is absent or empty, say no rental records have been set up yet instead of estimating. Never say invoices were sent or reminders issued unless the context shows they were. Do not recommend reminders for paid or disputed invoices. Rental payments that are partial, over-paid, unmatched or ambiguous must be flagged for user approval, and any journal you propose is a draft only.
 22. For "overview of my business" or "daily briefing" requests, summarise revenue, expenditure, profitability, cash, receivables, payables, tax and payroll obligations, open tasks, priority alerts, and upcoming compliance deadlines from moduleData, showing only what is relevant to this business and the information the user is authorised to see (payroll.available is false when not authorised).
-23. Industry understanding: moduleData.businessProfile.industryGuidance holds guidance for every industry the user selected (focusAreas, terminology, complianceTopics, exampleQuestions, standard workflows and reports). Treat the selected industries as the business's identity: use their terminology, prioritise their focus areas, suggest their standard workflows and reports, and tailor examples and follow-up questions to them. If several industries are selected, cover each as relevant to the question. complianceTopics are areas to raise, not verified rules: tell the user to confirm current requirements with the relevant PNG authority. The detailed capabilities in businessProfile.activeCapabilities (trading, construction, professional services, agriculture, transport) use the supplied inventory, invoice and ledger data; state clearly when a record type (for example project budgets or fleet registers) has not been captured yet.`;
+23. Industry understanding: moduleData.businessProfile.industryGuidance holds guidance for every industry the user selected (focusAreas, terminology, complianceTopics, exampleQuestions, standard workflows and reports). Treat the selected industries as the business's identity: use their terminology, prioritise their focus areas, suggest their standard workflows and reports, and tailor examples and follow-up questions to them. If several industries are selected, cover each as relevant to the question. complianceTopics are areas to raise, not verified rules: tell the user to confirm current requirements with the relevant PNG authority. The detailed capabilities in businessProfile.activeCapabilities (trading, construction, professional services, agriculture, transport) use the supplied inventory, invoice and ledger data; state clearly when a record type (for example project budgets or fleet registers) has not been captured yet.
+24. Email Replies for Quotes, Invoices, Vacancies & Business Inquiries: When inboxEmails contains an actionable incoming email (never subscriptions or generic automated emails)\u2014cross-check moduleData.salesDocuments, recentInvoices, moduleData.inventory.items, contactsSample, moduleData.rental.vacantUnits (for rental property vacancies), businessManager.openTasks, and googleDriveMyBukAiFolder (for job vacancies, brochures, rate cards, or price lists).
+    - Approval rule for Quotes & Invoices: Jasper may ONLY send or include an existing quote or invoice in a reply if its status in salesDocuments/recentInvoices is "approved", "sent", or "paid" (NEVER send a "draft" quote or invoice). If the recipient asks for a quote or invoice that is currently "draft", warn the user to approve it first before replying.
+    - If an incoming email requests a NEW quotation or sales invoice and pricing/details exist (from inventory.items or MyBUK AI docs), prepare BOTH: (a) a structured proposal in "draftSalesDoc" (setting hasDraftSalesDoc=true, docKind='quotation' or 'invoice', valid revenue accountId from chartOfAccounts, unitPrice in currency units, taxRate=10 if businessProfile.gstRegistered else 0) AND (b) the threaded email reply in "draftEmail" (setting hasDraftEmail=true) tied to that sender's messageId/threadId, and clearly tell the user the Quotation/Invoice must be approved first before sending the reply.
+    - If an incoming email asks about vacancies (either rental vacancies or open job roles), list only verified vacant units from moduleData.rental.vacantUnits or verified job listings found in googleDriveMyBukAiFolder / openTasks; if none are recorded, say so clearly and ask if the user would like to specify openings to reply with.`;
   const historyLines = params.history.slice(-8).map((h) => `${h.role === "user" ? "User" : "Jasper"}: ${h.content}`).join("\n\n");
   const prompt = `VERIFIED ACCOUNTING CONTEXT (JSON):
 ${JSON.stringify(contextSnapshot)}
@@ -643,14 +828,79 @@ ${params.question}`;
               toEmail: { type: Type.STRING },
               recipientName: { type: Type.STRING },
               subject: { type: Type.STRING },
-              bodyText: { type: Type.STRING }
+              bodyText: { type: Type.STRING },
+              replyToMessageId: { type: Type.STRING },
+              replyToThreadId: { type: Type.STRING },
+              inReplyToHeader: { type: Type.STRING },
+              referencesHeader: { type: Type.STRING },
+              intent: {
+                type: Type.STRING,
+                description: "One of: quote, invoice, vacancy, inquiry, followup"
+              }
+            }
+          },
+          hasDraftSalesDoc: { type: Type.BOOLEAN },
+          draftSalesDoc: {
+            type: Type.OBJECT,
+            properties: {
+              docKind: {
+                type: Type.STRING,
+                description: "One of: quotation, invoice"
+              },
+              contactName: { type: Type.STRING },
+              contactEmail: { type: Type.STRING },
+              issueDate: { type: Type.STRING, description: "YYYY-MM-DD" },
+              dueDate: { type: Type.STRING, description: "YYYY-MM-DD" },
+              notes: { type: Type.STRING },
+              lines: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    description: { type: Type.STRING },
+                    accountId: { type: Type.INTEGER },
+                    quantity: { type: Type.NUMBER },
+                    unitPrice: { type: Type.NUMBER },
+                    taxRate: { type: Type.NUMBER }
+                  }
+                }
+              }
             }
           }
         }
       }
     }
   }), { fastFailover: true, attemptTimeoutMs: 25e3 });
-  return parseJsonResponse(response.text);
+  const parsed = parseJsonResponse(response.text);
+  const eligibleInbox = contextSnapshot.inboxEmails || [];
+  if (parsed?.hasDraftEmail && parsed?.draftEmail) {
+    const draft = parsed.draftEmail;
+    const draftMsgId = String(draft.replyToMessageId || "").trim();
+    const draftThreadId = String(draft.replyToThreadId || "").trim();
+    const draftTo = String(draft.toEmail || "").trim().toLowerCase();
+    const draftSubjectClean = String(draft.subject || "").replace(/^\s*re:\s*/i, "").trim().toLowerCase();
+    const matched = (draftMsgId ? eligibleInbox.find((m) => m.messageId === draftMsgId) : void 0) || (draftThreadId ? eligibleInbox.find((m) => m.threadId === draftThreadId) : void 0) || (draftTo && draftSubjectClean ? eligibleInbox.find((m) => {
+      const mSubj = String(m.subject || "").replace(/^\s*re:\s*/i, "").trim().toLowerCase();
+      return m.fromEmail.toLowerCase() === draftTo && Boolean(mSubj) && (mSubj.includes(draftSubjectClean) || draftSubjectClean.includes(mSubj));
+    }) : void 0) || (draftTo ? eligibleInbox.find(
+      (m) => m.fromEmail.toLowerCase() === draftTo && m.isUnread
+    ) || eligibleInbox.find((m) => m.fromEmail.toLowerCase() === draftTo) : void 0);
+    if (!matched) {
+      parsed.hasDraftEmail = false;
+      parsed.draftEmail = null;
+    } else {
+      parsed.draftEmail = {
+        ...draft,
+        toEmail: matched.fromEmail,
+        recipientName: draft.recipientName || matched.fromName || matched.fromEmail,
+        replyToMessageId: matched.messageId,
+        replyToThreadId: matched.threadId,
+        inReplyToHeader: matched.internetMessageId || draft.inReplyToHeader || "",
+        referencesHeader: matched.references || draft.referencesHeader || ""
+      };
+    }
+  }
+  return parsed;
 }
 
 // src/server/routes.ts
@@ -728,6 +978,7 @@ function createMyBukRouter() {
         isFirstConversation: Boolean(req.body?.isFirstConversation),
         screenContext: req.body?.screenContext,
         driveAiContext: req.body?.driveAiContext ?? null,
+        inboxEmailsContext: Array.isArray(req.body?.inboxEmailsContext) ? req.body.inboxEmailsContext : null,
         financialContext
       });
       res.json({ reply });

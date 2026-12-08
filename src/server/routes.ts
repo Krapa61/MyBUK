@@ -95,6 +95,9 @@ export function createMyBukRouter(): express.Router {
         isFirstConversation: Boolean(req.body?.isFirstConversation),
         screenContext: req.body?.screenContext,
         driveAiContext: req.body?.driveAiContext ?? null,
+        inboxEmailsContext: Array.isArray(req.body?.inboxEmailsContext)
+          ? req.body.inboxEmailsContext
+          : null,
         financialContext,
       });
 

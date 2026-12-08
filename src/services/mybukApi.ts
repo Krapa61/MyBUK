@@ -1,6 +1,9 @@
 import { firestoreDbApi } from './firestoreDb';
 import type { IndustryId } from '../lib/industryProfiles';
-import type { DriveAiFolderReadResult } from '../lib/workspaceClient';
+import type {
+  DriveAiFolderReadResult,
+  InboxEmailMessage,
+} from '../lib/workspaceClient';
 import type {
   BusinessTask,
   ComplianceCategory,
@@ -288,6 +291,8 @@ export const mybukApi = {
 
   getInvoices: (orgId: number) => firestoreDbApi.getInvoices(orgId),
   createInvoice: (orgId: number, body: any) => firestoreDbApi.createInvoice(orgId, body),
+  approveInvoice: (orgId: number, invoiceId: number) =>
+    firestoreDbApi.approveInvoice(orgId, invoiceId),
   payInvoice: (orgId: number, invoiceId: number, body: { amount: number; paymentDate: string; bankAccountCoaId?: number | null }) =>
     firestoreDbApi.payInvoice(orgId, invoiceId, body),
   markInvoiceSent: (orgId: number, invoiceId: number, toEmail: string) =>
@@ -424,6 +429,7 @@ export const mybukApi = {
       conversationId?: number | null;
       screenContext?: AiScreenContext | null;
       driveAiContext?: DriveAiFolderReadResult | null;
+      inboxEmailsContext?: InboxEmailMessage[] | null;
     }
   ) => firestoreDbApi.sendAiChat(orgId, body),
 
