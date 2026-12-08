@@ -47,6 +47,7 @@ import { getIndustryProfiles } from '../lib/industryProfiles';
 export type NavSection =
   | 'dashboard'
   | 'manager'
+  | 'valuation'
   | 'ai'
   | 'trial_balance'
   | 'journals'
@@ -172,6 +173,13 @@ export function DashboardView({
             className="px-3.5 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl whitespace-nowrap shrink-0 flex items-center gap-1.5 transition"
           >
             Business Manager
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('valuation')}
+            className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
+          >
+            My Business Valuation
           </button>
           <button
             type="button"

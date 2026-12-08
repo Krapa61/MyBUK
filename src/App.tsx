@@ -58,6 +58,7 @@ import { ClaudiaRingMark } from './components/Formatters';
 import { SignInScreen, BusinessOnboardingForm } from './components/OnboardingAuthScreen';
 import { DashboardView, AiAccountantView, type NavSection } from './components/DashboardAndAiView';
 import { BusinessManagerView } from './components/BusinessManagerView';
+import { BusinessValuationView } from './components/BusinessValuationView';
 import {
   AccountDrillDownModal,
   TrialBalanceView,
@@ -93,6 +94,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'dashboard', label: 'Business Overview', icon: LayoutDashboard },
       { id: 'manager', label: 'Business Manager', icon: Briefcase },
+      { id: 'valuation', label: 'My Business Valuation', icon: TrendingUp },
       { id: 'ai', label: 'Jasper AI', icon: BrainCircuit },
     ],
   },
@@ -877,6 +879,8 @@ export default function App() {
               }}
             />
           )}
+
+          {activeNav === 'valuation' && <BusinessValuationView key={activeOrg.id} org={activeOrg} />}
 
           {activeNav === 'ai' && (
             <AiAccountantView
