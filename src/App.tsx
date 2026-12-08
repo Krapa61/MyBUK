@@ -59,6 +59,7 @@ import { SignInScreen, BusinessOnboardingForm } from './components/OnboardingAut
 import { DashboardView, AiAccountantView, type NavSection } from './components/DashboardAndAiView';
 import { BusinessManagerView } from './components/BusinessManagerView';
 import { BusinessValuationView } from './components/BusinessValuationView';
+import { BusinessPerformanceView, BusinessScenariosView } from './components/BusinessAdvisoryViews';
 import {
   AccountDrillDownModal,
   TrialBalanceView,
@@ -94,8 +95,15 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'dashboard', label: 'Business Overview', icon: LayoutDashboard },
       { id: 'manager', label: 'Business Manager', icon: Briefcase },
-      { id: 'valuation', label: 'My Business Valuation', icon: TrendingUp },
       { id: 'ai', label: 'Jasper AI', icon: BrainCircuit },
+    ],
+  },
+  {
+    heading: 'Business Advisory',
+    items: [
+      { id: 'performance', label: 'Business Performance', icon: BarChart3 },
+      { id: 'valuation', label: 'My Business Valuation', icon: TrendingUp },
+      { id: 'scenarios', label: 'What-If Scenarios', icon: BrainCircuit },
     ],
   },
   {
@@ -881,6 +889,13 @@ export default function App() {
           )}
 
           {activeNav === 'valuation' && <BusinessValuationView key={activeOrg.id} org={activeOrg} />}
+          {activeNav === 'performance' && (
+            <BusinessPerformanceView key={activeOrg.id} org={activeOrg} onAskJasper={() => {
+              setStartContextualAiChat(true);
+              setContextualAiOpen(true);
+            }} />
+          )}
+          {activeNav === 'scenarios' && <BusinessScenariosView key={activeOrg.id} org={activeOrg} />}
 
           {activeNav === 'ai' && (
             <AiAccountantView

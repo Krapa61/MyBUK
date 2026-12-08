@@ -1,38 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { getAnnualReportPeriod } from '../lib/reportPeriods';
-import { annualPerformance, indicativeValue, projectPerformance, type AnnualPerformance } from '../lib/valuation';
-import { mybukApi, type Organization } from '../services/mybukApi';
+import React, { useState } from 'react';
+import { useAnnualPerformance } from '../lib/useAnnualPerformance';
+import { indicativeValue, projectPerformance } from '../lib/valuation';
+import type { Organization } from '../services/mybukApi';
 import { formatMoney } from './Formatters';
 
 export function BusinessValuationView({ org }: { org: Organization }) {
-  const latestYear = new Date().getUTCFullYear() - 1;
+  const { latestYear, data, error, loading } = useAnnualPerformance(org.id);
   const [multiple, setMultiple] = useState('');
-  const [data, setData] = useState<{ previous: AnnualPerformance | null; latest: AnnualPerformance | null } | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    setData(null);
-    setError('');
-    setLoading(true);
-    const loadYear = async (year: number) => {
-      const period = getAnnualReportPeriod(String(year));
-      const result = await mybukApi.getStatements(org.id, period.start, period.end);
-      return annualPerformance(year, result.statements);
-    };
-    Promise.all([loadYear(latestYear - 1), loadYear(latestYear)])
-      .then(([previous, latest]) => {
-        if (active) setData({ previous, latest });
-      })
-      .catch((err: unknown) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load financial statements.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
-  }, [org.id, latestYear]);
 
   const multiplier = multiple.trim() === '' ? NaN : Number(multiple);
   const validMultiple = Number.isFinite(multiplier) && multiplier > 0;

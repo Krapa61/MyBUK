@@ -7,8 +7,8 @@ export type AnnualPerformance = {
   profit: number;
 };
 
-export function annualPerformance(year: number, report: FinancialStatementsReport): AnnualPerformance | null {
-  if (report.startDate !== `${year}-01-01` || report.endDate !== `${year}-12-31` ||
+export function periodPerformance(start: string, end: string, report: FinancialStatementsReport) {
+  if (report.startDate !== start || report.endDate !== end ||
       !report.verified || report.trialBalance.controls.some((control) => control.status === 'fail') ||
       report.trialBalance.totals.periodDebitCents === 0) return null;
   const pnl = report.profitAndLoss;
@@ -16,7 +16,12 @@ export function annualPerformance(year: number, report: FinancialStatementsRepor
   const profit = pnl.netProfitAfterTaxCents;
   const expenditure = income - profit;
   if (![income, profit, expenditure].every(Number.isFinite)) return null;
-  return { year, income, expenditure, profit };
+  return { income, expenditure, profit };
+}
+
+export function annualPerformance(year: number, report: FinancialStatementsReport): AnnualPerformance | null {
+  const performance = periodPerformance(`${year}-01-01`, `${year}-12-31`, report);
+  return performance ? { year, ...performance } : null;
 }
 
 export function indicativeValue(profit: number, multiple: number): number | null {

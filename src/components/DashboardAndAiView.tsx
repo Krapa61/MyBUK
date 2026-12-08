@@ -48,6 +48,8 @@ export type NavSection =
   | 'dashboard'
   | 'manager'
   | 'valuation'
+  | 'performance'
+  | 'scenarios'
   | 'ai'
   | 'trial_balance'
   | 'journals'
