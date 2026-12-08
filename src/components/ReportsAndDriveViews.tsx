@@ -28,6 +28,7 @@ import {
   type SubscriptionPlan,
 } from '../services/mybukApi';
 import { getIndustryIds, getIndustryProfiles, type IndustryId } from '../lib/industryProfiles';
+import { getAnnualReportPeriod, getMonthlyReportPeriod } from '../lib/reportPeriods';
 import {
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
@@ -64,6 +65,8 @@ export function FinancialReportsView({
   apAgeing,
   startDate,
   endDate,
+  loading,
+  reportReady,
   tab,
   onTabChange,
   onChangeDates,
@@ -76,12 +79,18 @@ export function FinancialReportsView({
   apAgeing: AgeingReport | null;
   startDate: string;
   endDate: string;
+  loading: boolean;
+  reportReady: boolean;
   tab: FinancialReportTab;
   onTabChange: (tab: FinancialReportTab) => void;
   onChangeDates: (start: string, end: string) => void;
   onDrillDown: (accountId: number) => void;
   onOrgUpdated?: (org: Organization) => void;
 }) {
+  const [periodType, setPeriodType] = useState<'monthly' | 'annual'>('monthly');
+  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [year, setYear] = useState(() => String(new Date().getUTCFullYear()));
+  const [periodError, setPeriodError] = useState('');
   const pnl = statements?.profitAndLoss;
   const bs = statements?.balanceSheet;
   const cf = statements?.cashFlow;
@@ -97,15 +106,19 @@ export function FinancialReportsView({
   };
 
   const exportCurrentCsv = () => {
-    if (!statements) return;
+    if (!statements || !reportReady || loading) return;
     syncReportDriveFolder();
     if (tab === 'pnl' && pnl) {
       const rows: Array<Array<string | number>> = [
         ...pnl.revenueItems.map((i) => ['Revenue', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
         ...pnl.cogsItems.map((i) => ['COGS', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
         ['Summary', '', 'Gross Profit', (pnl.grossProfitCents / 100).toFixed(2)],
+        ...pnl.otherIncomeItems.map((i) => ['Other Income', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
         ...pnl.operatingExpenseItems.map((i) => ['Operating Expense', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
         ...pnl.employeeExpenseItems.map((i) => ['Employee Expense', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
+        ...pnl.depreciationItems.map((i) => ['Depreciation', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
+        ...pnl.financeCostItems.map((i) => ['Finance Cost', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
+        ...pnl.taxExpenseItems.map((i) => ['Tax Expense', i.code, i.name, (i.amountCents / 100).toFixed(2)]),
         ['Summary', '', 'Net Profit After Tax', (pnl.netProfitAfterTaxCents / 100).toFixed(2)],
       ];
       downloadCsv(`MyBUK_Profit_And_Loss_${startDate}_${endDate}.csv`, ['Section', 'Code', 'Account', `Amount (${org.currency})`], rows);
@@ -151,7 +164,7 @@ export function FinancialReportsView({
         ]),
       ];
       downloadCsv(
-        `MyBUK_AR_AP_Ageing_${endDate}.csv`,
+        `MyBUK_AR_AP_Ageing_Current.csv`,
         ['Ledger Type', 'Ref #', 'Counterparty', 'Due Date', 'Bucket', `Outstanding (${org.currency})`],
         rows
       );
@@ -162,31 +175,80 @@ export function FinancialReportsView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 no-print">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">Financial Statements & Reports</h1>
+          <h1 className="font-display text-2xl font-bold text-white">Financial Reports</h1>
           <p className="text-sm text-gray-400 mt-0.5">
             Generated strictly from Trial Balance · Click any line item to drill down into General Ledger transactions
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="date" value={startDate} onChange={(e) => onChangeDates(e.target.value, endDate)} className="px-2.5 py-1.5 text-xs bg-[#1c1f24] border border-gray-700 text-gray-100 rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
-          <input type="date" value={endDate} onChange={(e) => onChangeDates(startDate, e.target.value)} className="px-2.5 py-1.5 text-xs bg-[#1c1f24] border border-gray-700 text-gray-100 rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
-          <button type="button" onClick={exportCurrentCsv} className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-700 text-gray-200 rounded-xl hover:bg-gray-800 flex items-center gap-1 whitespace-nowrap shrink-0">
+          <button type="button" onClick={exportCurrentCsv} disabled={!reportReady || loading} className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-700 text-gray-200 rounded-xl hover:bg-gray-800 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50">
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
           <button
             type="button"
+            disabled={!reportReady || loading}
             onClick={() => {
               syncReportDriveFolder();
               triggerPrint();
             }}
-            className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-700 text-gray-200 rounded-xl hover:bg-gray-800 flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-700 text-gray-200 rounded-xl hover:bg-gray-800 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <Printer className="w-3.5 h-3.5" /> Print PDF
           </button>
         </div>
       </div>
 
-      {statements && (
+      <form
+        className="rounded-xl border border-gray-700 bg-[#2b2f36] p-4 space-y-3 no-print"
+        onSubmit={(event) => {
+          event.preventDefault();
+          try {
+            const period = periodType === 'monthly' ? getMonthlyReportPeriod(month) : getAnnualReportPeriod(year);
+            setPeriodError('');
+            onChangeDates(period.start, period.end);
+          } catch (error) {
+            setPeriodError(error instanceof Error ? error.message : 'Invalid report period.');
+          }
+        }}
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-xs text-gray-300 space-y-1">
+            <span className="block">Report period</span>
+            <select value={periodType} onChange={(e) => setPeriodType(e.target.value as 'monthly' | 'annual')} className="px-3 py-2 bg-[#1c1f24] border border-gray-700 rounded-xl text-gray-100">
+              <option value="monthly">Monthly</option>
+              <option value="annual">Annual (calendar year)</option>
+            </select>
+          </label>
+          {periodType === 'monthly' ? (
+            <label className="text-xs text-gray-300 space-y-1">
+              <span className="block">Month</span>
+              <input type="month" required value={month} onChange={(e) => setMonth(e.target.value)} className="px-3 py-2 bg-[#1c1f24] border border-gray-700 rounded-xl text-gray-100" />
+            </label>
+          ) : (
+            <label className="text-xs text-gray-300 space-y-1">
+              <span className="block">Calendar year</span>
+              <input type="number" required min="1000" max="9999" step="1" value={year} onChange={(e) => setYear(e.target.value)} className="w-28 px-3 py-2 bg-[#1c1f24] border border-gray-700 rounded-xl text-gray-100" />
+            </label>
+          )}
+          <button type="submit" className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Generate report</button>
+        </div>
+        {periodError && <p role="alert" className="text-xs text-red-300">{periodError}</p>}
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-xs text-gray-400 space-y-1">
+            <span className="block">Custom start date</span>
+          <input type="date" max={endDate} value={startDate} onChange={(e) => { if (e.target.value && e.target.value <= endDate) onChangeDates(e.target.value, endDate); }} className="px-2.5 py-1.5 bg-[#1c1f24] border border-gray-700 text-gray-100 rounded-xl font-ledger" />
+          </label>
+          <label className="text-xs text-gray-400 space-y-1">
+            <span className="block">Custom end date</span>
+            <input type="date" min={startDate} value={endDate} onChange={(e) => { if (e.target.value && e.target.value >= startDate) onChangeDates(startDate, e.target.value); }} className="px-2.5 py-1.5 bg-[#1c1f24] border border-gray-700 text-gray-100 rounded-xl font-ledger" />
+          </label>
+        </div>
+      </form>
+
+      {loading && <p className="text-sm text-gray-400" role="status">Loading financial reports...</p>}
+      {!loading && !reportReady && <p className="text-sm text-gray-400">Financial reports are unavailable for the selected period.</p>}
+
+      {!loading && reportReady && statements && (
         <div className={`rounded-xl border px-4 py-3 flex items-center justify-between text-xs ${statements.verified ? 'bg-emerald-950/50 border-emerald-800/80 text-emerald-300' : 'bg-red-950/50 border-red-800/80 text-red-300'}`}>
           <div className="flex items-center gap-2 font-medium">
             {statements.verified ? <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> : <XCircle className="w-4 h-4 text-red-400 shrink-0" />}
@@ -220,7 +282,7 @@ export function FinancialReportsView({
         ))}
       </div>
 
-      {tab === 'pnl' && pnl && (
+      {!loading && reportReady && tab === 'pnl' && pnl && (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-gray-700">
             <div className="font-display text-base font-bold text-white">{org.name} — Profit & Loss Statement</div>
@@ -246,6 +308,17 @@ export function FinancialReportsView({
               ))}
               <tr className="bg-[#f5a623]/15 font-bold text-[#f5a623]"><td className="px-5 py-2.5">Gross Profit</td><td className="px-5 py-2.5 text-right font-ledger tabular-nums">{formatMoney(pnl.grossProfitCents, org.currency)}</td></tr>
 
+              {pnl.otherIncomeItems.length > 0 && (
+                <>
+                  <tr className="bg-[#1c1f24] font-semibold text-gray-300"><td colSpan={2} className="px-5 py-2 uppercase tracking-wider">Other Income</td></tr>
+                  {pnl.otherIncomeItems.map((r) => (
+                    <tr key={r.accountId} onClick={() => onDrillDown(r.accountId)} className="hover:bg-[#f5a623]/10 cursor-pointer transition">
+                      <td className="px-5 py-2 text-gray-100"><span className="font-ledger text-[#f5a623] mr-2">{r.code}</span>{r.name}</td>
+                      <td className="px-5 py-2 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(r.amountCents, org.currency)}</td>
+                    </tr>
+                  ))}
+                </>
+              )}
               <tr className="bg-[#1c1f24] font-semibold text-gray-300"><td colSpan={2} className="px-5 py-2 uppercase tracking-wider">Operating, Payroll & Finance Expenses</td></tr>
               {[...pnl.operatingExpenseItems, ...pnl.employeeExpenseItems, ...pnl.depreciationItems, ...pnl.financeCostItems].map((r) => (
                 <tr key={r.accountId} onClick={() => onDrillDown(r.accountId)} className="hover:bg-[#f5a623]/10 cursor-pointer transition">
@@ -254,6 +327,12 @@ export function FinancialReportsView({
                 </tr>
               ))}
               <tr className="bg-[#1c1f24]/80 font-semibold text-white"><td className="px-5 py-2">Profit Before Tax</td><td className="px-5 py-2 text-right font-ledger tabular-nums">{formatMoney(pnl.profitBeforeTaxCents, org.currency)}</td></tr>
+              {pnl.taxExpenseItems.map((r) => (
+                <tr key={r.accountId} onClick={() => onDrillDown(r.accountId)} className="hover:bg-[#f5a623]/10 cursor-pointer transition">
+                  <td className="px-5 py-2 text-gray-100"><span className="font-ledger text-[#f5a623] mr-2">{r.code}</span>{r.name}</td>
+                  <td className="px-5 py-2 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(r.amountCents, org.currency)}</td>
+                </tr>
+              ))}
               <tr className="bg-[#1c1f24] border-t-2 border-[#f5a623]/60 text-white font-bold text-sm">
                 <td className="px-5 py-3">Net Profit After Tax</td>
                 <td className="px-5 py-3 text-right font-ledger text-[#f5a623] tabular-nums">{formatMoney(pnl.netProfitAfterTaxCents, org.currency)}</td>
@@ -263,7 +342,7 @@ export function FinancialReportsView({
         </div>
       )}
 
-      {tab === 'bs' && bs && (
+      {!loading && reportReady && tab === 'bs' && bs && (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-gray-700 flex justify-between items-center">
             <div>
@@ -314,11 +393,11 @@ export function FinancialReportsView({
         </div>
       )}
 
-      {tab === 'cf' && cf && (
+      {!loading && reportReady && tab === 'cf' && cf && (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-gray-700">
             <div className="font-display text-base font-bold text-white">{org.name} — Cash Flow Statement</div>
-            <div className="text-xs text-gray-400">Reconciled directly to Cash & Bank General Ledger accounts</div>
+            <div className="text-xs text-gray-400">Period {startDate} to {endDate} · Reconciled to Cash & Bank General Ledger accounts</div>
           </div>
           <table className="w-full text-xs">
             <tbody className="divide-y divide-gray-800">
@@ -333,7 +412,7 @@ export function FinancialReportsView({
         </div>
       )}
 
-      {tab === 'ageing' && (
+      {!loading && reportReady && tab === 'ageing' && (
         <div className="grid lg:grid-cols-2 gap-6">
           {[
             { title: 'Accounts Receivable Ageing (Customers)', data: arAgeing },
@@ -341,7 +420,7 @@ export function FinancialReportsView({
           ].map((sec) => (
             <div key={sec.title} className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
-                {sec.title}
+                {sec.title} · Current outstanding balances
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">

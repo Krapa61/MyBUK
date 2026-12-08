@@ -93,32 +93,37 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'dashboard', label: 'Business Overview', icon: LayoutDashboard },
       { id: 'manager', label: 'Business Manager', icon: Briefcase },
-      { id: 'documents', label: 'File Manager', icon: FolderSync },
       { id: 'ai', label: 'Jasper AI', icon: BrainCircuit },
     ],
   },
   {
-    heading: 'Sales & Operations',
+    heading: 'Operations',
     items: [
       { id: 'contacts', label: 'Clients & Vendors', icon: Users },
-      { id: 'sales', label: 'Quotes & Billing', icon: FileText },
-      { id: 'purchases', label: 'Purchasing & Expenses', icon: Receipt },
       { id: 'inventory', label: 'Inventory & Stock', icon: Package },
-      { id: 'assets', label: 'Property & Equipment', icon: HardDrive },
     ],
   },
   {
-    heading: 'Team & Planning',
+    heading: 'File Manager',
+    items: [
+      { id: 'documents', label: 'Browse Files', icon: FolderSync },
+    ],
+  },
+  {
+    heading: 'HRM',
     items: [
       { id: 'payroll', label: 'Team & Payroll', icon: Wallet },
-      { id: 'budgets', label: 'Plans & Budgets', icon: TrendingUp },
     ],
   },
   {
     heading: 'Accounting & Finance',
     items: [
+      { id: 'sales', label: 'Quotes & Billing', icon: FileText },
+      { id: 'purchases', label: 'Purchasing & Expenses', icon: Receipt },
       { id: 'banking', label: 'Bank & Cash', icon: Landmark },
+      { id: 'assets', label: 'Property & Equipment', icon: HardDrive },
       { id: 'liabilities', label: 'Loans & Credit', icon: CreditCard },
+      { id: 'budgets', label: 'Plans & Budgets', icon: TrendingUp },
       { id: 'taxation', label: 'Compliance & Tax', icon: Percent },
       { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
       { id: 'trial_balance', label: 'Trial Balance', icon: Scale },
@@ -167,8 +172,12 @@ export default function App() {
   const [desktopMenuCollapsed, setDesktopMenuCollapsed] = useState(false);
   const [collapsedNavGroups, setCollapsedNavGroups] = useState<Record<string, boolean>>(() => {
     const initialNav = getInitialNav();
-    const financeGroup = NAV_GROUPS.find((group) => group.heading === 'Accounting & Finance');
-    return { 'Accounting & Finance': !financeGroup?.items.some((item) => item.id === initialNav) };
+    return Object.fromEntries(
+      NAV_GROUPS.map((group) => [
+        group.heading,
+        group.heading !== 'Workspace' && !group.items.some((item) => item.id === initialNav),
+      ])
+    );
   });
   const [startDate, setStartDate] = useState(`${currentYear}-01-01`);
   const [endDate, setEndDate] = useState(`${currentYear}-12-31`);
@@ -178,6 +187,8 @@ export default function App() {
   const [drillDownAccountId, setDrillDownAccountId] = useState<number | null>(null);
 
   const [loadingOrgData, setLoadingOrgData] = useState(false);
+  const workspaceRequestRef = useRef(0);
+  const [loadedWorkspaceOrgId, setLoadedWorkspaceOrgId] = useState<number | null>(null);
   const [workspaceError, setWorkspaceError] = useState('');
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [statements, setStatements] = useState<FinancialStatementsReport | null>(null);
@@ -301,6 +312,7 @@ export default function App() {
   }, [drillDownAccountId]);
 
   const loadOrganizationWorkspace = async (orgId: number, sDate = startDate, eDate = endDate) => {
+    const requestId = ++workspaceRequestRef.current;
     setLoadingOrgData(true);
     setWorkspaceError('');
     try {
@@ -340,6 +352,7 @@ export default function App() {
         mybukApi.getBudgets(orgId, currentYear).catch(() => ({ budgets: [] as any[] })),
       ]);
 
+      if (requestId !== workspaceRequestRef.current) return;
       setAccounts(Array.isArray(coaRes?.accounts) ? coaRes.accounts : []);
       setStatements(stmtRes?.statements || null);
       setArAgeing(stmtRes?.arAgeing || null);
@@ -363,10 +376,12 @@ export default function App() {
       setBusinessTasks(Array.isArray(taskRes?.tasks) ? taskRes.tasks : []);
       setComplianceItems(Array.isArray(compRes?.items) ? compRes.items : []);
       setBudgets(Array.isArray(budRes?.budgets) ? budRes.budgets : []);
+      setLoadedWorkspaceOrgId(orgId);
     } catch (err: any) {
+      if (requestId !== workspaceRequestRef.current) return;
       setWorkspaceError(err?.message || 'Failed to load financial workspace.');
     } finally {
-      setLoadingOrgData(false);
+      if (requestId === workspaceRequestRef.current) setLoadingOrgData(false);
     }
   };
 
@@ -1020,6 +1035,9 @@ export default function App() {
               apAgeing={apAgeing}
               startDate={startDate}
               endDate={endDate}
+              loading={loadingOrgData}
+              reportReady={loadedWorkspaceOrgId === activeOrg.id && !workspaceError &&
+                statements?.startDate === startDate && statements?.endDate === endDate}
               tab={reportTab}
               onTabChange={setReportTab}
               onChangeDates={(s, e) => {
