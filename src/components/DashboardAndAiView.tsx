@@ -168,10 +168,17 @@ export function DashboardView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onNavigate('sales')}
+            onClick={() => onNavigate('manager')}
             className="px-3.5 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl whitespace-nowrap shrink-0 flex items-center gap-1.5 transition"
           >
-            <Plus className="w-3.5 h-3.5" /> New Invoice
+            Business Manager
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('sales')}
+            className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
+          >
+            <Plus className="w-3.5 h-3.5 inline" /> New Invoice
           </button>
           <button
             type="button"
@@ -179,13 +186,6 @@ export function DashboardView({
             className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
           >
             Record Expense / Bill
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('manager')}
-            className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
-          >
-            Business Manager
           </button>
         </div>
       </div>

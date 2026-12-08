@@ -104,6 +104,7 @@ const NAV_GROUPS: Array<{
       { id: 'sales', label: 'Quotes & Billing', icon: FileText },
       { id: 'purchases', label: 'Purchasing & Expenses', icon: Receipt },
       { id: 'inventory', label: 'Inventory & Stock', icon: Package },
+      { id: 'assets', label: 'Property & Equipment', icon: HardDrive },
     ],
   },
   {
@@ -111,21 +112,15 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'payroll', label: 'Team & Payroll', icon: Wallet },
       { id: 'budgets', label: 'Plans & Budgets', icon: TrendingUp },
-      { id: 'reports', label: 'Business Reports', icon: BarChart3 },
-      { id: 'taxation', label: 'Compliance & Tax', icon: Percent },
     ],
   },
   {
-    heading: 'Cash & Property',
+    heading: 'Accounting & Finance',
     items: [
       { id: 'banking', label: 'Bank & Cash', icon: Landmark },
-      { id: 'assets', label: 'Property & Equipment', icon: HardDrive },
       { id: 'liabilities', label: 'Loans & Credit', icon: CreditCard },
-    ],
-  },
-  {
-    heading: 'Accounting Books',
-    items: [
+      { id: 'taxation', label: 'Compliance & Tax', icon: Percent },
+      { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
       { id: 'trial_balance', label: 'Trial Balance', icon: Scale },
       { id: 'journals', label: 'General Ledger', icon: BookOpen },
       { id: 'coa', label: 'Account Categories', icon: ListTree },
@@ -172,9 +167,8 @@ export default function App() {
   const [desktopMenuCollapsed, setDesktopMenuCollapsed] = useState(false);
   const [collapsedNavGroups, setCollapsedNavGroups] = useState<Record<string, boolean>>(() => {
     const initialNav = getInitialNav();
-    const isAccountingNav =
-      initialNav === 'trial_balance' || initialNav === 'journals' || initialNav === 'coa';
-    return { 'Accounting Books': !isAccountingNav };
+    const financeGroup = NAV_GROUPS.find((group) => group.heading === 'Accounting & Finance');
+    return { 'Accounting & Finance': !financeGroup?.items.some((item) => item.id === initialNav) };
   });
   const [startDate, setStartDate] = useState(`${currentYear}-01-01`);
   const [endDate, setEndDate] = useState(`${currentYear}-12-31`);
@@ -292,6 +286,12 @@ export default function App() {
           ? hashNav
           : 'dashboard';
       setActiveNav(nextNav);
+      const targetGroup = NAV_GROUPS.find((group) => group.items.some((item) => item.id === nextNav));
+      if (targetGroup) {
+        setCollapsedNavGroups((prev) =>
+          prev[targetGroup.heading] ? { ...prev, [targetGroup.heading]: false } : prev
+        );
+      }
       setNavHistory((prev) => prev.slice(0, -1));
       setMobileMenuOpen(false);
       mainScrollRef.current?.scrollTo({ top: 0 });
@@ -763,6 +763,7 @@ export default function App() {
                       [group.heading]: !prev[group.heading],
                     }))
                   }
+                  aria-expanded={!isCollapsed}
                   className="w-full flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-gray-500 hover:text-gray-300 transition"
                 >
                   <span className={hasActiveChild && isCollapsed ? 'text-[#f5a623]' : ''}>

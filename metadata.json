@@ -1,6 +1,6 @@
 {
   "name": "MyBUK",
-  "description": "A Google Cloud-powered business assistant grounded in MyBUK accounting data, with user-approved accounting workflows.",
+  "description": "A business management workspace for operations, compliance, files, and finances, with an AI assistant and user-approved workflows.",
   "requestFramePermissions": [
     "camera"
   ],
