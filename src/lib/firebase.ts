@@ -224,6 +224,14 @@ function formatWorkspaceAuthError(error: unknown, provider: WorkspaceProvider): 
   return new Error(String(error || 'Authentication failed.'));
 }
 
+function requirePopupInEmbeddedPreview(): void {
+  if (window.self !== window.top) {
+    throw new Error(
+      'Sign-in pop-up blocked. Allow pop-ups for this app and its hosting site in your browser, then try signing in again.'
+    );
+  }
+}
+
 export async function signInWithGoogle(forceConsent = false): Promise<{
   user: User;
   idToken: string;
@@ -247,6 +255,7 @@ export async function signInWithGoogle(forceConsent = false): Promise<{
       ) {
         throw formatWorkspaceAuthError(error, 'google');
       }
+      requirePopupInEmbeddedPreview();
       await signInWithRedirect(auth, googleAuthProvider);
       return null;
     }
@@ -291,6 +300,7 @@ export async function signInWithMicrosoft(forceConsent = false): Promise<{
       ) {
         throw formatWorkspaceAuthError(error, 'microsoft');
       }
+      requirePopupInEmbeddedPreview();
       await signInWithRedirect(auth, microsoftAuthProvider);
       return null;
     }
