@@ -794,10 +794,6 @@ export default function App() {
                   group.items.map((item) => {
                     const Icon = item.icon;
                     const active = activeNav === item.id;
-                    const attentionCount =
-                      item.id === 'manager'
-                        ? managerPulse.actionAlerts.length + managerPulse.openTasksCount
-                        : 0;
                     return (
                       <button
                         key={item.id}
@@ -813,17 +809,6 @@ export default function App() {
                           <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#f5a623]' : 'text-gray-400'}`} />
                           <span className="truncate">{item.label}</span>
                         </span>
-                        {attentionCount > 0 && (
-                          <span
-                            className={`font-ledger text-[11px] tabular-nums shrink-0 ${
-                              managerPulse.actionAlerts.some((a) => a.severity === 'urgent')
-                                ? 'text-red-400 font-semibold'
-                                : 'text-[#f5a623]'
-                            }`}
-                          >
-                            {attentionCount}
-                          </span>
-                        )}
                       </button>
                     );
                   })}
