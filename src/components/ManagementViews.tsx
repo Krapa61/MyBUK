@@ -29,6 +29,8 @@ export function PayrollView({
   const [payFrequency, setPayFrequency] = useState<'fortnightly' | 'monthly' | 'weekly'>('fortnightly');
   const [tinNumber, setTinNumber] = useState('');
   const [superFundName, setSuperFundName] = useState('NASFUND');
+  const [taxResidency, setTaxResidency] = useState<'resident' | 'non_resident'>('resident');
+  const [dependantCount, setDependantCount] = useState('0');
 
   const [showRun, setShowRun] = useState(false);
   const [payPeriodStart, setPayPeriodStart] = useState(new Date(Date.now() - 13 * 86400000).toISOString().slice(0, 10));
@@ -82,11 +84,19 @@ export function PayrollView({
         payFrequency,
         tinNumber,
         superFundName,
+        taxResidency,
+        dependantCount: Number(dependantCount) || 0,
+        employerSuperRateBps: 840,
+        employeeSuperRateBps: 600,
       });
       setShowAddEmp(false);
       setFullName('');
       setPosition('');
       setBaseSalary('');
+      setAllowances('0');
+      setTinNumber('');
+      setTaxResidency('resident');
+      setDependantCount('0');
       onRefresh();
     } catch (err: any) {
       setError(err?.message || 'Failed to save employee.');
@@ -157,6 +167,20 @@ export function PayrollView({
         </div>
       </div>
 
+      <div className="rounded-xl border border-[#f5a623]/30 bg-[#f5a623]/5 px-4 py-3 text-xs text-gray-300">
+        <div className="font-semibold text-[#f5a623]">PNG IRC payroll policy</div>
+        <div className="mt-1 leading-relaxed">
+          SWT from 1 January 2024: residents are tax-free through PGK 20,000, then 30%, 35%, 40% and 42%.
+          Non-resident salary/wages use the IRC 22%, 30%, 35%, 40% and 42% scale.
+          Superannuation is 8.4% employer and 6.0% employee; remittance is due within 14 days of the end of the calendar month.
+          Confirm exceptional cases, employee declarations and current IRC guidance before filing or remitting.
+          {' '}
+          <a href="https://irc.gov.pg/pages/know-your-taxes/salary-wages-tax/irc-business-processes/salary-wages-tax" target="_blank" rel="noreferrer" className="font-semibold text-[#f5a623] underline">
+            Open official IRC guidance
+          </a>
+        </div>
+      </div>
+
       {/* KPI Strip */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
@@ -212,13 +236,14 @@ export function PayrollView({
                 <th className="text-left px-4 py-2.5">Position / Dept</th>
                 <th className="text-left px-4 py-2.5">Frequency</th>
                 <th className="text-left px-4 py-2.5">Super Fund</th>
+                <th className="text-left px-4 py-2.5">Tax Status</th>
                 <th className="text-right px-4 py-2.5">Gross Pay / Period</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                  <td colSpan={7} className="px-4 py-8 text-center text-gray-400">
                     {employees.length === 0 ? 'No employees added yet.' : 'No matching employees.'}
                   </td>
                 </tr>
@@ -233,6 +258,9 @@ export function PayrollView({
                     <td className="px-4 py-2.5 capitalize text-gray-300">{emp.payFrequency}</td>
                     <td className="px-4 py-2.5 text-gray-300">
                       {emp.superFundName} ({(emp.employerSuperRateBps / 100).toFixed(1)}% / {(emp.employeeSuperRateBps / 100).toFixed(1)}%)
+                    </td>
+                    <td className="px-4 py-2.5 text-gray-300">
+                      {emp.taxResidency === 'non_resident' ? 'Non-resident' : 'Resident'}
                     </td>
                     <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">
                       {formatMoney(Number(emp.baseSalaryCents) + Number(emp.allowancesCents), org.currency)}
@@ -348,6 +376,22 @@ export function PayrollView({
               <label className="block text-xs font-medium text-gray-300 mb-1">Employee TIN</label>
               <input type="text" value={tinNumber} onChange={(e) => setTinNumber(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
             </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Tax Residency</label>
+              <select value={taxResidency} onChange={(e) => setTaxResidency(e.target.value as 'resident' | 'non_resident')} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
+                <option value="resident">PNG income tax resident</option>
+                <option value="non_resident">Non-resident</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Declared Dependants</label>
+              <input type="number" min="0" max="20" value={dependantCount} onChange={(e) => setDependantCount(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+            </div>
+          </div>
+          <div className="rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-[11px] leading-relaxed text-gray-400">
+            IRC policy: employer super 8.4% · employee super 6.0%. Dependant declarations should be supported by the employee's SWT declaration.
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
             <button type="button" onClick={() => setShowAddEmp(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>

@@ -125,13 +125,27 @@ export function validateJournalLines(lines: JournalLineInput[]): {
 
 export function calculatePngPayeForPeriodCents(
   grossPeriodCents: number,
-  frequency: 'weekly' | 'fortnightly' | 'monthly'
+  frequency: 'weekly' | 'fortnightly' | 'monthly',
+  options?: {
+    taxResidency?: 'resident' | 'non_resident';
+  }
 ): number {
   const periodsPerYear = frequency === 'weekly' ? 52 : frequency === 'monthly' ? 12 : 26;
   const annualPgk = (grossPeriodCents / 100) * periodsPerYear;
   let annualTaxPgk = 0;
 
-  if (annualPgk <= 20000) {
+  if (options?.taxResidency === 'non_resident') {
+    annualTaxPgk =
+      annualPgk <= 20000
+        ? annualPgk * 0.22
+        : annualPgk <= 33000
+          ? 4400 + (annualPgk - 20000) * 0.30
+          : annualPgk <= 70000
+            ? 8300 + (annualPgk - 33000) * 0.35
+            : annualPgk <= 250000
+              ? 21250 + (annualPgk - 70000) * 0.40
+              : 93250 + (annualPgk - 250000) * 0.42;
+  } else if (annualPgk <= 20000) {
     annualTaxPgk = 0;
   } else if (annualPgk <= 33000) {
     annualTaxPgk = (annualPgk - 20000) * 0.30;

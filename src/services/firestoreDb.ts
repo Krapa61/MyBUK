@@ -3217,8 +3217,10 @@ export const firestoreDbApi = {
         : 'fortnightly',
       tinNumber: String(body?.tinNumber || '').trim(),
       superFundName: String(body?.superFundName || 'NASFUND').trim(),
-      employerSuperRateBps: Math.max(0, Math.trunc(Number(body?.employerSuperRateBps ?? 840))),
-      employeeSuperRateBps: Math.max(0, Math.trunc(Number(body?.employeeSuperRateBps ?? 600))),
+      taxResidency: body?.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
+      dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(body?.dependantCount ?? 0)))),
+      employerSuperRateBps: 840,
+      employeeSuperRateBps: 600,
       status: 'active',
       createdAt: serverTimestamp(),
     };
@@ -3261,10 +3263,15 @@ export const firestoreDbApi = {
       const grossCents = Number(emp.baseSalaryCents) + Number(emp.allowancesCents);
       const payeCents = calculatePngPayeForPeriodCents(
         grossCents,
-        (emp.payFrequency as any) || 'fortnightly'
+        (emp.payFrequency as any) || 'fortnightly',
+        {
+          taxResidency: emp.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
+        }
       );
-      const superEmployerCents = Math.round((grossCents * Number(emp.employerSuperRateBps)) / 10000);
-      const superEmployeeCents = Math.round((grossCents * Number(emp.employeeSuperRateBps)) / 10000);
+      const employerSuperRateBps = emp.employerSuperRateBps === 840 ? 840 : 840;
+      const employeeSuperRateBps = emp.employeeSuperRateBps === 600 ? 600 : 600;
+      const superEmployerCents = Math.round((grossCents * employerSuperRateBps) / 10000);
+      const superEmployeeCents = Math.round((grossCents * employeeSuperRateBps) / 10000);
       const netCents = Math.max(0, grossCents - payeCents - superEmployeeCents);
 
       totalGrossCents += grossCents;
@@ -3280,6 +3287,9 @@ export const firestoreDbApi = {
         position: emp.position,
         grossCents,
         payeCents,
+        taxResidency: emp.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
+        dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(emp.dependantCount ?? 0)))),
+        payePolicyEffectiveDate: '2024-01-01',
         superEmployerCents,
         superEmployeeCents,
         netCents,
@@ -3372,6 +3382,20 @@ export const firestoreDbApi = {
       totalSuperEmployeeCents: Math.trunc(totalSuperEmployeeCents),
       totalNetCents: Math.trunc(totalNetCents),
       payslipsJson: payslips,
+      payePolicy: {
+        effectiveDate: '2024-01-01',
+        source: 'PNG IRC - Salary and Wages Tax',
+        sourceUrl: 'https://irc.gov.pg/pages/know-your-taxes/salary-wages-tax/irc-business-processes/salary-wages-tax',
+        residentBandsPgk: [20000, 33000, 70000, 250000],
+        residentRatesBps: [0, 3000, 3500, 4000, 4200],
+        nonResidentRatesBps: [2200, 3000, 3500, 4000, 4200],
+      },
+      superannuationPolicy: {
+        effectiveDate: '2002',
+        employerRateBps: 840,
+        employeeRateBps: 600,
+        remittanceDeadline: 'Within 14 days after the end of the calendar month',
+      },
       journalId,
       approvedByUserId: approveAndPost ? Math.trunc(dbUser.id) : null,
       createdAt: serverTimestamp(),

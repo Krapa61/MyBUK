@@ -54,6 +54,13 @@ test('calculatePngPayeForPeriodCents matches PNG IRC tax-free threshold & bracke
   assert.equal(paye, 40577);
 });
 
+test('calculatePngPayeForPeriodCents applies the PNG IRC non-resident 22% starting band', () => {
+  const paye = calculatePngPayeForPeriodCents(200000, 'fortnightly', {
+    taxResidency: 'non_resident',
+  });
+  assert.equal(paye, 57500);
+});
+
 test('calculateAnnualDepreciationCents calculates straight-line and diminishing value capped at depreciable base', () => {
   const slMonthly = calculateAnnualDepreciationCents({
     purchaseCostCents: 1200000,

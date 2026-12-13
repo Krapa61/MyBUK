@@ -291,6 +291,8 @@
         "payFrequency": { "type": "string", "enum": ["weekly", "fortnightly", "monthly"] },
         "tinNumber": { "type": "string" },
         "superFundName": { "type": "string" },
+        "taxResidency": { "type": "string", "enum": ["resident", "non_resident"] },
+        "dependantCount": { "type": "number" },
         "employerSuperRateBps": { "type": "number" },
         "employeeSuperRateBps": { "type": "number" },
         "status": { "type": "string", "enum": ["active", "inactive"] },
