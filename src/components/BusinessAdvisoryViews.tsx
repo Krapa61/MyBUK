@@ -58,7 +58,7 @@ function PerformanceComparison({ title, periods, currency }: { title: string; pe
   );
 }
 
-export function BusinessPerformanceView({ org, onAskJasper }: { org: Organization; onAskJasper: () => void }) {
+export function BusinessPerformanceView({ org }: { org: Organization }) {
   const { latestYear, data, error, loading } = useAnnualPerformance(org.id);
   const [months, setMonths] = useState<[Period, Period] | null>(null);
   const [monthError, setMonthError] = useState('');
@@ -87,9 +87,9 @@ export function BusinessPerformanceView({ org, onAskJasper }: { org: Organizatio
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap justify-between gap-3">
-        <div><h1 className="font-display text-2xl font-bold text-white">Business Performance</h1><p className="mt-1 text-sm text-gray-400">Financial trends for {org.name}</p></div>
-        <button type="button" onClick={onAskJasper} className="rounded-xl bg-[#f5a623] px-4 py-2 text-sm font-bold text-gray-950">Ask Jasper</button>
+      <div>
+        <h1 className="font-display text-2xl font-bold text-white">Business Performance</h1>
+        <p className="mt-1 text-sm text-gray-400">Financial trends for {org.name}</p>
       </div>
       <p className="text-sm text-gray-400">These are ledger-based comparisons, not proof that records are complete. Income includes other income; expenditure includes tax. Bars show absolute amounts; red indicates a negative amount. Jasper does not automatically receive the comparison figures.</p>
       {monthLoading && <p className="text-sm text-gray-400">Loading monthly performance…</p>}

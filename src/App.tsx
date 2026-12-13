@@ -783,7 +783,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#22252a] flex flex-col items-center justify-center gap-3 text-sm text-gray-300">
         <ClaudiaRingMark size={40} />
-        <span>Initializing MyBUK Accounting Workspace...</span>
+        <span>Initializing My Workspace...</span>
       </div>
     );
   }
@@ -1273,12 +1273,7 @@ export default function App() {
           )}
 
           {activeNav === 'valuation' && <BusinessValuationView key={activeOrg.id} org={activeOrg} />}
-          {activeNav === 'performance' && (
-            <BusinessPerformanceView key={activeOrg.id} org={activeOrg} onAskJasper={() => {
-              setStartContextualAiChat(true);
-              setContextualAiOpen(true);
-            }} />
-          )}
+          {activeNav === 'performance' && <BusinessPerformanceView key={activeOrg.id} org={activeOrg} />}
           {activeNav === 'scenarios' && <BusinessScenariosView key={activeOrg.id} org={activeOrg} />}
 
           {activeNav === 'ai' && (
