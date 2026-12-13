@@ -10,7 +10,6 @@ import {
   Link2,
   Search,
   Sparkles,
-  Upload,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -21,7 +20,8 @@ import {
 import { syncDriveFolderInteraction } from '../lib/workspaceClient';
 import { suggestBankMatches } from '../lib/invoicingPure';
 import { Modal } from './Modal';
-import { downloadCsv, formatMoney } from './Formatters';
+import { downloadCsv, fileToBase64, formatMoney } from './Formatters';
+import { UploadActionMenu } from './UploadActionMenu';
 
 type BankingTab = 'reconcile' | 'transactions' | 'all';
 
@@ -178,21 +178,50 @@ export function BankingXeroView({
     }
   };
 
-  const handleCsvFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handleBankFileSelected = async (file: File) => {
     if (!file) return;
-    const text = await file.text();
-    const lines = text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    // Drop common header row if detected
-    const cleaned =
-      lines.length > 1 && /date/i.test(lines[0]) && /amount|debit|credit/i.test(lines[0])
-        ? lines.slice(1)
-        : lines;
-    setCsvText(cleaned.join('\n'));
+    if (/\.csv$/i.test(file.name) || file.type === 'text/csv' || file.type.startsWith('text/')) {
+      const text = await file.text();
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      // Drop common header row if detected
+      const cleaned =
+        lines.length > 1 && /date/i.test(lines[0]) && /amount|debit|credit/i.test(lines[0])
+          ? lines.slice(1)
+          : lines;
+      setCsvText(cleaned.join('\n'));
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    try {
+      const base64 = await fileToBase64(file);
+      const aiRes = await mybukApi.extractDocumentFields(org.id, {
+        fileName: file.name,
+        mimeType: file.type || 'image/jpeg',
+        fileBase64: base64,
+      });
+      const ex = aiRes?.extractedDataJson || {};
+      const txDate = ex.issueDate || new Date().toISOString().slice(0, 10);
+      const desc = String(ex.description || ex.counterpartyName || file.name).replace(/,/g, ' ');
+      const ref = String(ex.invoiceNumber || '').replace(/,/g, ' ');
+      const amt = Number(ex.totalAmount || ex.subtotal || 0);
+      if (amt !== 0) {
+        setCsvText((prev) => {
+          const row = `${txDate},${desc},${ref},${amt}`;
+          return prev.trim() ? `${prev.trim()}\n${row}` : row;
+        });
+      } else {
+        setError('Could not extract a transaction amount from that photo or file. Upload a .csv statement or enter rows manually.');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to read uploaded statement file.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleImportCsv = async (e: React.FormEvent) => {
@@ -803,15 +832,13 @@ export function BankingXeroView({
                   ))}
                 </select>
               </div>
-              <label className="cursor-pointer px-3 py-2 text-xs font-medium bg-[#1c1f24] border border-gray-600 text-gray-200 hover:border-[#f5a623] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap">
-                <Upload className="w-3.5 h-3.5 text-[#f5a623]" /> Upload .CSV File
-                <input
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={handleCsvFileUpload}
-                  className="hidden"
-                />
-              </label>
+              <UploadActionMenu
+                label={busy ? 'Reading Statement...' : 'Upload Statement'}
+                disabled={busy}
+                fileAccept=".csv,text/csv,.pdf,image/*"
+                onFileSelected={(file) => void handleBankFileSelected(file)}
+                className="px-3 py-2 text-xs font-medium bg-[#1c1f24] border border-gray-600 text-gray-200 hover:border-[#f5a623] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition disabled:opacity-50"
+              />
             </div>
           )}
           <div>

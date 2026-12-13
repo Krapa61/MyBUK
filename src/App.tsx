@@ -107,6 +107,7 @@ const NAV_GROUPS: Array<{
       { id: 'dashboard', label: 'Business Overview', icon: LayoutDashboard },
       { id: 'manager', label: 'Business Manager', icon: Briefcase },
       { id: 'ai', label: 'Jasper AI', icon: BrainCircuit },
+      { id: 'documents', label: 'File Manager', icon: FolderSync },
     ],
   },
   {
@@ -115,7 +116,6 @@ const NAV_GROUPS: Array<{
       { id: 'contacts', label: 'Clients & Vendors', icon: Users },
       { id: 'inventory', label: 'Inventory & Stock', icon: Package },
       { id: 'payroll', label: 'Team & Payroll', icon: Wallet },
-      { id: 'documents', label: 'File Manager', icon: FolderSync },
     ],
   },
   {

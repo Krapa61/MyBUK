@@ -1896,3 +1896,62 @@ export async function createDriveSubfolder(params: {
     parentId: params.parentFolderId,
   };
 }
+
+export async function deleteDriveEntry(params: {
+  accessToken: string;
+  itemId: string;
+  isFolder?: boolean;
+  provider?: WorkspaceProvider;
+}): Promise<void> {
+  const activeProvider = resolveProvider(params.provider);
+  const cleanId = String(params.itemId || '').trim();
+  if (!cleanId) {
+    throw new Error('Missing file or folder ID.');
+  }
+
+  if (activeProvider === 'microsoft') {
+    const res = await fetch(
+      `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(cleanId)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+        },
+      }
+    );
+    if (!res.ok && res.status !== 404) {
+      const json = await res.json().catch(() => ({}));
+      throw new Error(
+        json?.error?.message || `Failed to delete item in OneDrive (${res.status}).`
+      );
+    }
+    clearDriveFolderCache();
+    return;
+  }
+
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cleanId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ trashed: true }),
+    }
+  );
+  if (!res.ok && res.status !== 404) {
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 403 || res.status === 404) {
+      throw new Error(
+        json?.error?.message ||
+          `Google Drive denied deleting this ${params.isFolder ? 'folder' : 'file'}. Items created outside MyBUK may need to be deleted directly in Google Drive.`
+      );
+    }
+    throw new Error(
+      json?.error?.message || `Failed to move item to Google Drive Trash (${res.status}).`
+    );
+  }
+  clearDriveFolderCache();
+}
+

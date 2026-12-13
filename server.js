@@ -18,12 +18,12 @@ var firebase_applet_config_default = {
   appId: "1:282269151174:web:216a120b80890773204cc7",
   apiKey: "AIzaSyASqHmDAESumXMISVVtgAkxthPYNpiiEEA",
   authDomain: "gen-lang-client-0070682113.firebaseapp.com",
+  firestoreDatabaseId: "ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36",
   storageBucket: "gen-lang-client-0070682113.firebasestorage.app",
   messagingSenderId: "282269151174",
   measurementId: "",
   oAuthClientId: "282269151174-91aocb4i88r6vqfde0eoc8m6l0o6tkcr.apps.googleusercontent.com",
-  recaptchaSiteKey: "",
-  firestoreDatabaseId: "ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36"
+  recaptchaSiteKey: ""
 };
 
 // src/lib/firebase-admin.ts

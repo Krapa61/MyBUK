@@ -4559,6 +4559,39 @@ export const firestoreDbApi = {
     return { document: { ...docData, createdAt: new Date().toISOString() } };
   },
 
+  deleteDocument: async (orgId: number, docId: number) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const cleanId = Math.trunc(Number(docId));
+    if (!Number.isSafeInteger(cleanId) || cleanId <= 0) {
+      throw new Error('Invalid document ID.');
+    }
+    const docPath = `organizations/${orgDocId}/documents/${cleanId}`;
+    const docRef = doc(db, 'organizations', orgDocId, 'documents', String(cleanId));
+    const existingSnap = await wrapFs(OperationType.GET, docPath, () => getDoc(docRef));
+    if (!existingSnap.exists()) {
+      return { deletedDocumentId: cleanId };
+    }
+    const existing = existingSnap.data();
+    const batch = writeBatch(db);
+    batch.delete(docRef);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'document',
+      entityId: String(cleanId),
+      action: 'document_deleted',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: {
+        fileName: String(existing?.fileName || ''),
+        docCategory: String(existing?.docCategory || ''),
+        driveFileId: String(existing?.driveFileId || ''),
+      },
+      outcome: 'Removed indexed document record',
+    });
+    await wrapFs(OperationType.DELETE, docPath, () => batch.commit());
+    return { deletedDocumentId: cleanId };
+  },
+
   getAiConversations: async (orgId: number) => {
     const { uid, orgDocId } = await getOrgAccess(orgId);
     const convPath = `organizations/${orgDocId}/aiConversations`;

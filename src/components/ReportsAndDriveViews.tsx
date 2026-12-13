@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   XCircle,
   FolderOpen,
-  Upload,
   ExternalLink,
   Plus,
   Building,
@@ -14,9 +13,8 @@ import {
   File as FileIcon,
   RefreshCw,
   Search,
-  ChevronRight,
-  ChevronDown,
   CornerLeftUp,
+  Trash2,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -38,7 +36,9 @@ import {
 import {
   MYBUK_TOP_FOLDERS,
   autoMapClientDriveWorkspace,
+  clearDriveFolderCache,
   createDriveSubfolder,
+  deleteDriveEntry,
   ensureInteractionFolder,
   ensureMyBukDriveHierarchy,
   getCachedMappedDriveTree,
@@ -56,6 +56,7 @@ import { Modal } from './Modal';
 import { ConfirmActionModal, StatusDotLabel, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
 import { BusinessOnboardingForm } from './OnboardingAuthScreen';
 import { IndustrySelectorList } from './IndustrySelectorList';
+import { UploadActionMenu } from './UploadActionMenu';
 
 export type FinancialReportTab = 'pnl' | 'bs' | 'cf' | 'ageing';
 
@@ -640,6 +641,79 @@ function formatMimeKind(mimeType: string, isFolder: boolean): string {
   return 'File';
 }
 
+const DOCUMENT_TYPE_OPTIONS = [
+  { value: 'purchase_invoice', label: 'Purchase Invoice', defaultFolder: 'Purchase Invoices' },
+  { value: 'receipt', label: 'Receipt', defaultFolder: 'Receipts' },
+  { value: 'sales_invoice', label: 'Sales Invoice', defaultFolder: 'Sales Invoices' },
+  { value: 'bank_statement', label: 'Bank Statement', defaultFolder: 'Bank Statements' },
+  { value: 'payment_remittance', label: 'Payment Remittance', defaultFolder: 'Payment Remittances' },
+  { value: 'payroll_record', label: 'Payroll Record', defaultFolder: 'Payroll Records' },
+  { value: 'tax_record', label: 'Tax Record', defaultFolder: 'Tax Records' },
+  { value: 'financial_report', label: 'Financial Report', defaultFolder: 'Financial Reports' },
+  { value: 'business_document', label: 'Business Document / Contract', defaultFolder: 'Business Documents' },
+  { value: 'supporting_document', label: 'Supporting Document', defaultFolder: 'Supporting Documents' },
+  { value: 'ai_reference', label: 'AI Knowledge File (MyBUK AI)', defaultFolder: 'MyBUK AI' },
+  { value: 'other', label: 'Other Document', defaultFolder: 'Supporting Documents' },
+] as const;
+
+type DocumentTypeValue = (typeof DOCUMENT_TYPE_OPTIONS)[number]['value'];
+
+function inferDocumentTypeFromFolderPath(path?: string): DocumentTypeValue {
+  const lower = String(path || '').toLowerCase();
+  if (lower.includes('purchase')) return 'purchase_invoice';
+  if (lower.includes('receipt')) return 'receipt';
+  if (lower.includes('sales')) return 'sales_invoice';
+  if (lower.includes('bank')) return 'bank_statement';
+  if (lower.includes('remittance')) return 'payment_remittance';
+  if (lower.includes('payroll')) return 'payroll_record';
+  if (lower.includes('tax')) return 'tax_record';
+  if (lower.includes('financial report')) return 'financial_report';
+  if (lower.includes('mybuk ai')) return 'ai_reference';
+  if (lower.includes('business document')) return 'business_document';
+  return 'supporting_document';
+}
+
+function formatDocumentTypeLabel(doc: any): string {
+  const explicitLabel = doc?.extractedDataJson?.documentTypeLabel;
+  if (typeof explicitLabel === 'string' && explicitLabel.trim()) {
+    return explicitLabel.trim();
+  }
+  const rawType = String(doc?.extractedDataJson?.documentType || '').trim();
+  const matched = DOCUMENT_TYPE_OPTIONS.find((opt) => opt.value === rawType);
+  if (matched) return matched.label;
+  if (rawType) {
+    return rawType
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  const cat = String(doc?.docCategory || '').trim();
+  return cat || 'Supporting Document';
+}
+
+function findParentNodeId(node: DriveTreeNode | null, childId: string): string | undefined {
+  if (!node) return undefined;
+  for (const sf of node.subfolders) {
+    if (sf.id === childId) return node.id;
+    const nested = findParentNodeId(sf, childId);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function flattenDriveTreeOptions(
+  node: DriveTreeNode | null,
+  depth = 0
+): Array<{ id: string; name: string; path: string; depth: number }> {
+  if (!node) return [];
+  const items: Array<{ id: string; name: string; path: string; depth: number }> = [
+    { id: node.id, name: node.name, path: node.path, depth },
+  ];
+  for (const child of node.subfolders) {
+    items.push(...flattenDriveTreeOptions(child, depth + 1));
+  }
+  return items;
+}
+
 export function DocumentsDriveView({
   org,
   documents,
@@ -660,24 +734,24 @@ export function DocumentsDriveView({
   onRefresh: () => void;
 }) {
   const [category, setCategory] = useState<string>('Purchase Invoices');
+  const [documentType, setDocumentType] = useState<DocumentTypeValue>('purchase_invoice');
   const [fiscalYear, setFiscalYear] = useState('2026');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [uploadTargetFolder, setUploadTargetFolder] = useState<{
-    folderId: string;
-    path: string;
-  } | null>(null);
+  const [uploadDestinationMode, setUploadDestinationMode] = useState<'existing_folder' | 'category_year'>('category_year');
+  const [uploadTargetFolderId, setUploadTargetFolderId] = useState<string>('');
+  const [uploadCategory, setUploadCategory] = useState<string>('Purchase Invoices');
+  const [uploadFiscalYear, setUploadFiscalYear] = useState<string>('2026');
+  const [uploadDocumentType, setUploadDocumentType] = useState<DocumentTypeValue>('purchase_invoice');
   const [busy, setBusy] = useState(false);
   const [uploadStage, setUploadStage] = useState('Uploading & extracting...');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [trackedFolders, setTrackedFolders] = useState(() => getTrackedDriveFolders());
 
-  // Live Google Drive Map state
+  // Live Google Drive / OneDrive Explorer state
   const [mappingDrive, setMappingDrive] = useState(false);
   const [driveTree, setDriveTree] = useState<DriveTreeNode | null>(null);
   const [nodesById, setNodesById] = useState<Record<string, DriveTreeNode>>({});
-  const [driveTotals, setDriveTotals] = useState({ folders: 0, files: 0 });
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [selectedFolder, setSelectedFolder] = useState<{
     id: string;
     name: string;
@@ -691,19 +765,73 @@ export function DocumentsDriveView({
   }>({ folders: [], files: [] });
   const [loadingChildren, setLoadingChildren] = useState(false);
 
-  // Search & New Subfolder
+  // Search, New Subfolder & Delete
   const [searchText, setSearchText] = useState('');
   const [searchResults, setSearchResults] = useState<DriveEntryItem[] | null>(null);
   const [searchingDrive, setSearchingDrive] = useState(false);
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [pendingDeleteDriveEntry, setPendingDeleteDriveEntry] = useState<{
+    item: DriveEntryItem;
+    path?: string;
+  } | null>(null);
+  const [deletingDriveEntry, setDeletingDriveEntry] = useState(false);
+  const [pendingDeleteRecord, setPendingDeleteRecord] = useState<any | null>(null);
+  const [alsoDeleteRecordCloudFile, setAlsoDeleteRecordCloudFile] = useState(true);
+  const [deletingRecord, setDeletingRecord] = useState(false);
 
   const effectiveRootId = org.driveRootFolderId || autoDriveRootId || '';
   const effectiveAiId = org.driveAiFolderId || autoDriveAiId || '';
   const hasLiveToken = Boolean(getWorkspaceAccessToken());
   const workspaceProvider = getWorkspaceProvider();
   const cloudLabel = getWorkspaceDriveLabel(workspaceProvider);
+  const destinationCategoryOptions = Array.from(
+    new Set<string>([
+      ...MYBUK_TOP_FOLDERS,
+      ...getIndustryProfiles(org.industries, org.industry).flatMap((p) => p.driveFolders),
+    ])
+  );
+  const mappedFolderOptions = flattenDriveTreeOptions(driveTree);
+  const availableFolderOptions =
+    selectedFolder && !mappedFolderOptions.some((opt) => opt.id === selectedFolder.id)
+      ? [
+          ...mappedFolderOptions,
+          { id: selectedFolder.id, name: selectedFolder.name, path: selectedFolder.path, depth: 1 },
+        ]
+      : mappedFolderOptions;
+  const selectedExistingFolderOption = availableFolderOptions.find(
+    (opt) => opt.id === uploadTargetFolderId
+  );
+  const effectiveUploadDestinationPath =
+    uploadDestinationMode === 'existing_folder' && selectedExistingFolderOption
+      ? selectedExistingFolderOption.path
+      : uploadCategory === 'MyBUK AI'
+        ? 'MyBUK / MyBUK AI'
+        : `MyBUK / ${uploadCategory} / ${uploadFiscalYear}`;
+
+  const openUploadModal = (
+    file: File,
+    targetFolder?: { id: string; path: string } | null
+  ) => {
+    setError('');
+    setPendingFile(file);
+    if (targetFolder) {
+      setUploadDestinationMode('existing_folder');
+      setUploadTargetFolderId(targetFolder.id);
+      setUploadDocumentType(inferDocumentTypeFromFolderPath(targetFolder.path));
+      setUploadCategory(category);
+      setUploadFiscalYear(fiscalYear);
+    } else {
+      setUploadDestinationMode('category_year');
+      setUploadTargetFolderId(
+        selectedFolder?.id || effectiveRootId || mappedFolderOptions[0]?.id || ''
+      );
+      setUploadDocumentType(documentType);
+      setUploadCategory(category);
+      setUploadFiscalYear(fiscalYear);
+    }
+  };
 
   const applyMappedTree = (mapped: {
     tree: DriveTreeNode;
@@ -713,20 +841,24 @@ export function DocumentsDriveView({
   }, focusFolderId?: string) => {
     setDriveTree(mapped.tree);
     setNodesById(mapped.nodesById);
-    setDriveTotals({ folders: mapped.totalFolders, files: mapped.totalFiles });
     setTrackedFolders(getTrackedDriveFolders());
-    setExpandedIds((prev) => ({ ...prev, [mapped.tree.id]: true }));
 
     const targetId =
       (focusFolderId && mapped.nodesById[focusFolderId]?.id) ||
       (selectedFolder?.id && mapped.nodesById[selectedFolder.id]?.id) ||
       mapped.tree.id;
     const targetNode = mapped.nodesById[targetId] || mapped.tree;
+    const resolvedParentId =
+      targetNode.id !== mapped.tree.id
+        ? findParentNodeId(mapped.tree, targetNode.id) ||
+          (selectedFolder?.id === targetNode.id ? selectedFolder.parentId : undefined)
+        : undefined;
     setSelectedFolder({
       id: targetNode.id,
       name: targetNode.name,
       path: targetNode.path,
       webViewLink: targetNode.webViewLink,
+      ...(resolvedParentId ? { parentId: resolvedParentId } : {}),
     });
     setActiveChildren({
       folders: targetNode.subfolders.map((sf) => ({
@@ -835,19 +967,25 @@ export function DocumentsDriveView({
         getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
       if (!token) throw new Error(`${cloudLabel} access was not granted.`);
       onDriveConnected();
+      clearDriveFolderCache();
       const hierarchy = await ensureMyBukDriveHierarchy(
         token,
         effectiveRootId || undefined,
         org.industries,
         org.industry
       );
-      const updated = await mybukApi.updateOrgSettings(org.id, {
-        driveRootFolderId: hierarchy.rootFolderId,
-        driveAiFolderId: hierarchy.aiFolderId,
-      });
-      onOrgUpdated({ ...org, ...updated.organization });
+      if (
+        org.driveRootFolderId !== hierarchy.rootFolderId ||
+        org.driveAiFolderId !== hierarchy.aiFolderId
+      ) {
+        const updated = await mybukApi.updateOrgSettings(org.id, {
+          driveRootFolderId: hierarchy.rootFolderId,
+          driveAiFolderId: hierarchy.aiFolderId,
+        });
+        onOrgUpdated({ ...org, ...updated.organization });
+      }
       await scanDriveMap(token, selectedFolder?.id || hierarchy.rootFolderId);
-      setNotice(`Mapped your ${cloudLabel} MyBUK directory tree.`);
+      setNotice(`Remapped your ${cloudLabel} MyBUK folders.`);
     } catch (err: any) {
       setError(err?.message || `Failed to map ${cloudLabel} folders.`);
     } finally {
@@ -904,7 +1042,6 @@ export function DocumentsDriveView({
       setShowNewFolderModal(false);
       setNewFolderName('');
       setNotice(`Created folder "${created.name}" inside ${selectedFolder.path}.`);
-      setExpandedIds((prev) => ({ ...prev, [selectedFolder.id]: true }));
       await scanDriveMap(token, selectedFolder.id);
     } catch (err: any) {
       setError(err?.message || `Could not create ${cloudLabel} folder.`);
@@ -916,6 +1053,19 @@ export function DocumentsDriveView({
   const handleConfirmUpload = async () => {
     if (!pendingFile) return;
     const fileToUpload = pendingFile;
+    const selectedDocTypeOption = DOCUMENT_TYPE_OPTIONS.find(
+      (opt) => opt.value === uploadDocumentType
+    );
+    const chosenExistingFolder =
+      uploadDestinationMode === 'existing_folder'
+        ? availableFolderOptions.find((opt) => opt.id === uploadTargetFolderId) || null
+        : null;
+    const fallbackFolderLabel =
+      chosenExistingFolder?.path ||
+      (uploadCategory === 'MyBUK AI'
+        ? 'MyBUK / MyBUK AI'
+        : `MyBUK / ${uploadCategory} / ${uploadFiscalYear}`);
+
     setBusy(true);
     setUploadStage(`Uploading to ${cloudLabel} & extracting...`);
     setError('');
@@ -929,25 +1079,34 @@ export function DocumentsDriveView({
 
       const driveTask = async () => {
         if (!token) {
-          return { driveFileId: '', driveFolderId: '', driveWebViewLink: '', folderLabel: category };
+          return {
+            driveFileId: '',
+            driveFolderId: '',
+            driveWebViewLink: '',
+            folderLabel: fallbackFolderLabel,
+          };
         }
-        if (uploadTargetFolder?.folderId) {
+        if (chosenExistingFolder?.id) {
           const uploaded = await uploadFileToDrive({
             accessToken: token,
-            folderId: uploadTargetFolder.folderId,
+            folderId: chosenExistingFolder.id,
             file: fileToUpload,
           });
           return {
             driveFileId: uploaded.id,
-            driveFolderId: uploadTargetFolder.folderId,
+            driveFolderId: chosenExistingFolder.id,
             driveWebViewLink: uploaded.webViewLink,
-            folderLabel: uploadTargetFolder.path,
+            folderLabel: chosenExistingFolder.path,
           };
         }
+        const targetFolderPath =
+          uploadCategory === 'MyBUK AI'
+            ? [uploadCategory]
+            : [uploadCategory, uploadFiscalYear];
         const folderRes = await ensureInteractionFolder({
           accessToken: token,
           rootFolderId: effectiveRootId || undefined,
-          folderPath: [category, fiscalYear],
+          folderPath: targetFolderPath,
         });
         const uploaded = await uploadFileToDrive({
           accessToken: token,
@@ -989,23 +1148,33 @@ export function DocumentsDriveView({
       setTrackedFolders(getTrackedDriveFolders());
       setUploadStage('Indexing in MyBUK...');
 
+      const mergedExtractedData = {
+        ...(aiResult.extractedDataJson || {}),
+        documentType: uploadDocumentType,
+        ...(selectedDocTypeOption ? { documentTypeLabel: selectedDocTypeOption.label } : {}),
+      };
+      const docCategoryValue =
+        (chosenExistingFolder ? chosenExistingFolder.path : uploadCategory)
+          .trim()
+          .slice(0, 120) || 'Supporting Documents';
+
       await mybukApi.registerDocument(org.id, {
-        title: fileToUpload.name,
-        fileName: fileToUpload.name,
-        docCategory: uploadTargetFolder ? uploadTargetFolder.path : category,
-        fiscalYear,
-        mimeType: fileToUpload.type || 'application/octet-stream',
+        title: fileToUpload.name.slice(0, 300),
+        fileName: fileToUpload.name.slice(0, 300),
+        docCategory: docCategoryValue,
+        fiscalYear: uploadFiscalYear,
+        mimeType: (fileToUpload.type || 'application/octet-stream').slice(0, 150),
         sizeBytes: fileToUpload.size,
         driveFileId: driveResult.driveFileId,
         driveFolderId: driveResult.driveFolderId,
         driveWebViewLink: driveResult.driveWebViewLink,
-        extractedDataJson: aiResult.extractedDataJson,
+        extractedDataJson: mergedExtractedData,
         extractionStatus: aiResult.extractionStatus,
       });
 
-      const uploadedFolderId = uploadTargetFolder?.folderId || driveResult.driveFolderId;
+      const uploadedFolderId = chosenExistingFolder?.id || driveResult.driveFolderId;
       setPendingFile(null);
-      setUploadTargetFolder(null);
+      setUploadTargetFolderId('');
       setNotice(
         aiResult.extractionStatus === 'extracted'
           ? `Uploaded ${fileToUpload.name} to ${driveResult.folderLabel} and extracted key fields.`
@@ -1022,66 +1191,132 @@ export function DocumentsDriveView({
     }
   };
 
-  const renderTreeNode = (node: DriveTreeNode, depth = 0): React.ReactNode => {
-    const isExpanded = Boolean(expandedIds[node.id]);
-    const isSelected = selectedFolder?.id === node.id;
-    const hasChildren = node.subfolders.length > 0;
-    return (
-      <div key={node.id}>
-        <div
-          className={`flex items-center gap-1 pr-2 py-1.5 rounded-lg text-xs transition cursor-pointer ${
-            isSelected
-              ? 'bg-[#f5a623]/15 text-[#f5a623] font-semibold'
-              : 'text-gray-300 hover:bg-[#1c1f24] hover:text-white'
-          }`}
-          style={{ paddingLeft: `${8 + depth * 14}px` }}
-        >
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setExpandedIds((prev) => ({ ...prev, [node.id]: !prev[node.id] }));
-            }}
-            aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
-            className={`p-0.5 text-gray-500 hover:text-gray-200 ${hasChildren ? 'visible' : 'invisible'}`}
-          >
-            {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void handleOpenFolder({
-                id: node.id,
-                name: node.name,
-                path: node.path,
-                webViewLink: node.webViewLink,
-              })
-            }
-            className="flex flex-1 items-center justify-between gap-2 min-w-0 text-left"
-          >
-            <span className="flex items-center gap-1.5 min-w-0">
-              <FolderOpen
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  node.isAiFolder || isSelected ? 'text-[#f5a623]' : 'text-gray-400'
-                }`}
-              />
-              <span className="truncate">{node.name}</span>
-              {node.isAiFolder && (
-                <span className="text-[10px] font-semibold text-[#f5a623] shrink-0">AI</span>
-              )}
-            </span>
-            {node.fileCount > 0 && (
-              <span className="font-ledger text-[11px] tabular-nums text-gray-500 shrink-0">
-                {node.fileCount}
-              </span>
-            )}
-          </button>
-        </div>
-        {hasChildren && isExpanded && (
-          <div className="space-y-0.5">{node.subfolders.map((child) => renderTreeNode(child, depth + 1))}</div>
-        )}
-      </div>
-    );
+  const handleConfirmDeleteDriveEntry = async () => {
+    if (!pendingDeleteDriveEntry) return;
+    const { item, path } = pendingDeleteDriveEntry;
+    if (item.id === effectiveRootId) {
+      setPendingDeleteDriveEntry(null);
+      return;
+    }
+    setDeletingDriveEntry(true);
+    setError('');
+    setNotice('');
+    try {
+      const token =
+        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
+      if (!token) {
+        throw new Error(`Refresh your ${cloudLabel} session to delete items.`);
+      }
+      onDriveConnected();
+      await deleteDriveEntry({
+        accessToken: token,
+        itemId: item.id,
+        isFolder: item.isFolder,
+        provider: workspaceProvider,
+      });
+
+      let removedIndexed = false;
+      if (!item.isFolder) {
+        const matchingDocs = documents.filter((d) => d.driveFileId === item.id);
+        for (const matched of matchingDocs) {
+          try {
+            await mybukApi.deleteDocument(org.id, matched.id);
+            removedIndexed = true;
+          } catch {
+            // Non-blocking: cloud deletion already succeeded
+          }
+        }
+      }
+
+      if (searchResults) {
+        setSearchResults((prev) =>
+          prev ? prev.filter((entry) => entry.id !== item.id) : null
+        );
+      }
+
+      const deletedActiveFolder =
+        item.isFolder &&
+        selectedFolder &&
+        (selectedFolder.id === item.id ||
+          (path && selectedFolder.path.startsWith(`${path} / `)));
+      const nextFocusId = deletedActiveFolder
+        ? item.parentId || selectedFolder?.parentId || effectiveRootId || undefined
+        : selectedFolder?.id || effectiveRootId || undefined;
+
+      await scanDriveMap(token, nextFocusId);
+      if (!deletedActiveFolder && selectedFolder && !searchResults) {
+        try {
+          const live = await listDriveFolderChildren({
+            accessToken: token,
+            folderId: selectedFolder.id,
+            maxItems: 100,
+          });
+          setActiveChildren(live);
+        } catch {
+          // scanDriveMap already updated tree fallback
+        }
+      }
+      if (removedIndexed) {
+        onRefresh();
+      }
+      setPendingDeleteDriveEntry(null);
+      setNotice(
+        workspaceProvider === 'microsoft'
+          ? `Moved "${item.name}" to OneDrive Recycle Bin.`
+          : `Moved "${item.name}" to Google Drive Trash.`
+      );
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          `Could not delete ${item.isFolder ? 'folder' : 'file'} in ${cloudLabel}.`
+      );
+    } finally {
+      setDeletingDriveEntry(false);
+    }
+  };
+
+  const handleConfirmDeleteRecord = async () => {
+    if (!pendingDeleteRecord) return;
+    setDeletingRecord(true);
+    setError('');
+    setNotice('');
+    try {
+      let cloudDeleted = false;
+      const liveToken = getWorkspaceAccessToken();
+      if (
+        alsoDeleteRecordCloudFile &&
+        pendingDeleteRecord.driveFileId &&
+        liveToken
+      ) {
+        try {
+          await deleteDriveEntry({
+            accessToken: liveToken,
+            itemId: String(pendingDeleteRecord.driveFileId),
+            isFolder: false,
+            provider: workspaceProvider,
+          });
+          cloudDeleted = true;
+        } catch {
+          // Non-blocking: still remove the indexed record from MyBUK
+        }
+      }
+
+      await mybukApi.deleteDocument(org.id, pendingDeleteRecord.id);
+      setPendingDeleteRecord(null);
+      onRefresh();
+      if (cloudDeleted && liveToken) {
+        await scanDriveMap(liveToken, selectedFolder?.id || effectiveRootId || undefined);
+      }
+      setNotice(
+        cloudDeleted
+          ? `Removed "${pendingDeleteRecord.fileName}" from MyBUK and ${cloudLabel}.`
+          : `Removed "${pendingDeleteRecord.fileName}" from Indexed Records.`
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Failed to delete indexed document record.');
+    } finally {
+      setDeletingRecord(false);
+    }
   };
 
   return (
@@ -1091,7 +1326,7 @@ export function DocumentsDriveView({
         <div>
           <h1 className="font-display text-2xl font-bold text-white">File Manager</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            Mapped automatically to your {cloudLabel} MyBUK workspace · Live folder tree, file search &amp; AI indexing
+            Mapped automatically to your {cloudLabel} MyBUK workspace · Folder browser, file search &amp; AI indexing
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1115,25 +1350,15 @@ export function DocumentsDriveView({
               Open MyBUK AI <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}
-          {hasLiveToken && (
-            <button
-              type="button"
-              disabled={mappingDrive}
-              onClick={() => void scanDriveMap()}
-              className="px-3.5 py-2 text-xs font-semibold text-gray-200 bg-[#2b2f36] border border-gray-700 hover:border-gray-500 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${mappingDrive ? 'animate-spin text-[#f5a623]' : ''}`} />
-              Rescan Map
-            </button>
-          )}
           <button
             type="button"
             disabled={busy || mappingDrive}
-            onClick={handleInitDriveFolders}
-            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            onClick={() => void handleInitDriveFolders()}
+            title={`Remap ${cloudLabel} folders`}
+            aria-label={`Remap ${cloudLabel} folders`}
+            className="p-2 text-gray-300 hover:text-white bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] rounded-xl transition disabled:opacity-50"
           >
-            <FolderOpen className="w-4 h-4" />
-            {hasLiveToken ? `Sync ${cloudLabel} Folders` : `Load ${cloudLabel} Folders`}
+            <RefreshCw className={`w-4 h-4 ${busy || mappingDrive ? 'animate-spin text-[#f5a623]' : ''}`} />
           </button>
         </div>
       </div>
@@ -1150,11 +1375,11 @@ export function DocumentsDriveView({
               <span>
                 {effectiveRootId
                   ? `${cloudLabel} MyBUK workspace is mapped to ${org.name}`
-                  : `Map your ${cloudLabel} folder tree in File Manager`}
+                  : `Connect your ${cloudLabel} folders in File Manager`}
               </span>
             </div>
             <p className="text-xs text-gray-400 leading-relaxed">
-              Your business files are mapped in {cloudLabel} <strong className="text-gray-200">MyBUK</strong>
+              Your business files are stored in {cloudLabel} <strong className="text-gray-200">MyBUK</strong>
               {org.driveConnectedEmail ? ` (${org.driveConnectedEmail})` : ''}. Load the folder browser to view subfolders, search files, or upload directly.
             </p>
           </div>
@@ -1165,36 +1390,11 @@ export function DocumentsDriveView({
             className="px-4 py-2.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition"
           >
             <FolderOpen className="w-4 h-4" />
-            {effectiveRootId ? `Load ${cloudLabel} Tree` : `Map ${cloudLabel} Folders`}
+            {`Load ${cloudLabel} Folders`}
           </button>
         </div>
       ) : (
-        <div className="grid lg:grid-cols-12 gap-5 items-start">
-          {/* Left Pane: Cloud Drive Directory Tree */}
-          <div className="lg:col-span-4 bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-700 flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-gray-300">
-                {cloudLabel} Map
-              </div>
-              <span className="text-[11px] font-ledger tabular-nums text-gray-400">
-                {driveTotals.folders} folders · {driveTotals.files} files
-              </span>
-            </div>
-            <div className="p-2.5 max-h-[460px] overflow-y-auto space-y-0.5">
-              {mappingDrive && !driveTree ? (
-                <div className="p-4 text-xs text-gray-400">Scanning {cloudLabel} folders...</div>
-              ) : driveTree ? (
-                renderTreeNode(driveTree)
-              ) : (
-                <div className="p-4 text-xs text-gray-400">
-                  Click &ldquo;Rescan Map&rdquo; to load your folder hierarchy.
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Pane: Active Folder Contents & Search */}
-          <div className="lg:col-span-8 bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b border-gray-700 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
                 {selectedFolder?.parentId && nodesById[selectedFolder.parentId] && !searchResults && (
@@ -1208,6 +1408,7 @@ export function DocumentsDriveView({
                           name: parent.name,
                           path: parent.path,
                           webViewLink: parent.webViewLink,
+                          parentId: findParentNodeId(driveTree, parent.id),
                         });
                       }
                     }}
@@ -1227,6 +1428,30 @@ export function DocumentsDriveView({
               <div className="flex flex-wrap items-center gap-2">
                 {selectedFolder && !searchResults && (
                   <>
+                    {effectiveRootId && selectedFolder.id !== effectiveRootId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingDeleteDriveEntry({
+                            path: selectedFolder.path,
+                            item: {
+                              id: selectedFolder.id,
+                              name: selectedFolder.name,
+                              mimeType: 'application/vnd.google-apps.folder',
+                              isFolder: true,
+                              sizeBytes: 0,
+                              modifiedTime: '',
+                              webViewLink: selectedFolder.webViewLink,
+                              parentId: selectedFolder.parentId,
+                            },
+                          })
+                        }
+                        title={`Delete folder ${selectedFolder.name}`}
+                        className="px-2.5 py-1.5 text-xs font-medium text-red-300 bg-[#1c1f24] border border-gray-700 hover:border-red-500/70 hover:text-red-200 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete Folder
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowNewFolderModal(true)}
@@ -1234,24 +1459,6 @@ export function DocumentsDriveView({
                     >
                       <FolderPlus className="w-3.5 h-3.5 text-[#f5a623]" /> New Folder
                     </button>
-                    <label className="px-3 py-1.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-lg cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap transition">
-                      <Upload className="w-3.5 h-3.5" /> Upload Here
-                      <input
-                        type="file"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          e.target.value = '';
-                          if (f && selectedFolder) {
-                            setUploadTargetFolder({
-                              folderId: selectedFolder.id,
-                              path: selectedFolder.path,
-                            });
-                            setPendingFile(f);
-                          }
-                        }}
-                        className="hidden"
-                      />
-                    </label>
                   </>
                 )}
               </div>
@@ -1304,7 +1511,7 @@ export function DocumentsDriveView({
                     <th className="text-left px-4 py-2">Type</th>
                     <th className="text-right px-4 py-2">Size</th>
                     <th className="text-left px-4 py-2">Modified</th>
-                    <th className="text-right px-4 py-2">Open</th>
+                    <th className="text-right px-4 py-2">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800">
@@ -1367,14 +1574,34 @@ export function DocumentsDriveView({
                           {item.modifiedTime ? new Date(item.modifiedTime).toLocaleDateString() : '—'}
                         </td>
                         <td className="px-4 py-2.5 text-right">
-                          <a
-                            href={item.webViewLink}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[#f5a623] hover:text-[#ffb84d] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-                          >
-                            Open <ExternalLink className="w-3 h-3" />
-                          </a>
+                          <div className="inline-flex items-center justify-end gap-3">
+                            <a
+                              href={item.webViewLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[#f5a623] hover:text-[#ffb84d] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              Open <ExternalLink className="w-3 h-3" />
+                            </a>
+                            {item.id !== effectiveRootId && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingDeleteDriveEntry({
+                                    item,
+                                    path:
+                                      nodesById[item.id]?.path ||
+                                      (selectedFolder ? `${selectedFolder.path} / ${item.name}` : item.name),
+                                  })
+                                }
+                                title={`Delete ${item.isFolder ? 'folder' : 'file'} ${item.name}`}
+                                aria-label={`Delete ${item.name}`}
+                                className="p-1 rounded text-gray-400 hover:text-red-400 hover:bg-red-950/40 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ));
@@ -1382,7 +1609,6 @@ export function DocumentsDriveView({
                 </tbody>
               </table>
             </div>
-          </div>
         </div>
       )}
 
@@ -1390,38 +1616,52 @@ export function DocumentsDriveView({
       <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-5 flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">MyBUK Business Category</label>
-            <select value={category} onChange={(e) => setCategory(e.target.value)} className="px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none">
-              {MYBUK_TOP_FOLDERS.map((f) => (
-                <option key={f} value={f}>{f}</option>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Document Type</label>
+            <select
+              value={documentType}
+              onChange={(e) => {
+                const nextType = e.target.value as DocumentTypeValue;
+                setDocumentType(nextType);
+                const matched = DOCUMENT_TYPE_OPTIONS.find((opt) => opt.value === nextType);
+                if (matched) setCategory(matched.defaultFolder);
+              }}
+              className="px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+            >
+              {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">File Destination</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+            >
+              {destinationCategoryOptions.map((f) => (
+                <option key={f} value={f}>{f === 'MyBUK AI' ? 'MyBUK / MyBUK AI' : `MyBUK / ${f}`}</option>
               ))}
             </select>
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-300 mb-1">Financial Year</label>
-            <select value={fiscalYear} onChange={(e) => setFiscalYear(e.target.value)} className="px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none">
+            <select
+              value={fiscalYear}
+              onChange={(e) => setFiscalYear(e.target.value)}
+              className="px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none"
+            >
               <option value="2025">2025</option>
               <option value="2026">2026</option>
               <option value="2027">2027</option>
             </select>
           </div>
         </div>
-        <label className="px-4 py-2 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] text-gray-100 hover:text-[#f5a623] text-xs font-semibold rounded-xl cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition">
-          <Upload className="w-3.5 h-3.5" /> Archive &amp; AI-Extract Document
-          <input
-            type="file"
-            accept=".pdf,image/*,.csv"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) {
-                setUploadTargetFolder(null);
-                setPendingFile(f);
-              }
-            }}
-            className="hidden"
-          />
-        </label>
+        <UploadActionMenu
+          label="Upload & Archive Document"
+          disabled={busy || mappingDrive}
+          onFileSelected={(f) => openUploadModal(f, null)}
+        />
       </div>
 
       {/* Indexed MyBUK Ledger Documents */}
@@ -1441,17 +1681,18 @@ export function DocumentsDriveView({
             <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
               <tr>
                 <th className="text-left px-4 py-2.5">File Name</th>
-                <th className="text-left px-4 py-2.5">Drive Folder</th>
+                <th className="text-left px-4 py-2.5">Document Type</th>
+                <th className="text-left px-4 py-2.5">Destination</th>
                 <th className="text-left px-4 py-2.5">Year</th>
                 <th className="text-left px-4 py-2.5">AI Extraction</th>
                 <th className="text-left px-4 py-2.5">Counterparty / Total</th>
-                <th className="text-right px-4 py-2.5">{cloudLabel} Link</th>
+                <th className="text-right px-4 py-2.5">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
               {documents.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                  <td colSpan={7} className="px-4 py-8 text-center text-gray-400">
                     No indexed business documents yet. Files uploaded through File Manager are stored in {cloudLabel} and indexed here.
                   </td>
                 </tr>
@@ -1459,6 +1700,7 @@ export function DocumentsDriveView({
                 documents.map((d) => (
                   <tr key={d.id} className="hover:bg-[#1c1f24]/60 transition">
                     <td className="px-4 py-2.5 font-medium text-white">{d.fileName}</td>
+                    <td className="px-4 py-2.5 text-gray-200">{formatDocumentTypeLabel(d)}</td>
                     <td className="px-4 py-2.5 text-gray-300">{d.docCategory}</td>
                     <td className="px-4 py-2.5 font-ledger text-gray-300">{d.fiscalYear}</td>
                     <td className="px-4 py-2.5">
@@ -1471,13 +1713,27 @@ export function DocumentsDriveView({
                       {d.extractedDataJson?.totalAmount ? ` · ${org.currency} ${Number(d.extractedDataJson.totalAmount).toFixed(2)}` : ''}
                     </td>
                     <td className="px-4 py-2.5 text-right">
-                      {d.driveWebViewLink ? (
-                        <a href={d.driveWebViewLink} target="_blank" rel="noreferrer" className="text-[#f5a623] hover:text-[#ffb84d] hover:underline inline-flex items-center gap-1 font-medium whitespace-nowrap">
-                          Open <ExternalLink className="w-3 h-3" />
-                        </a>
-                      ) : (
-                        <span className="text-gray-500">Link pending</span>
-                      )}
+                      <div className="inline-flex items-center justify-end gap-3">
+                        {d.driveWebViewLink ? (
+                          <a href={d.driveWebViewLink} target="_blank" rel="noreferrer" className="text-[#f5a623] hover:text-[#ffb84d] hover:underline inline-flex items-center gap-1 font-medium whitespace-nowrap">
+                            Open <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : (
+                          <span className="text-gray-500">Link pending</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlsoDeleteRecordCloudFile(Boolean(d.driveFileId && hasLiveToken));
+                            setPendingDeleteRecord(d);
+                          }}
+                          title={`Delete record ${d.fileName}`}
+                          aria-label={`Delete record ${d.fileName}`}
+                          className="p-1 rounded text-gray-400 hover:text-red-400 hover:bg-red-950/40 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -1530,26 +1786,244 @@ export function DocumentsDriveView({
         </form>
       </Modal>
 
-      <ConfirmActionModal
+      <Modal
         isOpen={Boolean(pendingFile)}
         onClose={() => {
-          setPendingFile(null);
-          setUploadTargetFolder(null);
+          if (!busy) {
+            setPendingFile(null);
+            setUploadTargetFolderId('');
+          }
         }}
-        onConfirm={handleConfirmUpload}
-        busy={busy}
-        busyLabel={uploadStage}
-        title={`Confirm Upload to ${cloudLabel}`}
-        description={`Confirm uploading this file directly to your ${cloudLabel} folder and indexing it inside MyBUK.`}
-        confirmLabel="Confirm & Upload"
-        details={
-          pendingFile && (
-            <div className="space-y-1">
-              <div><strong className="text-white">File:</strong> {pendingFile.name}</div>
-              <div>
-                <strong className="text-white">Destination Folder:</strong>{' '}
-                {uploadTargetFolder ? uploadTargetFolder.path : `MyBUK / ${category} / ${fiscalYear}`}
+        title={`Upload File to ${cloudLabel}`}
+        size="md"
+      >
+        {pendingFile && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleConfirmUpload();
+            }}
+            className="space-y-4 text-xs"
+          >
+            <div className="bg-[#1c1f24] border border-gray-700 rounded-xl p-3 space-y-1">
+              <div className="text-gray-400">Selected File</div>
+              <div className="text-white font-semibold break-all">{pendingFile.name}</div>
+              <div className="text-gray-400 font-ledger">
+                {formatFileSize(pendingFile.size)} · {formatMimeKind(pendingFile.type || '', false)}
               </div>
+            </div>
+
+            <div>
+              <label className="block font-medium text-gray-300 mb-1">Document Type</label>
+              <select
+                value={uploadDocumentType}
+                disabled={busy}
+                onChange={(e) => setUploadDocumentType(e.target.value as DocumentTypeValue)}
+                className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+              >
+                {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block font-medium text-gray-300">File Destination</label>
+                {availableFolderOptions.length > 0 && (
+                  <div className="inline-flex rounded-lg bg-[#1c1f24] border border-gray-700 p-0.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setUploadDestinationMode('existing_folder');
+                        if (!uploadTargetFolderId) {
+                          setUploadTargetFolderId(
+                            selectedFolder?.id || availableFolderOptions[0]?.id || ''
+                          );
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                        uploadDestinationMode === 'existing_folder'
+                          ? 'bg-[#f5a623] text-gray-950 font-semibold'
+                          : 'text-gray-300 hover:text-white'
+                      }`}
+                    >
+                      Cloud Folder
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setUploadDestinationMode('category_year')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                        uploadDestinationMode === 'category_year'
+                          ? 'bg-[#f5a623] text-gray-950 font-semibold'
+                          : 'text-gray-300 hover:text-white'
+                      }`}
+                    >
+                      Category &amp; Year
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {uploadDestinationMode === 'existing_folder' && availableFolderOptions.length > 0 ? (
+                <select
+                  value={uploadTargetFolderId || availableFolderOptions[0]?.id || ''}
+                  disabled={busy}
+                  onChange={(e) => setUploadTargetFolderId(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+                >
+                  {availableFolderOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.path}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] text-gray-400 mb-1">Destination Folder</label>
+                    <select
+                      value={uploadCategory}
+                      disabled={busy}
+                      onChange={(e) => setUploadCategory(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+                    >
+                      {destinationCategoryOptions.map((f) => (
+                        <option key={f} value={f}>
+                          {f === 'MyBUK AI' ? 'MyBUK / MyBUK AI' : `MyBUK / ${f}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-gray-400 mb-1">Financial Year</label>
+                    <select
+                      value={uploadFiscalYear}
+                      disabled={busy}
+                      onChange={(e) => setUploadFiscalYear(e.target.value)}
+                      className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none"
+                    >
+                      <option value="2025">2025</option>
+                      <option value="2026">2026</option>
+                      <option value="2027">2027</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="text-[11px] text-gray-400">
+                Target path: <span className="text-gray-200 font-medium">{effectiveUploadDestinationPath}</span>
+              </div>
+            </div>
+
+            {error && (
+              <div className="bg-red-950/60 border border-red-800/80 text-red-300 rounded-xl p-2.5 font-medium">
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-700">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPendingFile(null);
+                  setUploadTargetFolderId('');
+                }}
+                className="px-3.5 py-2 font-medium text-gray-300 bg-[#1c1f24] border border-gray-700 rounded-xl hover:bg-gray-800 whitespace-nowrap"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-4 py-2 font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl whitespace-nowrap transition disabled:opacity-50"
+              >
+                {busy ? uploadStage : 'Confirm & Upload'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingDeleteDriveEntry)}
+        onClose={() => !deletingDriveEntry && setPendingDeleteDriveEntry(null)}
+        onConfirm={() => void handleConfirmDeleteDriveEntry()}
+        busy={deletingDriveEntry}
+        busyLabel="Deleting..."
+        danger
+        title={
+          pendingDeleteDriveEntry?.item.isFolder
+            ? `Delete ${cloudLabel} Folder`
+            : `Delete ${cloudLabel} File`
+        }
+        description={
+          pendingDeleteDriveEntry?.item.isFolder
+            ? `Move this folder and all files/subfolders inside it to your ${cloudLabel} ${workspaceProvider === 'microsoft' ? 'Recycle Bin' : 'Trash'}?`
+            : `Move this file to your ${cloudLabel} ${workspaceProvider === 'microsoft' ? 'Recycle Bin' : 'Trash'} and remove any matching MyBUK index entry?`
+        }
+        confirmLabel={
+          pendingDeleteDriveEntry?.item.isFolder ? 'Delete Folder' : 'Delete File'
+        }
+        details={
+          pendingDeleteDriveEntry && (
+            <div className="space-y-1">
+              <div>
+                <strong className="text-white">Name:</strong>{' '}
+                {pendingDeleteDriveEntry.item.name}
+              </div>
+              {pendingDeleteDriveEntry.path && (
+                <div>
+                  <strong className="text-white">Path:</strong>{' '}
+                  {pendingDeleteDriveEntry.path}
+                </div>
+              )}
+              {error && <div className="pt-1 text-red-300 font-medium">{error}</div>}
+            </div>
+          )
+        }
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingDeleteRecord)}
+        onClose={() => !deletingRecord && setPendingDeleteRecord(null)}
+        onConfirm={() => void handleConfirmDeleteRecord()}
+        busy={deletingRecord}
+        busyLabel="Deleting..."
+        danger
+        title="Delete Indexed Document Record"
+        description="Remove this document record from MyBUK File Manager."
+        confirmLabel="Delete Record"
+        details={
+          pendingDeleteRecord && (
+            <div className="space-y-2">
+              <div>
+                <strong className="text-white">File:</strong>{' '}
+                {pendingDeleteRecord.fileName}
+              </div>
+              <div>
+                <strong className="text-white">Folder:</strong>{' '}
+                {pendingDeleteRecord.docCategory}
+              </div>
+              {pendingDeleteRecord.driveFileId && hasLiveToken && (
+                <label className="flex items-center gap-2 pt-1 text-gray-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={alsoDeleteRecordCloudFile}
+                    onChange={(e) => setAlsoDeleteRecordCloudFile(e.target.checked)}
+                    className="rounded border-gray-600 bg-[#22252a] text-[#f5a623] focus:ring-[#f5a623]"
+                  />
+                  <span>
+                    Also move linked file in {cloudLabel} to{' '}
+                    {workspaceProvider === 'microsoft' ? 'Recycle Bin' : 'Trash'}
+                  </span>
+                </label>
+              )}
               {error && <div className="pt-1 text-red-300 font-medium">{error}</div>}
             </div>
           )

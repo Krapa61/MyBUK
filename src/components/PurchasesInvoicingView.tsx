@@ -16,7 +16,6 @@ import {
   Send,
   Sparkles,
   Trash2,
-  Upload,
   XCircle,
 } from 'lucide-react';
 import {
@@ -49,6 +48,7 @@ import {
 } from '../lib/invoicingPure';
 import { Modal } from './Modal';
 import { ConfirmActionModal, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
+import { UploadActionMenu } from './UploadActionMenu';
 
 type PurchaseDocKind = 'bill' | 'purchase_order' | 'expense' | 'credit_note';
 type PrimaryTab = 'bill' | 'purchase_order' | 'expense' | 'credit_note' | 'all';
@@ -397,9 +397,7 @@ export function PurchasesInvoicingView({
     }
   };
 
-  const handleExtractFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const handleExtractFile = async (file: File) => {
     if (!file) return;
     setExtractBusy(true);
     setError('');
@@ -886,17 +884,19 @@ export function PurchasesInvoicingView({
                 </span>
               </div>
             </div>
-            <label className="cursor-pointer px-3 py-1.5 text-xs font-semibold bg-[#2b2f36] border border-gray-600 text-gray-100 hover:border-[#f5a623] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-              <Upload className="w-3.5 h-3.5 text-[#f5a623]" />
-              {extractBusy ? 'Extracting & Archiving...' : attachedDocId ? 'Replace Attached File' : 'Upload Bill / Receipt'}
-              <input
-                type="file"
-                accept=".pdf,image/*"
-                disabled={extractBusy}
-                onChange={handleExtractFile}
-                className="hidden"
-              />
-            </label>
+            <UploadActionMenu
+              label={
+                extractBusy
+                  ? 'Extracting & Archiving...'
+                  : attachedDocId
+                    ? 'Replace Attached File'
+                    : 'Upload Bill / Receipt'
+              }
+              disabled={extractBusy}
+              fileAccept=".pdf,image/*"
+              onFileSelected={(file) => void handleExtractFile(file)}
+              className="px-3 py-1.5 text-xs font-semibold bg-[#2b2f36] border border-gray-600 text-gray-100 hover:border-[#f5a623] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition disabled:opacity-50"
+            />
           </div>
 
           {extractBanner && (

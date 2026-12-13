@@ -457,6 +457,8 @@ export const mybukApi = {
     extractedDataJson?: Record<string, any>;
     extractionStatus?: 'pending' | 'extracted' | 'error';
   }) => firestoreDbApi.registerDocument(orgId, body),
+  deleteDocument: (orgId: number, docId: number) =>
+    firestoreDbApi.deleteDocument(orgId, docId),
 
   getAiConversations: (orgId: number) => firestoreDbApi.getAiConversations(orgId),
   renameAiConversation: (orgId: number, conversationId: number, title: string) =>
