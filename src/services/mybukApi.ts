@@ -246,6 +246,20 @@ export const mybukApi = {
     openingCredit?: number;
     description?: string;
   }) => firestoreDbApi.createAccount(orgId, body),
+  updateAccount: (
+    orgId: number,
+    accountId: number,
+    body: {
+      code?: string;
+      name?: string;
+      accountType?: string;
+      subType?: string;
+      normalBalance?: 'debit' | 'credit';
+      taxCode?: string;
+      description?: string;
+      isActive?: boolean;
+    }
+  ) => firestoreDbApi.updateAccount(orgId, accountId, body),
 
   getTrialBalance: (orgId: number, startDate?: string, endDate?: string) =>
     firestoreDbApi.getTrialBalance(orgId, startDate, endDate),
@@ -288,11 +302,36 @@ export const mybukApi = {
 
   getContacts: (orgId: number) => firestoreDbApi.getContacts(orgId),
   createContact: (orgId: number, body: any) => firestoreDbApi.createContact(orgId, body),
+  updateContact: (orgId: number, contactId: number, body: any) =>
+    firestoreDbApi.updateContact(orgId, contactId, body),
+  deleteContact: (orgId: number, contactId: number) =>
+    firestoreDbApi.deleteContact(orgId, contactId),
 
   getInvoices: (orgId: number) => firestoreDbApi.getInvoices(orgId),
   createInvoice: (orgId: number, body: any) => firestoreDbApi.createInvoice(orgId, body),
+  updateInvoice: (orgId: number, invoiceId: number, body: any) =>
+    firestoreDbApi.updateInvoice(orgId, invoiceId, body),
+  deleteDraftInvoice: (orgId: number, invoiceId: number) =>
+    firestoreDbApi.deleteDraftInvoice(orgId, invoiceId),
   approveInvoice: (orgId: number, invoiceId: number) =>
     firestoreDbApi.approveInvoice(orgId, invoiceId),
+  updateQuoteStatus: (
+    orgId: number,
+    invoiceId: number,
+    status: 'approved' | 'sent' | 'accepted' | 'declined'
+  ) => firestoreDbApi.updateQuoteStatus(orgId, invoiceId, status),
+  convertQuoteToInvoice: (
+    orgId: number,
+    quoteId: number,
+    options?: { approveAndPost?: boolean; issueDate?: string; dueDate?: string }
+  ) => firestoreDbApi.convertQuoteToInvoice(orgId, quoteId, options),
+  convertPurchaseOrderToBill: (
+    orgId: number,
+    poId: number,
+    options?: { approveAndPost?: boolean; issueDate?: string; dueDate?: string }
+  ) => firestoreDbApi.convertPurchaseOrderToBill(orgId, poId, options),
+  voidInvoice: (orgId: number, invoiceId: number, reason?: string) =>
+    firestoreDbApi.voidInvoice(orgId, invoiceId, reason),
   payInvoice: (orgId: number, invoiceId: number, body: { amount: number; paymentDate: string; bankAccountCoaId?: number | null }) =>
     firestoreDbApi.payInvoice(orgId, invoiceId, body),
   markInvoiceSent: (orgId: number, invoiceId: number, toEmail: string) =>
@@ -304,6 +343,8 @@ export const mybukApi = {
     firestoreDbApi.importBankTransactions(orgId, bankAccountId, transactions),
   reconcileBankTransaction: (orgId: number, txId: number, offsetAccountId: number) =>
     firestoreDbApi.reconcileBankTransaction(orgId, txId, offsetAccountId),
+  matchBankTransactionToInvoice: (orgId: number, txId: number, invoiceId: number) =>
+    firestoreDbApi.matchBankTransactionToInvoice(orgId, txId, invoiceId),
 
   getPayroll: (orgId: number) => firestoreDbApi.getPayroll(orgId),
   createEmployee: (orgId: number, body: any) => firestoreDbApi.createEmployee(orgId, body),

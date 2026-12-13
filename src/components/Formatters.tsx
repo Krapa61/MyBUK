@@ -34,6 +34,16 @@ export function ClaudiaRingMark({ size = 34 }: { size?: number }) {
   );
 }
 
+export function MyBukWordmark({ className = 'text-2xl' }: { className?: string }) {
+  return (
+    <span
+      className={`font-brand-cursive font-bold lowercase tracking-normal text-white leading-none select-none whitespace-nowrap shrink-0 ${className}`}
+    >
+      mybuk
+    </span>
+  );
+}
+
 export function formatMoney(cents: number, currency = 'PGK'): string {
   const value = (Number(cents) || 0) / 100;
   const formatted = new Intl.NumberFormat('en-US', {
@@ -130,6 +140,41 @@ export function StatusTag({
             : 'bg-gray-800 text-gray-300 border-gray-700';
   return (
     <span className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium border rounded whitespace-nowrap ${cls}`}>
+      {children}
+    </span>
+  );
+}
+
+export function StatusDotLabel({
+  tone,
+  children,
+}: {
+  tone: 'emerald' | 'amber' | 'rose' | 'slate' | 'teal';
+  children: React.ReactNode;
+}) {
+  const dotCls =
+    tone === 'emerald'
+      ? 'bg-emerald-400'
+      : tone === 'teal'
+        ? 'bg-[#f5a623]'
+        : tone === 'amber'
+          ? 'bg-amber-400'
+          : tone === 'rose'
+            ? 'bg-red-400'
+            : 'bg-gray-400';
+  const textCls =
+    tone === 'emerald'
+      ? 'text-emerald-300'
+      : tone === 'teal'
+        ? 'text-[#f5a623]'
+        : tone === 'amber'
+          ? 'text-amber-300'
+          : tone === 'rose'
+            ? 'text-red-300'
+            : 'text-gray-300';
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${textCls}`}>
+      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
       {children}
     </span>
   );

@@ -20,6 +20,7 @@ import {
   getCurrentIdToken,
   handleFirestoreError,
   OperationType,
+  reconnectFirestore,
 } from '../lib/firebase';
 import {
   amountToCents,
@@ -66,6 +67,12 @@ import {
   type TaskPriority,
   type TaskStatus,
 } from '../lib/businessManagerPure';
+import {
+  addDaysToIsoDate,
+  calculateInvoiceLines,
+  nextSequenceNumber,
+  type TaxMode,
+} from '../lib/invoicingPure';
 import type {
   Account,
   AgeingReport,
@@ -129,12 +136,39 @@ function serializeSnap<T = any>(snap: { id: string; data: () => any }): T {
   return serializeValue(snap.data()) as T;
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg =
+    error instanceof Error
+      ? error.message.toLowerCase()
+      : String(error || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend')
+  );
+}
+
 async function wrapFs<T>(op: OperationType, path: string, fn: () => Promise<T>): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    handleFirestoreError(error, op, path);
+  const isRead = op === OperationType.GET || op === OperationType.LIST;
+  const retryDelaysMs = isRead ? [500, 1200] : [];
+
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (attempt < retryDelaysMs.length && isTransientOfflineError(error)) {
+        await reconnectFirestore();
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+        continue;
+      }
+      handleFirestoreError(error, op, path);
+    }
   }
+  throw new Error('Unexpected Firestore operation state.');
 }
 
 function requireSignedInAuthUser() {
@@ -214,6 +248,18 @@ async function callServerAi<T>(path: string, body: unknown): Promise<T> {
       try {
         json = rawText ? JSON.parse(rawText) : null;
         hasParsedJson = true;
+        const parsedObj =
+          json && typeof json === 'object' && !Array.isArray(json)
+            ? (json as Record<string, unknown>)
+            : null;
+        if (
+          !res.ok &&
+          parsedObj?.upstreamStatus === 503 &&
+          attempt === 0
+        ) {
+          await new Promise((r) => setTimeout(r, 2500));
+          continue;
+        }
         break;
       } catch {
         hasParsedJson = false;
@@ -365,7 +411,13 @@ async function ensureSyncedUser(): Promise<{
   const userRef = doc(db, 'users', fbUser.uid);
 
   const existingSnap = await wrapFs(OperationType.GET, userPath, () => getDoc(userRef));
-  const email = (fbUser.email || '').trim().toLowerCase();
+  const email = (
+    fbUser.email ||
+    fbUser.providerData?.find((p) => p?.email)?.email ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
   const displayName = (fbUser.displayName || email.split('@')[0] || 'MyBUK User').trim();
   const photoUrl = fbUser.photoURL || '';
   const emailVerified = Boolean(fbUser.emailVerified);
@@ -1273,6 +1325,79 @@ export const firestoreDbApi = {
     return { account: accData as unknown as Account };
   },
 
+  updateAccount: async (
+    orgId: number,
+    accountId: number,
+    body: {
+      code?: string;
+      name?: string;
+      accountType?: string;
+      subType?: string;
+      normalBalance?: 'debit' | 'credit';
+      taxCode?: string;
+      description?: string;
+      isActive?: boolean;
+    }
+  ): Promise<{ account: Account }> => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const accPath = `organizations/${orgDocId}/accounts/${accountId}`;
+    const accRef = doc(db, 'organizations', orgDocId, 'accounts', String(accountId));
+    const accSnap = await wrapFs(OperationType.GET, accPath, () => getDoc(accRef));
+    if (!accSnap.exists()) throw new Error('Account not found.');
+    const existing = serializeSnap<Account>(accSnap);
+
+    const code = String(body?.code ?? existing.code).trim();
+    const name = String(body?.name ?? existing.name).trim();
+    const accountType = String(body?.accountType ?? existing.accountType).trim();
+    const subType = String(body?.subType ?? existing.subType).trim();
+    const normalBalance: 'debit' | 'credit' = body?.normalBalance
+      ? body.normalBalance
+      : existing.normalBalance;
+    const taxCode = String(body?.taxCode ?? existing.taxCode).trim();
+    const description = String(body?.description ?? existing.description ?? '').trim();
+    const isActive = body?.isActive !== undefined ? Boolean(body.isActive) : existing.isActive;
+
+    if (!code || !name || !['asset', 'liability', 'equity', 'revenue', 'cogs', 'expense'].includes(accountType)) {
+      throw new Error('Account code, name, and valid account type are required.');
+    }
+
+    if (code !== existing.code) {
+      const allAccs = await fetchOrgSubcollection<Account>(orgDocId, 'accounts');
+      if (allAccs.some((a) => a.id !== accountId && a.code === code)) {
+        throw new Error('Another account already uses this code.');
+      }
+    }
+
+    const patch = {
+      code,
+      name,
+      accountType: accountType as Account['accountType'],
+      subType,
+      normalBalance,
+      taxCode,
+      description,
+      isActive,
+    };
+
+    const batch = writeBatch(db);
+    batch.update(accRef, patch);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'chart_of_account',
+      entityId: String(accountId),
+      action: 'account_updated',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { code: existing.code, name: existing.name, taxCode: existing.taxCode },
+      afterJson: patch,
+      outcome: `Updated account ${code} ${name}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, accPath, () => batch.commit());
+    const updSnap = await wrapFs(OperationType.GET, accPath, () => getDoc(accRef));
+    return { account: serializeSnap<Account>(updSnap) };
+  },
+
   getTrialBalance: async (orgId: number, startDate?: string, endDate?: string) => {
     const { orgDocId } = await getOrgAccess(orgId);
     const trialBalance = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
@@ -1701,8 +1826,8 @@ export const firestoreDbApi = {
   },
 
   createContact: async (orgId: number, body: any) => {
-    const { orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
-    const name = String(body?.name || '').trim();
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const name = String(body?.name || '').trim().slice(0, 200);
     const contactType = ['customer', 'supplier', 'both'].includes(body?.contactType)
       ? body.contactType
       : 'customer';
@@ -1710,25 +1835,132 @@ export const firestoreDbApi = {
       throw new Error('Contact name is required.');
     }
 
+    const rawTerms = Number(body?.paymentTermsDays);
+    const paymentTermsDays = Number.isFinite(rawTerms)
+      ? Math.min(3650, Math.max(0, Math.trunc(rawTerms)))
+      : 30;
+
     const contactId = nextNumericId();
     const data = {
       id: contactId,
       organizationId: Math.trunc(orgId),
       contactType,
       name,
-      email: String(body?.email || '').trim(),
-      phone: String(body?.phone || '').trim(),
-      address: String(body?.address || '').trim(),
-      tinNumber: String(body?.tinNumber || '').trim(),
-      paymentTermsDays: Math.max(0, Math.trunc(Number(body?.paymentTermsDays) || 30)),
-      notes: String(body?.notes || '').trim(),
+      email: String(body?.email || '').trim().slice(0, 320),
+      phone: String(body?.phone || '').trim().slice(0, 60),
+      address: String(body?.address || '').trim().slice(0, 500),
+      tinNumber: String(body?.tinNumber || '').trim().slice(0, 100),
+      paymentTermsDays,
+      notes: String(body?.notes || '').trim().slice(0, 2000),
       createdAt: serverTimestamp(),
     };
 
-    await wrapFs(OperationType.CREATE, `organizations/${orgDocId}/contacts/${contactId}`, () =>
-      setDoc(doc(db, 'organizations', orgDocId, 'contacts', String(contactId)), data)
-    );
+    const contactPath = `organizations/${orgDocId}/contacts/${contactId}`;
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'organizations', orgDocId, 'contacts', String(contactId)), data);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'contact',
+      entityId: String(contactId),
+      action: 'contact_created',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: { name, contactType },
+      outcome: `Created ${contactType} contact: ${name}`,
+    });
+
+    await wrapFs(OperationType.CREATE, contactPath, () => batch.commit());
     return { contact: { ...data, createdAt: new Date().toISOString() } };
+  },
+
+  updateContact: async (orgId: number, contactId: number, body: any) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const cleanId = Math.trunc(Number(contactId));
+    if (!Number.isFinite(cleanId) || cleanId <= 0) {
+      throw new Error('Valid contact ID is required.');
+    }
+
+    const contactPath = `organizations/${orgDocId}/contacts/${cleanId}`;
+    const contactRef = doc(db, 'organizations', orgDocId, 'contacts', String(cleanId));
+    const existingSnap = await wrapFs(OperationType.GET, contactPath, () => getDoc(contactRef));
+    if (!existingSnap.exists()) {
+      throw new Error('Customer or supplier contact not found.');
+    }
+    const existing = existingSnap.data();
+
+    const name = String(body?.name ?? existing.name ?? '').trim().slice(0, 200);
+    if (!name) {
+      throw new Error('Contact name is required.');
+    }
+    const contactType = ['customer', 'supplier', 'both'].includes(body?.contactType)
+      ? body.contactType
+      : existing.contactType;
+    const rawTerms =
+      body?.paymentTermsDays !== undefined ? Number(body.paymentTermsDays) : Number(existing.paymentTermsDays);
+    const paymentTermsDays = Number.isFinite(rawTerms)
+      ? Math.min(3650, Math.max(0, Math.trunc(rawTerms)))
+      : 30;
+
+    const patch = {
+      contactType,
+      name,
+      email: String(body?.email ?? existing.email ?? '').trim().slice(0, 320),
+      phone: String(body?.phone ?? existing.phone ?? '').trim().slice(0, 60),
+      address: String(body?.address ?? existing.address ?? '').trim().slice(0, 500),
+      tinNumber: String(body?.tinNumber ?? existing.tinNumber ?? '').trim().slice(0, 100),
+      paymentTermsDays,
+      notes: String(body?.notes ?? existing.notes ?? '').trim().slice(0, 2000),
+    };
+
+    const batch = writeBatch(db);
+    batch.update(contactRef, patch);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'contact',
+      entityId: String(cleanId),
+      action: 'contact_updated',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { name: existing.name, contactType: existing.contactType },
+      afterJson: { name: patch.name, contactType: patch.contactType },
+      outcome: `Updated ${patch.contactType} contact: ${patch.name}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, contactPath, () => batch.commit());
+    const updatedSnap = await wrapFs(OperationType.GET, contactPath, () => getDoc(contactRef));
+    return { contact: serializeSnap(updatedSnap) };
+  },
+
+  deleteContact: async (orgId: number, contactId: number) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const cleanId = Math.trunc(Number(contactId));
+    if (!Number.isFinite(cleanId) || cleanId <= 0) {
+      throw new Error('Valid contact ID is required.');
+    }
+
+    const contactPath = `organizations/${orgDocId}/contacts/${cleanId}`;
+    const contactRef = doc(db, 'organizations', orgDocId, 'contacts', String(cleanId));
+    const existingSnap = await wrapFs(OperationType.GET, contactPath, () => getDoc(contactRef));
+    if (!existingSnap.exists()) {
+      throw new Error('Customer or supplier contact not found.');
+    }
+    const existing = existingSnap.data();
+
+    const batch = writeBatch(db);
+    batch.delete(contactRef);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'contact',
+      entityId: String(cleanId),
+      action: 'contact_deleted',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { name: existing.name, contactType: existing.contactType },
+      outcome: `Deleted ${existing.contactType || 'contact'}: ${existing.name || cleanId}`,
+    });
+
+    await wrapFs(OperationType.DELETE, contactPath, () => batch.commit());
+    return { deletedContactId: cleanId };
   },
 
   getInvoices: async (orgId: number) => {
@@ -1751,35 +1983,21 @@ export const firestoreDbApi = {
     const dueDate = normalizeDateStr(body?.dueDate || issueDate);
     const approveAndPost = Boolean(body?.approveAndPost);
     const paidImmediately = Boolean(body?.paidImmediately);
+    const reference = String(body?.reference || '').trim().slice(0, 120);
+    const taxMode: TaxMode = ['exclusive', 'inclusive', 'no_tax'].includes(body?.taxMode)
+      ? body.taxMode
+      : 'exclusive';
+    const sourceQuoteId = body?.sourceQuoteId ? Math.trunc(Number(body.sourceQuoteId)) : null;
     const rawLines = Array.isArray(body?.lines) ? body.lines : [];
 
     if (!contactName || rawLines.length === 0) {
       throw new Error('Counterparty name and at least one line item are required.');
     }
-    if (approveAndPost && !APPROVE_ROLES.includes(role)) {
+    if (approveAndPost && docKind !== 'quotation' && docKind !== 'purchase_order' && !APPROVE_ROLES.includes(role)) {
       throw new Error('Approval role required to post transactions to General Ledger.');
     }
 
-    const lines = rawLines.map((l: any) => {
-      const qty = Math.max(0.01, Number(l.quantity) || 1);
-      const unitPriceCents = Math.max(0, amountToCents(l.unitPrice || 0));
-      const netCents = Math.round(qty * unitPriceCents);
-      const taxRate = Math.max(0, Number(l.taxRate) || 0);
-      const taxCents = Math.round((netCents * taxRate) / 100);
-      return {
-        description: String(l.description || 'Line item').trim(),
-        accountId: Math.trunc(Number(l.accountId)),
-        quantity: qty,
-        unitPriceCents,
-        taxRate,
-        taxCents,
-        lineTotalCents: netCents + taxCents,
-      };
-    });
-
-    const subtotalCents = lines.reduce((a: number, l: any) => a + (l.lineTotalCents - l.taxCents), 0);
-    const taxCents = lines.reduce((a: number, l: any) => a + l.taxCents, 0);
-    const totalCents = subtotalCents + taxCents;
+    const { lines, subtotalCents, taxCents, totalCents } = calculateInvoiceLines(rawLines, taxMode);
 
     const [existingInvoices, accounts, periods, existingJournals] = await Promise.all([
       fetchOrgSubcollection<any>(orgDocId, 'invoices'),
@@ -1798,8 +2016,12 @@ export const firestoreDbApi = {
             : direction === 'sales'
               ? 'INV'
               : 'BILL';
-    const num = `${prefix}-${issueDate.slice(0, 4)}-${String(existingInvoices.length + 1).padStart(4, '0')}`;
-    const invoiceNumber = String(body?.invoiceNumber || num).trim();
+    const defaultNum = nextSequenceNumber(
+      existingInvoices.map((i) => String(i.invoiceNumber || '')),
+      prefix,
+      issueDate.slice(0, 4)
+    );
+    const invoiceNumber = String(body?.invoiceNumber || defaultNum).trim().slice(0, 64);
     const canPostToGl = approveAndPost && docKind !== 'quotation' && docKind !== 'purchase_order';
 
     const batch = writeBatch(db);
@@ -1827,7 +2049,7 @@ export const firestoreDbApi = {
           contactId,
         });
         for (const l of lines) {
-          const net = l.lineTotalCents - l.taxCents;
+          const net = Number(l.netCents ?? l.lineTotalCents - l.taxCents);
           if (net > 0) {
             journalLinesToPost.push({
               accountId: l.accountId,
@@ -1853,7 +2075,7 @@ export const firestoreDbApi = {
         const settlementAcc = paidImmediately && cashAcc ? cashAcc : apAcc;
         if (!settlementAcc) throw new Error('Accounts Payable (2000) account missing.');
         for (const l of lines) {
-          const net = l.lineTotalCents - l.taxCents;
+          const net = Number(l.netCents ?? l.lineTotalCents - l.taxCents);
           if (net > 0) {
             journalLinesToPost.push({
               accountId: l.accountId,
@@ -1906,20 +2128,30 @@ export const firestoreDbApi = {
     }
 
     const invoiceId = nextNumericId();
-    const isApproved = Boolean(approveAndPost);
+    const requestedInitialStatus =
+      (docKind === 'quotation' || docKind === 'purchase_order') &&
+      ['draft', 'approved', 'sent'].includes(String(body?.initialStatus))
+        ? String(body.initialStatus)
+        : null;
+    const isApproved = Boolean(approveAndPost || requestedInitialStatus === 'approved' || requestedInitialStatus === 'sent');
     const status = canPostToGl
       ? paidImmediately
         ? 'paid'
         : 'approved'
-      : isApproved
-        ? 'approved'
-        : 'draft';
+      : requestedInitialStatus
+        ? requestedInitialStatus
+        : isApproved
+          ? 'approved'
+          : 'draft';
+
     const invData = {
       id: invoiceId,
       organizationId: Math.trunc(orgId),
       direction,
       docKind,
       invoiceNumber,
+      reference,
+      taxMode,
       contactId,
       contactName,
       issueDate,
@@ -1931,9 +2163,11 @@ export const firestoreDbApi = {
       paidCents: canPostToGl && paidImmediately ? Math.trunc(totalCents) : 0,
       currency: org.currency,
       linesJson: lines,
-      notes: String(body?.notes || '').trim(),
+      notes: String(body?.notes || '').trim().slice(0, 2000),
       journalId,
       documentId: body?.documentId ? Math.trunc(Number(body.documentId)) : null,
+      sourceQuoteId,
+      convertedInvoiceId: null,
       createdByUserId: Math.trunc(dbUser.id),
       approvedByUserId: isApproved ? Math.trunc(dbUser.id) : null,
       createdAt: serverTimestamp(),
@@ -1952,17 +2186,430 @@ export const firestoreDbApi = {
           : `${direction}_${docKind}_draft`,
       requestedByUserId: dbUser.id,
       approvedByUserId: isApproved ? dbUser.id : null,
-      afterJson: { invoiceNumber, totalCents, status, journalId },
+      afterJson: { invoiceNumber, totalCents, status, journalId, sourceQuoteId },
       outcome: canPostToGl
         ? `Approved and posted (${invoiceNumber})`
         : isApproved
-          ? `Approved (${invoiceNumber})`
+          ? `${status === 'sent' ? 'Sent' : 'Approved'} (${invoiceNumber})`
           : `Saved draft (${invoiceNumber})`,
     });
 
     await wrapFs(OperationType.CREATE, `organizations/${orgDocId}/invoices/${invoiceId}`, () => batch.commit());
     const nowIso = new Date().toISOString();
     return { invoice: { ...invData, createdAt: nowIso, updatedAt: nowIso } };
+  },
+
+  updateInvoice: async (orgId: number, invoiceId: number, body: any) => {
+    const { dbUser, orgDocId, role } = await getOrgAccess(orgId, WRITE_ROLES);
+    const invPath = `organizations/${orgDocId}/invoices/${invoiceId}`;
+    const invRef = doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId));
+    const invSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    if (!invSnap.exists()) throw new Error('Invoice or quotation not found.');
+    const existing = serializeSnap<any>(invSnap);
+
+    if (existing.status !== 'draft' || existing.journalId || Number(existing.paidCents || 0) > 0) {
+      throw new Error('Only unposted draft documents can be edited.');
+    }
+
+    const docKind = String(body?.docKind || existing.docKind || 'invoice');
+    const contactName = String(body?.contactName ?? existing.contactName ?? '').trim();
+    const contactId = body?.contactId !== undefined
+      ? (body.contactId ? Math.trunc(Number(body.contactId)) : null)
+      : (existing.contactId ?? null);
+    const issueDate = normalizeDateStr(body?.issueDate || existing.issueDate);
+    const dueDate = normalizeDateStr(body?.dueDate || existing.dueDate || issueDate);
+    const invoiceNumber = String(body?.invoiceNumber || existing.invoiceNumber).trim().slice(0, 64);
+    const reference = String(body?.reference ?? existing.reference ?? '').trim().slice(0, 120);
+    const taxMode: TaxMode = ['exclusive', 'inclusive', 'no_tax'].includes(body?.taxMode)
+      ? body.taxMode
+      : (existing.taxMode || 'exclusive');
+    const notes = String(body?.notes ?? existing.notes ?? '').trim().slice(0, 2000);
+    const rawLines = Array.isArray(body?.lines) ? body.lines : [];
+
+    if (!contactName || rawLines.length === 0) {
+      throw new Error('Counterparty name and at least one line item are required.');
+    }
+
+    const approveAndPost = Boolean(body?.approveAndPost);
+    if (approveAndPost && docKind !== 'quotation' && docKind !== 'purchase_order' && !APPROVE_ROLES.includes(role)) {
+      throw new Error('Approval role required to post transactions to General Ledger.');
+    }
+
+    const { lines, subtotalCents, taxCents, totalCents } = calculateInvoiceLines(rawLines, taxMode);
+    const patch = {
+      docKind,
+      invoiceNumber,
+      reference,
+      taxMode,
+      contactId,
+      contactName,
+      issueDate,
+      dueDate,
+      subtotalCents: Math.trunc(subtotalCents),
+      taxCents: Math.trunc(taxCents),
+      totalCents: Math.trunc(totalCents),
+      linesJson: lines,
+      notes,
+      documentId: body?.documentId !== undefined
+        ? (body.documentId ? Math.trunc(Number(body.documentId)) : null)
+        : (existing.documentId ?? null),
+      updatedAt: serverTimestamp(),
+    };
+
+    const batch = writeBatch(db);
+    batch.update(invRef, patch);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'invoice',
+      entityId: String(invoiceId),
+      action: `${existing.direction}_${docKind}_updated`,
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { invoiceNumber: existing.invoiceNumber, totalCents: existing.totalCents },
+      afterJson: { invoiceNumber, totalCents },
+      outcome: `Updated draft (${invoiceNumber})`,
+    });
+
+    await wrapFs(OperationType.UPDATE, invPath, () => batch.commit());
+
+    if (approveAndPost) {
+      return firestoreDbApi.approveInvoice(orgId, invoiceId);
+    }
+    if ((docKind === 'quotation' || docKind === 'purchase_order') && body?.initialStatus === 'sent') {
+      return firestoreDbApi.updateQuoteStatus(orgId, invoiceId, 'sent');
+    }
+
+    const updSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    return { invoice: serializeSnap(updSnap) };
+  },
+
+  deleteDraftInvoice: async (orgId: number, invoiceId: number) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const invPath = `organizations/${orgDocId}/invoices/${invoiceId}`;
+    const invRef = doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId));
+    const invSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    if (!invSnap.exists()) throw new Error('Document not found.');
+    const existing = serializeSnap<any>(invSnap);
+    if (existing.status !== 'draft' || existing.journalId || Number(existing.paidCents || 0) > 0) {
+      throw new Error('Only unposted drafts can be deleted. Void approved documents instead.');
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(invRef);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'invoice',
+      entityId: String(invoiceId),
+      action: `${existing.direction}_${existing.docKind}_deleted`,
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { invoiceNumber: existing.invoiceNumber, totalCents: existing.totalCents },
+      outcome: `Deleted draft (${existing.invoiceNumber})`,
+    });
+
+    await wrapFs(OperationType.DELETE, invPath, () => batch.commit());
+    return { deletedInvoiceId: invoiceId };
+  },
+
+  updateQuoteStatus: async (
+    orgId: number,
+    invoiceId: number,
+    nextStatus: 'approved' | 'sent' | 'accepted' | 'declined'
+  ) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const invPath = `organizations/${orgDocId}/invoices/${invoiceId}`;
+    const invRef = doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId));
+    const invSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    if (!invSnap.exists()) throw new Error('Quotation not found.');
+    const existing = serializeSnap<any>(invSnap);
+    if (existing.docKind !== 'quotation' && existing.docKind !== 'purchase_order') {
+      throw new Error('Status transitions apply to quotations and purchase orders only.');
+    }
+    if (existing.status === 'void' || existing.status === 'invoiced' || existing.convertedInvoiceId) {
+      throw new Error('Converted or voided orders cannot change status.');
+    }
+
+    const batch = writeBatch(db);
+    batch.update(invRef, {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'invoice',
+      entityId: String(invoiceId),
+      action: `${existing.docKind}_marked_${nextStatus}`,
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { status: existing.status },
+      afterJson: { status: nextStatus, invoiceNumber: existing.invoiceNumber },
+      outcome: `Marked ${existing.invoiceNumber} as ${nextStatus}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, invPath, () => batch.commit());
+    const updSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    return { invoice: serializeSnap(updSnap) };
+  },
+
+  convertQuoteToInvoice: async (
+    orgId: number,
+    quoteId: number,
+    options?: { approveAndPost?: boolean; issueDate?: string; dueDate?: string }
+  ) => {
+    const { dbUser, orgDocId, role } = await getOrgAccess(orgId, WRITE_ROLES);
+    const quotePath = `organizations/${orgDocId}/invoices/${quoteId}`;
+    const quoteRef = doc(db, 'organizations', orgDocId, 'invoices', String(quoteId));
+    const quoteSnap = await wrapFs(OperationType.GET, quotePath, () => getDoc(quoteRef));
+    if (!quoteSnap.exists()) throw new Error('Quotation not found.');
+    const quote = serializeSnap<any>(quoteSnap);
+
+    if (quote.docKind !== 'quotation') {
+      throw new Error('Only quotations can be converted to an invoice.');
+    }
+    if (quote.status === 'void') {
+      throw new Error('Voided quotations cannot be converted.');
+    }
+    if (quote.status === 'invoiced' || quote.convertedInvoiceId) {
+      throw new Error('This quotation has already been converted to an invoice.');
+    }
+
+    const contacts = quote.contactId
+      ? await fetchOrgSubcollection<any>(orgDocId, 'contacts')
+      : [];
+    const matchedContact = contacts.find((c) => c.id === quote.contactId);
+    const termsDays = Number(matchedContact?.paymentTermsDays ?? 14);
+    const issueDate = normalizeDateStr(options?.issueDate);
+    const dueDate = normalizeDateStr(options?.dueDate || addDaysToIsoDate(issueDate, termsDays));
+    const canApprove = Boolean(options?.approveAndPost && APPROVE_ROLES.includes(role));
+
+    const { invoice: newInvoice } = await firestoreDbApi.createInvoice(orgId, {
+      direction: 'sales',
+      docKind: 'invoice',
+      contactId: quote.contactId ?? null,
+      contactName: quote.contactName,
+      issueDate,
+      dueDate,
+      reference: quote.reference || quote.invoiceNumber,
+      taxMode: quote.taxMode || 'exclusive',
+      sourceQuoteId: quote.id,
+      approveAndPost: canApprove,
+      paidImmediately: false,
+      notes: quote.notes || `Converted from Quotation ${quote.invoiceNumber}`,
+      lines: (quote.linesJson || []).map((l: any) => ({
+        itemCode: l.itemCode,
+        description: l.description,
+        accountId: Number(l.accountId),
+        quantity: Number(l.quantity) || 1,
+        unitPrice: (Number(l.unitPriceCents) || 0) / 100,
+        discountPct: Number(l.discountPct || 0),
+        taxRate: Number(l.taxRate || 0),
+      })),
+    });
+
+    const batch = writeBatch(db);
+    batch.update(quoteRef, {
+      status: 'invoiced',
+      convertedInvoiceId: newInvoice.id,
+      updatedAt: serverTimestamp(),
+    });
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'invoice',
+      entityId: String(quote.id),
+      action: 'quote_converted_to_invoice',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: {
+        quoteNumber: quote.invoiceNumber,
+        convertedInvoiceId: newInvoice.id,
+        convertedInvoiceNumber: newInvoice.invoiceNumber,
+      },
+      outcome: `Converted quote ${quote.invoiceNumber} to invoice ${newInvoice.invoiceNumber}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, quotePath, () => batch.commit());
+    return { invoice: newInvoice };
+  },
+
+  convertPurchaseOrderToBill: async (
+    orgId: number,
+    poId: number,
+    options?: { approveAndPost?: boolean; issueDate?: string; dueDate?: string }
+  ) => {
+    const { dbUser, orgDocId, role } = await getOrgAccess(orgId, WRITE_ROLES);
+    const poPath = `organizations/${orgDocId}/invoices/${poId}`;
+    const poRef = doc(db, 'organizations', orgDocId, 'invoices', String(poId));
+    const poSnap = await wrapFs(OperationType.GET, poPath, () => getDoc(poRef));
+    if (!poSnap.exists()) throw new Error('Purchase order not found.');
+    const po = serializeSnap<any>(poSnap);
+
+    if (po.docKind !== 'purchase_order') {
+      throw new Error('Only purchase orders can be converted to a supplier bill.');
+    }
+    if (po.status === 'void') {
+      throw new Error('Voided purchase orders cannot be converted.');
+    }
+    if (po.status === 'invoiced' || po.convertedInvoiceId) {
+      throw new Error('This purchase order has already been converted to a bill.');
+    }
+
+    const contacts = po.contactId ? await fetchOrgSubcollection<any>(orgDocId, 'contacts') : [];
+    const matchedContact = contacts.find((c) => c.id === po.contactId);
+    const termsDays = Number(matchedContact?.paymentTermsDays ?? 14);
+    const issueDate = normalizeDateStr(options?.issueDate);
+    const dueDate = normalizeDateStr(options?.dueDate || addDaysToIsoDate(issueDate, termsDays));
+    const canApprove = Boolean(options?.approveAndPost && APPROVE_ROLES.includes(role));
+
+    const { invoice: newBill } = await firestoreDbApi.createInvoice(orgId, {
+      direction: 'purchase',
+      docKind: 'bill',
+      contactId: po.contactId ?? null,
+      contactName: po.contactName,
+      issueDate,
+      dueDate,
+      reference: po.reference || po.invoiceNumber,
+      taxMode: po.taxMode || 'exclusive',
+      sourceQuoteId: po.id,
+      approveAndPost: canApprove,
+      paidImmediately: false,
+      documentId: po.documentId ?? null,
+      notes: po.notes || `Converted from Purchase Order ${po.invoiceNumber}`,
+      lines: (po.linesJson || []).map((l: any) => ({
+        itemCode: l.itemCode,
+        description: l.description,
+        accountId: Number(l.accountId),
+        quantity: Number(l.quantity) || 1,
+        unitPrice: (Number(l.unitPriceCents) || 0) / 100,
+        discountPct: Number(l.discountPct || 0),
+        taxRate: Number(l.taxRate || 0),
+      })),
+    });
+
+    const batch = writeBatch(db);
+    batch.update(poRef, {
+      status: 'invoiced',
+      convertedInvoiceId: newBill.id,
+      updatedAt: serverTimestamp(),
+    });
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'invoice',
+      entityId: String(po.id),
+      action: 'po_converted_to_bill',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: {
+        poNumber: po.invoiceNumber,
+        convertedBillId: newBill.id,
+        convertedBillNumber: newBill.invoiceNumber,
+      },
+      outcome: `Converted PO ${po.invoiceNumber} to bill ${newBill.invoiceNumber}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, poPath, () => batch.commit());
+    return { invoice: newBill };
+  },
+
+  voidInvoice: async (orgId: number, invoiceId: number, reason = '') => {
+    const { dbUser, orgDocId, role } = await getOrgAccess(orgId, WRITE_ROLES);
+    const invPath = `organizations/${orgDocId}/invoices/${invoiceId}`;
+    const invRef = doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId));
+    const invSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    if (!invSnap.exists()) throw new Error('Document not found.');
+    const inv = serializeSnap<any>(invSnap);
+
+    if (inv.status === 'void') {
+      return { invoice: inv };
+    }
+    if (inv.docKind !== 'quotation' && inv.docKind !== 'purchase_order' && !APPROVE_ROLES.includes(role)) {
+      throw new Error('Approval role required to void invoices or bills.');
+    }
+    if (Number(inv.paidCents || 0) > 0) {
+      throw new Error('Cannot void a document that already has recorded payments.');
+    }
+
+    const batch = writeBatch(db);
+    let reversalJournalNumber = '';
+
+    if (inv.journalId) {
+      const jRef = doc(db, 'organizations', orgDocId, 'journals', String(inv.journalId));
+      const jSnap = await wrapFs(OperationType.GET, `organizations/${orgDocId}/journals/${inv.journalId}`, () =>
+        getDoc(jRef)
+      );
+      if (jSnap.exists()) {
+        const original = serializeSnap<any>(jSnap);
+        if (original.status === 'posted') {
+          const [accounts, periods, journals, origLineSnaps] = await Promise.all([
+            fetchOrgSubcollection<Account>(orgDocId, 'accounts'),
+            fetchOrgSubcollection<any>(orgDocId, 'periods'),
+            fetchOrgSubcollection<any>(orgDocId, 'journals'),
+            wrapFs(OperationType.LIST, `organizations/${orgDocId}/journalLines`, () =>
+              getDocs(
+                query(
+                  collection(db, 'organizations', orgDocId, 'journalLines'),
+                  where('journalId', '==', original.id)
+                )
+              )
+            ),
+          ]);
+          const origLines = origLineSnaps.docs.map((d) => serializeSnap<any>(d));
+          const { journal: reversal } = await prepareAndQueueJournal({
+            batch,
+            orgDocId,
+            organizationId: orgId,
+            entryDate: normalizeDateStr(),
+            description: `Void ${inv.invoiceNumber}: ${reason || original.description}`,
+            reference: inv.invoiceNumber,
+            entryType: 'reversing',
+            sourceModule: 'reversal',
+            sourceRecordId: original.id,
+            createdByUserId: dbUser.id,
+            approvedByUserId: dbUser.id,
+            lines: origLines.map((l) => ({
+              accountId: l.accountId,
+              description: `Void reversal: ${l.description}`,
+              debitCents: Number(l.creditCents),
+              creditCents: Number(l.debitCents),
+              taxAmountCents: -Number(l.taxAmountCents || 0),
+              taxCode: l.taxCode,
+              contactId: l.contactId,
+            })),
+            status: 'posted',
+            accounts,
+            periods,
+            existingJournalCount: journals.length,
+          });
+          reversalJournalNumber = reversal.journalNumber;
+          batch.update(jRef, {
+            status: 'reversed',
+            reversedJournalId: reversal.id,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    }
+
+    batch.update(invRef, {
+      status: 'void',
+      updatedAt: serverTimestamp(),
+    });
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'invoice',
+      entityId: String(invoiceId),
+      action: `${inv.direction}_${inv.docKind}_voided`,
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: { status: inv.status, journalId: inv.journalId },
+      afterJson: { status: 'void', reversalJournalNumber, reason },
+      outcome: reversalJournalNumber
+        ? `Voided ${inv.invoiceNumber} and reversed ${reversalJournalNumber}`
+        : `Voided ${inv.invoiceNumber}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, invPath, () => batch.commit());
+    const updSnap = await wrapFs(OperationType.GET, invPath, () => getDoc(invRef));
+    return { invoice: serializeSnap(updSnap) };
   },
 
   payInvoice: async (
@@ -2107,7 +2754,7 @@ export const firestoreDbApi = {
           contactId,
         });
         for (const l of lines) {
-          const net = Math.trunc((Number(l.lineTotalCents) || 0) - (Number(l.taxCents) || 0));
+          const net = Math.trunc(Number(l.netCents ?? (Number(l.lineTotalCents) || 0) - (Number(l.taxCents) || 0)));
           if (net > 0) {
             journalLinesToPost.push({
               accountId: Number(l.accountId),
@@ -2132,7 +2779,7 @@ export const firestoreDbApi = {
       } else {
         if (!apAcc) throw new Error('Accounts Payable (2000) account missing.');
         for (const l of lines) {
-          const net = Math.trunc((Number(l.lineTotalCents) || 0) - (Number(l.taxCents) || 0));
+          const net = Math.trunc(Number(l.netCents ?? (Number(l.lineTotalCents) || 0) - (Number(l.taxCents) || 0)));
           if (net > 0) {
             journalLinesToPost.push({
               accountId: Number(l.accountId),
@@ -2417,6 +3064,120 @@ export const firestoreDbApi = {
     const updSnap = await wrapFs(OperationType.GET, txPath, () =>
       getDoc(doc(db, 'organizations', orgDocId, 'bankTransactions', String(bankTx.id)))
     );
+    return { transaction: serializeSnap(updSnap) };
+  },
+
+  matchBankTransactionToInvoice: async (orgId: number, txId: number, invoiceId: number) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const txPath = `organizations/${orgDocId}/bankTransactions/${txId}`;
+    const txRef = doc(db, 'organizations', orgDocId, 'bankTransactions', String(txId));
+    const invRef = doc(db, 'organizations', orgDocId, 'invoices', String(invoiceId));
+
+    const [txSnap, invSnap] = await Promise.all([
+      wrapFs(OperationType.GET, txPath, () => getDoc(txRef)),
+      wrapFs(OperationType.GET, `organizations/${orgDocId}/invoices/${invoiceId}`, () => getDoc(invRef)),
+    ]);
+    if (!txSnap.exists()) throw new Error('Bank transaction not found.');
+    if (!invSnap.exists()) throw new Error('Target invoice or bill not found.');
+
+    const bankTx = serializeSnap<any>(txSnap);
+    const inv = serializeSnap<any>(invSnap);
+
+    if (bankTx.status === 'reconciled') {
+      throw new Error('This bank statement line is already reconciled.');
+    }
+
+    const bankAccSnap = await wrapFs(
+      OperationType.GET,
+      `organizations/${orgDocId}/bankAccounts/${bankTx.bankAccountId}`,
+      () => getDoc(doc(db, 'organizations', orgDocId, 'bankAccounts', String(bankTx.bankAccountId)))
+    );
+    if (!bankAccSnap.exists()) throw new Error('Bank account not found.');
+    const bankAcc = serializeSnap<any>(bankAccSnap);
+
+    const absCents = Math.abs(Math.trunc(Number(bankTx.amountCents || 0)));
+    const remaining = Math.max(0, Math.trunc(Number(inv.totalCents || 0) - Number(inv.paidCents || 0)));
+    if (absCents <= 0) throw new Error('Bank line amount must be non-zero.');
+    if (absCents > remaining) {
+      throw new Error(`Statement amount (${(absCents / 100).toFixed(2)}) exceeds open balance (${(remaining / 100).toFixed(2)}).`);
+    }
+    if (inv.direction === 'sales' && Number(bankTx.amountCents) < 0) {
+      throw new Error('Customer invoices can only match positive bank deposits.');
+    }
+    if (inv.direction === 'purchase' && Number(bankTx.amountCents) > 0) {
+      throw new Error('Supplier bills can only match outgoing bank withdrawals.');
+    }
+
+    const [accounts, periods, existingJournals] = await Promise.all([
+      fetchOrgSubcollection<Account>(orgDocId, 'accounts'),
+      fetchOrgSubcollection<any>(orgDocId, 'periods'),
+      fetchOrgSubcollection<any>(orgDocId, 'journals'),
+    ]);
+
+    const byCode = new Map(accounts.map((a) => [a.code, a]));
+    const cashId = bankAcc.accountId || byCode.get('1010')?.id || byCode.get('1000')?.id;
+    const arId = byCode.get('1100')?.id;
+    const apId = byCode.get('2000')?.id;
+    if (!cashId || !arId || !apId) throw new Error('Required Cash/AR/AP accounts missing.');
+
+    const offsetAccId = inv.direction === 'sales' ? arId : apId;
+    const lines =
+      inv.direction === 'sales'
+        ? [
+            { accountId: cashId, description: `Bank match ${inv.invoiceNumber}`, debitCents: absCents, creditCents: 0 },
+            { accountId: arId, description: `Settle AR ${inv.invoiceNumber}`, debitCents: 0, creditCents: absCents },
+          ]
+        : [
+            { accountId: apId, description: `Settle AP ${inv.invoiceNumber}`, debitCents: absCents, creditCents: 0 },
+            { accountId: cashId, description: `Bank match ${inv.invoiceNumber}`, debitCents: 0, creditCents: absCents },
+          ];
+
+    const batch = writeBatch(db);
+    const { journal } = await prepareAndQueueJournal({
+      batch,
+      orgDocId,
+      organizationId: orgId,
+      entryDate: bankTx.txDate,
+      description: `Bank Match (${inv.direction === 'sales' ? 'Receipt' : 'Payment'}): ${inv.invoiceNumber} — ${inv.contactName}`,
+      reference: bankTx.reference || inv.invoiceNumber,
+      entryType: 'payment',
+      sourceModule: 'banking',
+      sourceRecordId: bankTx.id,
+      createdByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      lines,
+      status: 'posted',
+      accounts,
+      periods,
+      existingJournalCount: existingJournals.length,
+    });
+
+    const newPaid = Math.trunc(Number(inv.paidCents || 0) + absCents);
+    const newInvStatus = newPaid >= Number(inv.totalCents) ? 'paid' : 'partially_paid';
+
+    batch.update(invRef, {
+      paidCents: newPaid,
+      status: newInvStatus,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(txRef, {
+      status: 'reconciled',
+      matchedJournalId: journal.id,
+      suggestedAccountId: Math.trunc(offsetAccId),
+    });
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'bank_transaction',
+      entityId: String(bankTx.id),
+      action: 'bank_matched_invoice',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      afterJson: { invoiceId: inv.id, invoiceNumber: inv.invoiceNumber, amountCents: absCents, journalId: journal.id },
+      outcome: `Matched bank line to ${inv.invoiceNumber} via ${journal.journalNumber}`,
+    });
+
+    await wrapFs(OperationType.UPDATE, txPath, () => batch.commit());
+    const updSnap = await wrapFs(OperationType.GET, txPath, () => getDoc(txRef));
     return { transaction: serializeSnap(updSnap) };
   },
 

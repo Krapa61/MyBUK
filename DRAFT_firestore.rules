@@ -12,8 +12,28 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerifiedFederatedMicrosoft() {
+      return isSignedIn()
+        && ('firebase' in request.auth.token)
+        && request.auth.token.firebase is map
+        && (
+          (('sign_in_provider' in request.auth.token.firebase) && request.auth.token.firebase.sign_in_provider == 'microsoft.com')
+          || (('identities' in request.auth.token.firebase) && request.auth.token.firebase.identities is map && ('microsoft.com' in request.auth.token.firebase.identities))
+        );
+    }
+
     function isEmailVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        ('email_verified' in request.auth.token && request.auth.token.email_verified == true)
+        || isVerifiedFederatedMicrosoft()
+      );
+    }
+
+    function hasVerifiedEmailClaim() {
+      return isEmailVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 3;
     }
 
     function isOwner(userId) {
@@ -91,7 +111,8 @@ service cloud.firestore {
     }
 
     function hasValidInviteForOrg(inviteId, orgDocId, expectedRole) {
-      return isValidId(inviteId)
+      return hasVerifiedEmailClaim()
+        && isValidId(inviteId)
         && exists(invitePath(inviteId))
         && get(invitePath(inviteId)).data.email == request.auth.token.email.lower()
         && get(invitePath(inviteId)).data.orgDocId == orgDocId
@@ -303,26 +324,31 @@ service cloud.firestore {
 
     function isValidInvoice(data) {
       return data.keys().hasAll(['id', 'organizationId', 'direction', 'docKind', 'invoiceNumber', 'contactName', 'issueDate', 'dueDate', 'status', 'subtotalCents', 'taxCents', 'totalCents', 'paidCents', 'currency', 'linesJson', 'createdByUserId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'organizationId', 'direction', 'docKind', 'invoiceNumber', 'contactId', 'contactName', 'issueDate', 'dueDate', 'status', 'subtotalCents', 'taxCents', 'totalCents', 'paidCents', 'currency', 'linesJson', 'notes', 'journalId', 'documentId', 'createdByUserId', 'approvedByUserId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'direction', 'docKind', 'invoiceNumber', 'reference', 'taxMode', 'contactId', 'contactName', 'issueDate', 'dueDate', 'status', 'subtotalCents', 'taxCents', 'totalCents', 'paidCents', 'currency', 'linesJson', 'notes', 'journalId', 'documentId', 'sourceQuoteId', 'convertedInvoiceId', 'createdByUserId', 'approvedByUserId', 'createdAt', 'updatedAt'])
         && data.id is int && data.id > 0
         && data.organizationId is int && data.organizationId > 0
         && data.direction in ['sales', 'purchase']
         && data.docKind is string && data.docKind.size() > 0 && data.docKind.size() <= 40
         && data.invoiceNumber is string && data.invoiceNumber.size() > 0 && data.invoiceNumber.size() <= 64
+        && isOptString(data, 'reference', 120)
+        && (!('taxMode' in data) || data.taxMode == null || data.taxMode in ['exclusive', 'inclusive', 'no_tax'])
         && isOptInt(data, 'contactId')
         && data.contactName is string && data.contactName.size() > 0 && data.contactName.size() <= 200
         && data.issueDate is string && data.issueDate.size() == 10
         && data.dueDate is string && data.dueDate.size() == 10
-        && data.status in ['draft', 'approved', 'sent', 'partially_paid', 'paid', 'overdue', 'void']
+        && data.status in ['draft', 'approved', 'sent', 'accepted', 'declined', 'invoiced', 'partially_paid', 'paid', 'overdue', 'void']
         && data.subtotalCents is int && data.subtotalCents >= 0
         && data.taxCents is int && data.taxCents >= 0
         && data.totalCents is int && data.totalCents >= 0
+        && data.totalCents == data.subtotalCents + data.taxCents
         && data.paidCents is int && data.paidCents >= 0 && data.paidCents <= data.totalCents
         && data.currency is string && data.currency.size() == 3
         && data.linesJson is list && data.linesJson.size() > 0 && data.linesJson.size() <= 200
         && isOptString(data, 'notes', 2000)
         && isOptInt(data, 'journalId')
         && isOptInt(data, 'documentId')
+        && isOptInt(data, 'sourceQuoteId')
+        && isOptInt(data, 'convertedInvoiceId')
         && data.createdByUserId is int && data.createdByUserId > 0
         && isOptInt(data, 'approvedByUserId')
         && data.createdAt is timestamp
@@ -669,8 +695,8 @@ service cloud.firestore {
     match /pendingInvites/{inviteId} {
       allow get: if isEmailVerified()
         && isValidId(inviteId)
-        && (resource.data.email == request.auth.token.email.lower() || isOrgAdmin(resource.data.orgDocId));
-      allow list: if isEmailVerified() && resource.data.email == request.auth.token.email.lower();
+        && ((hasVerifiedEmailClaim() && resource.data.email == request.auth.token.email.lower()) || isOrgAdmin(resource.data.orgDocId));
+      allow list: if hasVerifiedEmailClaim() && resource.data.email == request.auth.token.email.lower();
       allow create: if isEmailVerified()
         && isValidId(inviteId)
         && isValidPendingInvite(request.resource.data)
@@ -679,7 +705,7 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isEmailVerified()
         && isValidId(inviteId)
-        && (resource.data.email == request.auth.token.email.lower() || isOrgAdmin(resource.data.orgDocId));
+        && ((hasVerifiedEmailClaim() && resource.data.email == request.auth.token.email.lower()) || isOrgAdmin(resource.data.orgDocId));
     }
 
     // ---- Organizations & Tenant-Scoped Subcollections ----
@@ -722,6 +748,7 @@ service cloud.firestore {
               && isOrgBootstrapOwner(orgDocId))
             || isOrgAdmin(orgDocId)
             || (isOwner(memberKey)
+              && hasVerifiedEmailClaim()
               && request.resource.data.uid == request.auth.uid
               && request.resource.data.status == 'active'
               && request.resource.data.email.lower() == request.auth.token.email.lower()
@@ -736,7 +763,7 @@ service cloud.firestore {
           && request.resource.data.createdAt == resource.data.createdAt;
         allow delete: if isValidId(memberKey) && (
           isOrgAdmin(orgDocId)
-          || (isEmailVerified()
+          || (hasVerifiedEmailClaim()
             && resource.data.email.lower() == request.auth.token.email.lower()
             && resource.data.status == 'invited')
         );
@@ -833,8 +860,11 @@ service cloud.firestore {
           && isValidContact(request.resource.data)
           && request.resource.data.id == resource.data.id
           && request.resource.data.organizationId == resource.data.organizationId
-          && request.resource.data.createdAt == resource.data.createdAt;
-        allow delete: if false;
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'contactType', 'name', 'email', 'phone', 'address', 'tinNumber', 'paymentTermsDays', 'notes'
+          ]);
+        allow delete: if isOrgWriter(orgDocId) && isValidId(contactId);
       }
 
       match /invoices/{invoiceId} {
@@ -846,26 +876,73 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time
           && (
             (request.resource.data.status == 'draft' && isOrgWriter(orgDocId))
+            || (request.resource.data.docKind in ['quotation', 'purchase_order'] && request.resource.data.status in ['draft', 'approved', 'sent'] && isOrgWriter(orgDocId))
             || isOrgApprover(orgDocId)
           );
         allow update: if isValidId(invoiceId)
           && isValidInvoice(request.resource.data)
+          && resource.data.status != 'void'
           && request.resource.data.id == resource.data.id
           && request.resource.data.organizationId == resource.data.organizationId
           && request.resource.data.direction == resource.data.direction
-          && request.resource.data.invoiceNumber == resource.data.invoiceNumber
-          && request.resource.data.totalCents == resource.data.totalCents
           && request.resource.data.createdByUserId == resource.data.createdByUserId
           && request.resource.data.createdAt == resource.data.createdAt
           && request.resource.data.updatedAt == request.time
           && (
             (isOrgWriter(orgDocId)
-              && request.resource.data.status == 'sent'
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+              && resource.data.status == 'draft'
+              && (!('journalId' in resource.data) || resource.data.journalId == null)
+              && resource.data.paidCents == 0
+              && request.resource.data.status == 'draft'
+              && request.resource.data.paidCents == 0
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'docKind', 'invoiceNumber', 'reference', 'taxMode', 'contactId', 'contactName',
+                'issueDate', 'dueDate', 'subtotalCents', 'taxCents', 'totalCents', 'linesJson',
+                'notes', 'documentId', 'updatedAt'
+              ]))
             || (isOrgApprover(orgDocId)
+              && resource.data.status == 'draft'
+              && request.resource.data.status == 'approved'
+              && request.resource.data.invoiceNumber == resource.data.invoiceNumber
+              && request.resource.data.totalCents == resource.data.totalCents
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'approvedByUserId', 'journalId', 'updatedAt'
+              ]))
+            || (isOrgWriter(orgDocId)
+              && resource.data.status in ['approved', 'sent', 'overdue']
+              && request.resource.data.status in ['sent', 'paid']
+              && request.resource.data.invoiceNumber == resource.data.invoiceNumber
+              && request.resource.data.totalCents == resource.data.totalCents
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+            || (isOrgWriter(orgDocId)
+              && resource.data.docKind in ['quotation', 'purchase_order']
+              && resource.data.status in ['draft', 'approved', 'sent', 'accepted', 'declined']
+              && request.resource.data.status in ['approved', 'sent', 'accepted', 'declined', 'invoiced']
+              && request.resource.data.invoiceNumber == resource.data.invoiceNumber
+              && request.resource.data.totalCents == resource.data.totalCents
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'convertedInvoiceId', 'updatedAt'
+              ]))
+            || (isOrgApprover(orgDocId)
+              && resource.data.docKind != 'quotation'
+              && resource.data.docKind != 'purchase_order'
+              && resource.data.status in ['approved', 'sent', 'partially_paid', 'overdue']
+              && request.resource.data.status in ['partially_paid', 'paid']
+              && request.resource.data.invoiceNumber == resource.data.invoiceNumber
+              && request.resource.data.totalCents == resource.data.totalCents
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidCents', 'status', 'updatedAt']))
+            || ((isOrgApprover(orgDocId) || (isOrgWriter(orgDocId) && resource.data.docKind in ['quotation', 'purchase_order']))
+              && resource.data.paidCents == 0
+              && request.resource.data.status == 'void'
+              && request.resource.data.invoiceNumber == resource.data.invoiceNumber
+              && request.resource.data.totalCents == resource.data.totalCents
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
           );
-        allow delete: if false;
+        allow delete: if isOrgWriter(orgDocId)
+          && isValidId(invoiceId)
+          && resource.data.status == 'draft'
+          && (!('journalId' in resource.data) || resource.data.journalId == null)
+          && resource.data.paidCents == 0;
       }
 
       match /bankAccounts/{bankAccountId} {

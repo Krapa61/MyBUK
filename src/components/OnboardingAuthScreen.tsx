@@ -1,22 +1,32 @@
 import React, { useState } from 'react';
 import { ShieldCheck, BookOpenCheck, FolderSync, BrainCircuit, Check } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { MicrosoftSignInButton } from './MicrosoftSignInButton';
 import { ClaudiaRingMark } from './Formatters';
 import { mybukApi, type Organization, type SubscriptionPlan } from '../services/mybukApi';
 import { getIndustryIds, getIndustryProfiles, type IndustryId } from '../lib/industryProfiles';
-import type { WorkspaceProvider } from '../lib/firebase';
+import {
+  getPendingAccountLink,
+  getWorkspaceDriveLabel,
+  type WorkspaceProvider,
+} from '../lib/firebase';
 import { IndustrySelectorList } from './IndustrySelectorList';
+import firebaseConfig from '../../firebase-applet-config.json';
 
 export function SignInScreen({
   onSignIn,
   busyProvider,
   error,
 }: {
-  onSignIn: (provider: WorkspaceProvider) => void;
+  onSignIn: (
+    provider: WorkspaceProvider,
+    options?: { basicProfileOnly?: boolean; linkPending?: boolean }
+  ) => void;
   busyProvider?: WorkspaceProvider | null;
   error: string;
 }) {
   const busy = Boolean(busyProvider);
+  const pendingLink = getPendingAccountLink();
   return (
     <div className="min-h-screen bg-[#22252a] text-gray-100 flex flex-col justify-between">
       <header className="border-b border-gray-800 bg-[#2b2f36]">
@@ -43,7 +53,7 @@ export function SignInScreen({
             Run operations, compliance, files, and full financials from one command center.
           </h1>
           <p className="text-gray-300 text-base leading-relaxed max-w-2xl">
-            Manage daily tasks, operational alerts, PNG compliance deadlines, payroll, inventory, invoicing, and double-entry accounting, with a File Manager connected to your Google Drive.
+            Manage daily tasks, operational alerts, PNG compliance deadlines, payroll, inventory, invoicing, and double-entry accounting, with a File Manager connected to your Google Drive or Microsoft OneDrive.
           </p>
 
           <div className="grid sm:grid-cols-2 gap-4 pt-2">
@@ -62,7 +72,7 @@ export function SignInScreen({
                 Auto-Mapped File Manager
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Access your MyBUK folders in Google Drive directly from File Manager.
+                Automatically maps your MyBUK folders in Google Drive or OneDrive directly inside File Manager on sign-in.
               </p>
             </div>
             <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
@@ -91,27 +101,89 @@ export function SignInScreen({
             <div className="space-y-1">
               <h2 className="font-display text-xl font-semibold text-white">Sign in to MyBUK</h2>
               <p className="text-sm text-gray-400">
-                Sign in with Google to access your businesses, map Google Drive for file management, and enable Jasper to reply to incoming emails.
+                Sign in with Google or Microsoft Outlook to access your businesses, automatically map your Drive for File Manager, and connect your inbox for Jasper.
               </p>
             </div>
 
             {error && (
-              <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-3">
-                {error}
+              <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-3 space-y-2">
+                <div>{error}</div>
+                {error.includes('Microsoft provider') && (
+                  <div className="border-t border-red-800/60 pt-2 text-[11px] text-red-100/90 space-y-1">
+                    <div>
+                      1. Open{' '}
+                      <a
+                        href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline font-semibold text-[#f5a623]"
+                      >
+                        Firebase Console → Authentication → Sign-in method
+                      </a>
+                      {' '}and click <strong>Add new provider → Microsoft</strong>.
+                    </div>
+                    <div>
+                      2. Paste your Microsoft Entra App ID &amp; Secret, and add this Redirect URI in Azure:
+                      <div className="mt-1 rounded bg-[#1c1f24] px-2 py-1 font-ledger text-[11px] text-gray-200 break-all select-all">
+                        https://{firebaseConfig.authDomain}/__/auth/handler
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {(error.includes('auth/user-cancelled') || error.includes('Microsoft permission')) && (
+                  <div className="border-t border-red-800/60 pt-2 text-[11px] text-red-100/90 space-y-2">
+                    <div>
+                      In Azure Entra → <strong>App registrations</strong>, verify <strong>Microsoft Graph (Delegated)</strong> permissions include{' '}
+                      <span className="font-semibold text-white">User.Read, Files.ReadWrite, Mail.Read, Mail.Send</span> (and grant consent if using a work/school tenant).
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onSignIn('microsoft', { basicProfileOnly: true })}
+                      className="w-full px-3 py-1.5 rounded-lg border border-red-700/70 bg-[#1c1f24] hover:border-[#f5a623] text-gray-100 font-semibold text-xs transition disabled:opacity-50"
+                    >
+                      Sign in with Microsoft (Account only — skip OneDrive &amp; Outlook)
+                    </button>
+                  </div>
+                )}
+                {pendingLink && (
+                  <div className="border-t border-red-800/60 pt-2 space-y-1.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onSignIn(pendingLink.existingProvider, { linkPending: true })}
+                      className="w-full px-3 py-2 rounded-lg bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 font-bold text-xs transition disabled:opacity-50"
+                    >
+                      {pendingLink.existingProvider === 'google'
+                        ? `Sign in with Google${pendingLink.email ? ` (${pendingLink.email})` : ''} & Link Microsoft`
+                        : `Sign in with Microsoft${pendingLink.email ? ` (${pendingLink.email})` : ''} & Link Google`}
+                    </button>
+                    <div className="text-[11px] text-red-100/80">
+                      Only links providers with the exact same email
+                      {pendingLink.email ? ` (${pendingLink.email})` : ''}. To use a different email, click one of the standard sign-in buttons below.
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            <div className="pt-1 space-y-2.5">
+            <div className="pt-1 space-y-3">
               <GoogleSignInButton
                 onClick={() => onSignIn('google')}
                 disabled={busy}
                 label={busyProvider === 'google' ? 'Signing in with Google...' : 'Continue with Google (Gmail)'}
                 className="!w-full"
               />
+              <MicrosoftSignInButton
+                onClick={() => onSignIn('microsoft')}
+                disabled={busy}
+                label={busyProvider === 'microsoft' ? 'Signing in with Microsoft...' : 'Continue with Microsoft (Outlook)'}
+                className="!w-full"
+              />
             </div>
 
             <div className="border-t border-gray-700 pt-4 text-xs text-gray-400 space-y-1">
-              <div>Your Google Drive workspace and Gmail inbox are mapped on sign-in for File Manager and Jasper inbox replies (excluding subscriptions and generic alerts).</div>
+              <div>Your cloud Drive (Google Drive or OneDrive) and inbox (Gmail or Outlook) are automatically mapped on sign-in for File Manager and Jasper inbox replies.</div>
             </div>
           </div>
         </div>
@@ -347,7 +419,7 @@ export function BusinessOnboardingForm({
                 </div>
                 {profile.driveFolders.length > 0 && (
                   <div>
-                    <h5 className="font-semibold text-gray-300 mb-1.5">Google Drive folders</h5>
+                    <h5 className="font-semibold text-gray-300 mb-1.5">{getWorkspaceDriveLabel()} folders</h5>
                     <p className="text-gray-400">{profile.driveFolders.join(' · ')}</p>
                   </div>
                 )}

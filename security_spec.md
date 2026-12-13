@@ -17,7 +17,7 @@
 | `/organizations/{orgDocId}/accounts/{accountId}` | Approvers | member | approver or bootstrap | approver | deny |
 | `/organizations/{orgDocId}/journals/{journalId}` | Writers (`owner`, `admin`, `accountant`, `bookkeeper`, `finance_officer`) & Approvers | member | writer (`draft`) or approver (`posted`); enforces `totalDebitCents == totalCreditCents > 0` | approver (`draft->posted` or `posted->reversed`); terminal lock on `reversed` | deny |
 | `/organizations/{orgDocId}/journalLines/{lineId}` | Writers / Approvers | member | writer (strict non-negative single-sided debit or credit) | deny (immutable) | deny |
-| `/organizations/{orgDocId}/contacts/{contactId}` | Writers | member | writer | writer | deny |
+| `/organizations/{orgDocId}/contacts/{contactId}` | Writers | member | writer | writer | writer |
 | `/organizations/{orgDocId}/invoices/{invoiceId}` | Writers / Approvers | member | writer (`draft`) or approver | writer (`mark-sent`) or approver (`pay`) | deny |
 | `/organizations/{orgDocId}/bankAccounts/{bankAccountId}` | Approvers | member | approver | approver | deny |
 | `/organizations/{orgDocId}/bankTransactions/{txId}` | Writers / Approvers | member | writer | approver | deny |

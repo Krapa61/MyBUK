@@ -221,8 +221,8 @@ ${input.snippet || ""}`.trim();
 
 // src/server/geminiService.ts
 var PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || "gemini-4-hydrogen";
-var RESILIENT_TEXT_FALLBACKS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
-var FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-3.1-flash-lite";
+var FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-3.5-flash-lite";
+var RESILIENT_TEXT_FALLBACKS = ["gemini-3.5-flash-lite"];
 var GeminiServiceError = class extends Error {
   constructor(statusCode, message) {
     super(message);
@@ -339,6 +339,16 @@ function getAiClients() {
   throw new GeminiServiceError(503, "Google Cloud project is not configured for Vertex AI.");
 }
 function parseGeminiError(err) {
+  if (err instanceof GeminiServiceError) {
+    const isTimeout = err.message.toLowerCase().includes("timed out");
+    return {
+      statusCode: err.statusCode,
+      isTransient: err.statusCode >= 500 || err.statusCode === 429,
+      isTimeout,
+      userMessage: err.message,
+      diagnosticMessage: err.message
+    };
+  }
   const anyErr = err;
   const rawMessage = typeof anyErr?.message === "string" ? anyErr.message : String(err || "");
   let parsedCode = typeof anyErr?.status === "number" ? anyErr.status : typeof anyErr?.statusCode === "number" ? anyErr.statusCode : typeof anyErr?.code === "number" ? anyErr.code : void 0;
@@ -362,48 +372,71 @@ function parseGeminiError(err) {
     return {
       statusCode: 503,
       isTransient: false,
-      userMessage: "Vertex AI authentication is not configured. In Google AI Studio, add GEMINI_API_KEY under Settings > Secrets and leave GEMINI_PROVIDER unset (or set it to gemini-api); for Vertex AI, attach a Google Cloud service account with Vertex AI access or run gcloud auth application-default login locally."
+      isTimeout: false,
+      userMessage: "Vertex AI authentication is not configured. In Google AI Studio, add GEMINI_API_KEY under Settings > Secrets and leave GEMINI_PROVIDER unset (or set it to gemini-api); for Vertex AI, attach a Google Cloud service account with Vertex AI access or run gcloud auth application-default login locally.",
+      diagnosticMessage: innerMessage
     };
   }
   if (parsedCode === 503 || parsedStatus === "UNAVAILABLE" || normalized.includes("high demand") || normalized.includes("unavailable") || normalized.includes("overloaded")) {
     return {
       statusCode: 503,
       isTransient: true,
-      userMessage: "The AI service is experiencing temporary high demand. Please wait a few seconds and try again."
+      isTimeout: false,
+      userMessage: "The AI service is experiencing temporary high demand. Please wait a few seconds and try again.",
+      diagnosticMessage: innerMessage
     };
   }
   if (parsedCode === 502 || parsedCode === 504 || normalized.includes("timed out") || normalized.includes("econnreset") || normalized.includes("etimedout") || normalized.includes("fetch failed")) {
     return {
       statusCode: 503,
       isTransient: true,
-      userMessage: "Connection to the AI service was interrupted. Please try again in a moment."
+      isTimeout: normalized.includes("timed out") || normalized.includes("etimedout"),
+      userMessage: "Connection to the AI service was interrupted. Please try again in a moment.",
+      diagnosticMessage: innerMessage
     };
   }
   if (parsedCode === 429 || parsedStatus === "RESOURCE_EXHAUSTED") {
     return {
       statusCode: 429,
       isTransient: true,
-      userMessage: "Google AI request quota was reached for this project. Check Vertex AI quota and billing in Google Cloud, then try again."
+      isTimeout: false,
+      userMessage: "Google AI request rate limit or quota was reached. Please wait a moment and try again, or check your API key quota in Settings > Secrets.",
+      diagnosticMessage: innerMessage
+    };
+  }
+  if (parsedCode === 403 && (normalized.includes("billing") || normalized.includes("payment"))) {
+    return {
+      statusCode: 403,
+      isTransient: false,
+      isTimeout: false,
+      userMessage: "Your Google AI API key has a billing or account verification issue. Please check Settings > Secrets and your Google AI billing status.",
+      diagnosticMessage: innerMessage
     };
   }
   if (parsedCode === 403 || parsedStatus === "PERMISSION_DENIED" || normalized.includes("api_key_invalid") || normalized.includes("api key not valid")) {
     return {
       statusCode: parsedCode === 403 ? 403 : 400,
       isTransient: false,
-      userMessage: "Google AI could not authorize this request. Check Vertex AI access for the server identity, or verify the API key if using Gemini API mode."
+      isTimeout: false,
+      userMessage: "Google AI could not authorize this request. Please check your Gemini API key in Settings > Secrets.",
+      diagnosticMessage: innerMessage
     };
   }
   if (parsedCode === 404 || parsedStatus === "NOT_FOUND") {
     return {
       statusCode: 404,
       isTransient: true,
-      userMessage: "The requested AI model is currently unavailable."
+      isTimeout: false,
+      userMessage: "The requested AI model is currently unavailable.",
+      diagnosticMessage: innerMessage
     };
   }
   return {
     statusCode: parsedCode && parsedCode >= 400 && parsedCode < 600 ? parsedCode : 500,
     isTransient: parsedCode !== void 0 && parsedCode >= 500,
-    userMessage: innerMessage || "AI service request failed. Please try again."
+    isTimeout: false,
+    userMessage: innerMessage || "AI service request failed. Please try again.",
+    diagnosticMessage: innerMessage
   };
 }
 function sleep(ms) {
@@ -411,13 +444,34 @@ function sleep(ms) {
 }
 function getThinkingConfigForModel(model) {
   const normalized = model.trim().toLowerCase();
-  if (normalized.includes("3.1-flash-lite")) {
+  if (normalized.includes("flash-lite")) {
     return { thinkingLevel: ThinkingLevel.MINIMAL };
   }
   if (normalized.startsWith("gemini-4") || normalized.startsWith("gemini-3")) {
     return { thinkingLevel: ThinkingLevel.LOW };
   }
   return void 0;
+}
+function buildRetrySchedule(options) {
+  const primary = (options?.primaryModel || PRIMARY_TEXT_MODEL).trim();
+  const rawFallbacks = [
+    ...RESILIENT_TEXT_FALLBACKS,
+    (options?.fallbackModel || FALLBACK_TEXT_MODEL).trim()
+  ].filter((m) => Boolean(m) && m !== primary);
+  const secondary = rawFallbacks[0] || "";
+  if (options?.fastFailover) {
+    const models = secondary ? [primary, secondary] : [primary, primary];
+    return models.map((model, idx) => ({
+      model,
+      waitAfterMs: idx < models.length - 1 ? 800 : 0
+    }));
+  }
+  const sequence = secondary ? [primary, primary, secondary, secondary] : [primary, primary, primary];
+  const waits = [900, 1800, 3e3];
+  return sequence.map((model, idx) => ({
+    model,
+    waitAfterMs: idx < sequence.length - 1 ? waits[idx] ?? 2e3 : 0
+  }));
 }
 function withTimeout(promise, timeoutMs, label) {
   return new Promise((resolve, reject) => {
@@ -437,18 +491,12 @@ function withTimeout(promise, timeoutMs, label) {
   });
 }
 async function generateContentWithClient(ai, buildParams, options) {
-  const orderedModels = Array.from(
-    /* @__PURE__ */ new Set([PRIMARY_TEXT_MODEL, ...RESILIENT_TEXT_FALLBACKS, FALLBACK_TEXT_MODEL])
-  );
-  const modelsToTry = options?.fastFailover ? orderedModels.slice(0, 3) : orderedModels;
-  const schedule = modelsToTry.map((model, idx) => ({
-    model,
-    waitAfterMs: idx < modelsToTry.length - 1 ? 150 : 0
-  }));
-  const attemptTimeoutMs = options?.attemptTimeoutMs ?? 25e3;
+  const schedule = buildRetrySchedule({ fastFailover: options?.fastFailover });
+  const attemptTimeoutMs = options?.attemptTimeoutMs ?? 3e4;
   let lastParsed = {
     statusCode: 503,
     isTransient: true,
+    isTimeout: false,
     userMessage: "Jasper is temporarily unavailable. Please try again shortly."
   };
   for (let idx = 0; idx < schedule.length; idx++) {
@@ -468,10 +516,16 @@ async function generateContentWithClient(ai, buildParams, options) {
         throw new GeminiServiceError(parsed.statusCode, parsed.userMessage);
       }
       console.warn(
-        `Gemini "${step.model}" transient failure (step ${idx + 1}/${schedule.length}, status ${parsed.statusCode})`
+        `Gemini "${step.model}" transient failure (step ${idx + 1}/${schedule.length}, status ${parsed.statusCode}): ${parsed.diagnosticMessage || parsed.userMessage}`
       );
+      if (parsed.isTimeout) {
+        while (idx + 1 < schedule.length && schedule[idx + 1].model === step.model) {
+          idx++;
+        }
+        continue;
+      }
       if (step.waitAfterMs > 0) {
-        const jitter = Math.floor(Math.random() * 250);
+        const jitter = Math.floor(Math.random() * 350);
         await sleep(step.waitAfterMs + jitter);
       }
     }
@@ -584,7 +638,7 @@ ${textPreview}` : ""}`;
         }
       }
     }),
-    { fastFailover: true, attemptTimeoutMs: 25e3 }
+    { attemptTimeoutMs: 28e3 }
   );
   return parseJsonResponse(response.text);
 }
@@ -670,7 +724,7 @@ async function runAiAccountantChat(params) {
         mimeType: f.mimeType,
         modifiedTime: f.modifiedTime,
         webViewLink: f.webViewLink,
-        ...f.textExcerpt ? { textExcerpt: f.textExcerpt } : {}
+        ...f.textExcerpt ? { textExcerpt: String(f.textExcerpt).slice(0, 6e3) } : {}
       }))
     } : { folderUrl: "", fileCount: 0, files: [], note: "Google Drive MyBUK AI folder not read in this session yet." },
     inboxEmails: (() => {
@@ -693,7 +747,7 @@ async function runAiAccountantChat(params) {
         subject: m.subject || "",
         receivedAt: m.receivedAt || "",
         isUnread: Boolean(m.isUnread),
-        bodyText: m.bodyText || m.snippet || ""
+        bodyText: String(m.bodyText || m.snippet || "").slice(0, 2500)
       }));
     })()
   };
@@ -870,7 +924,7 @@ ${params.question}`;
         }
       }
     }
-  }), { fastFailover: true, attemptTimeoutMs: 25e3 });
+  }), { attemptTimeoutMs: 32e3 });
   const parsed = parseJsonResponse(response.text);
   const eligibleInbox = contextSnapshot.inboxEmails || [];
   if (parsed?.hasDraftEmail && parsed?.draftEmail) {

@@ -30,10 +30,10 @@ import {
 import { getIndustryIds, getIndustryProfiles, type IndustryId } from '../lib/industryProfiles';
 import { getAnnualReportPeriod, getMonthlyReportPeriod } from '../lib/reportPeriods';
 import {
+  ensureWorkspaceAccessToken,
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
   getWorkspaceProvider,
-  signInWithWorkspaceProvider,
 } from '../lib/firebase';
 import {
   MYBUK_TOP_FOLDERS,
@@ -41,6 +41,7 @@ import {
   createDriveSubfolder,
   ensureInteractionFolder,
   ensureMyBukDriveHierarchy,
+  getCachedMappedDriveTree,
   getDriveFolderUrl,
   getTrackedDriveFolders,
   listDriveFolderChildren,
@@ -52,7 +53,7 @@ import {
   type DriveTreeNode,
 } from '../lib/workspaceClient';
 import { Modal } from './Modal';
-import { ConfirmActionModal, StatusTag, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
+import { ConfirmActionModal, StatusDotLabel, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
 import { BusinessOnboardingForm } from './OnboardingAuthScreen';
 import { IndustrySelectorList } from './IndustrySelectorList';
 
@@ -349,9 +350,9 @@ export function FinancialReportsView({
               <div className="font-display text-base font-bold text-white">{org.name} — Balance Sheet</div>
               <div className="text-xs text-gray-400">As at {endDate} · Currency {org.currency}</div>
             </div>
-            <StatusTag tone={bs.balanced ? 'emerald' : 'rose'}>
+            <StatusDotLabel tone={bs.balanced ? 'emerald' : 'rose'}>
               {bs.balanced ? 'Assets = Liabilities + Equity' : 'Imbalance Detected'}
-            </StatusTag>
+            </StatusDotLabel>
           </div>
           <table className="w-full text-xs">
             <tbody className="divide-y divide-gray-800">
@@ -590,7 +591,7 @@ export function BudgetsView({
       <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-gray-700 flex flex-wrap items-center justify-between gap-2">
           <div className="font-display text-sm font-semibold text-white">3-Month Cash Flow Forecast</div>
-          <StatusTag tone="amber">Forecast · Derived from Historical GL + Open AR/AP</StatusTag>
+          <StatusDotLabel tone="amber">Forecast · Derived from Historical GL + Open AR/AP</StatusDotLabel>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -704,6 +705,44 @@ export function DocumentsDriveView({
   const workspaceProvider = getWorkspaceProvider();
   const cloudLabel = getWorkspaceDriveLabel(workspaceProvider);
 
+  const applyMappedTree = (mapped: {
+    tree: DriveTreeNode;
+    nodesById: Record<string, DriveTreeNode>;
+    totalFolders: number;
+    totalFiles: number;
+  }, focusFolderId?: string) => {
+    setDriveTree(mapped.tree);
+    setNodesById(mapped.nodesById);
+    setDriveTotals({ folders: mapped.totalFolders, files: mapped.totalFiles });
+    setTrackedFolders(getTrackedDriveFolders());
+    setExpandedIds((prev) => ({ ...prev, [mapped.tree.id]: true }));
+
+    const targetId =
+      (focusFolderId && mapped.nodesById[focusFolderId]?.id) ||
+      (selectedFolder?.id && mapped.nodesById[selectedFolder.id]?.id) ||
+      mapped.tree.id;
+    const targetNode = mapped.nodesById[targetId] || mapped.tree;
+    setSelectedFolder({
+      id: targetNode.id,
+      name: targetNode.name,
+      path: targetNode.path,
+      webViewLink: targetNode.webViewLink,
+    });
+    setActiveChildren({
+      folders: targetNode.subfolders.map((sf) => ({
+        id: sf.id,
+        name: sf.name,
+        mimeType: 'application/vnd.google-apps.folder',
+        isFolder: true,
+        sizeBytes: 0,
+        modifiedTime: '',
+        webViewLink: sf.webViewLink,
+        parentId: targetNode.id,
+      })),
+      files: targetNode.files,
+    });
+  };
+
   const scanDriveMap = async (explicitToken?: string, focusFolderId?: string) => {
     const token = explicitToken || getWorkspaceAccessToken();
     if (!token) return;
@@ -716,36 +755,7 @@ export function DocumentsDriveView({
         existingAiFolderId: effectiveAiId || undefined,
         maxDepth: 2,
       });
-      setDriveTree(mapped.tree);
-      setNodesById(mapped.nodesById);
-      setDriveTotals({ folders: mapped.totalFolders, files: mapped.totalFiles });
-      setTrackedFolders(getTrackedDriveFolders());
-      setExpandedIds((prev) => ({ ...prev, [mapped.tree.id]: true }));
-
-      const targetId =
-        (focusFolderId && mapped.nodesById[focusFolderId]?.id) ||
-        (selectedFolder?.id && mapped.nodesById[selectedFolder.id]?.id) ||
-        mapped.tree.id;
-      const targetNode = mapped.nodesById[targetId] || mapped.tree;
-      setSelectedFolder({
-        id: targetNode.id,
-        name: targetNode.name,
-        path: targetNode.path,
-        webViewLink: targetNode.webViewLink,
-      });
-      setActiveChildren({
-        folders: targetNode.subfolders.map((sf) => ({
-          id: sf.id,
-          name: sf.name,
-          mimeType: 'application/vnd.google-apps.folder',
-          isFolder: true,
-          sizeBytes: 0,
-          modifiedTime: '',
-          webViewLink: sf.webViewLink,
-          parentId: targetNode.id,
-        })),
-        files: targetNode.files,
-      });
+      applyMappedTree(mapped, focusFolderId);
     } catch (err: any) {
       setError(err?.message || `Could not map ${cloudLabel} folders.`);
     } finally {
@@ -755,15 +765,21 @@ export function DocumentsDriveView({
 
   useEffect(() => {
     setTrackedFolders(getTrackedDriveFolders());
-    if (getWorkspaceAccessToken()) {
-      void scanDriveMap();
+    const liveToken = getWorkspaceAccessToken();
+    if (liveToken) {
+      const cached = getCachedMappedDriveTree(effectiveRootId, workspaceProvider);
+      if (cached) {
+        applyMappedTree(cached);
+        return;
+      }
+      void scanDriveMap(liveToken);
     } else {
       setDriveTree(null);
       setNodesById({});
       setSelectedFolder(null);
       setActiveChildren({ folders: [], files: [] });
     }
-  }, [org.id, driveConnected, effectiveRootId, effectiveAiId]);
+  }, [org.id, driveConnected, effectiveRootId, effectiveAiId, workspaceProvider]);
 
   const handleOpenFolder = async (folder: {
     id: string;
@@ -815,14 +831,10 @@ export function DocumentsDriveView({
     setError('');
     setNotice('');
     try {
-      let token = getWorkspaceAccessToken();
-      if (!token) {
-        const res = await signInWithWorkspaceProvider(workspaceProvider, true);
-        if (!res) return;
-        token = res.workspaceAccessToken;
-        onDriveConnected();
-      }
-      if (!token) throw new Error(`${cloudLabel} session authorization was not granted.`);
+      const token =
+        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
+      if (!token) throw new Error(`${cloudLabel} access was not granted.`);
+      onDriveConnected();
       const hierarchy = await ensureMyBukDriveHierarchy(
         token,
         effectiveRootId || undefined,
@@ -835,7 +847,7 @@ export function DocumentsDriveView({
       });
       onOrgUpdated({ ...org, ...updated.organization });
       await scanDriveMap(token, selectedFolder?.id || hierarchy.rootFolderId);
-      setNotice(`Verified and mapped your ${cloudLabel} MyBUK directory tree.`);
+      setNotice(`Mapped your ${cloudLabel} MyBUK directory tree.`);
     } catch (err: any) {
       setError(err?.message || `Failed to map ${cloudLabel} folders.`);
     } finally {
@@ -909,11 +921,9 @@ export function DocumentsDriveView({
     setError('');
     setNotice('');
     try {
-      let token = getWorkspaceAccessToken();
-      if (!token) {
-        const authRes = await signInWithWorkspaceProvider(workspaceProvider, true);
-        if (!authRes) return;
-        token = authRes.workspaceAccessToken;
+      const token =
+        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
+      if (token) {
         onDriveConnected();
       }
 
@@ -1135,22 +1145,27 @@ export function DocumentsDriveView({
       {!hasLiveToken ? (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
-            <div className="text-sm font-semibold text-white">
-              {effectiveRootId
-                ? `Your ${cloudLabel} MyBUK workspace is mapped to ${org.name}`
-                : `Open your ${cloudLabel} folder tree in File Manager`}
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                {effectiveRootId
+                  ? `${cloudLabel} MyBUK workspace is mapped to ${org.name}`
+                  : `Map your ${cloudLabel} folder tree in File Manager`}
+              </span>
             </div>
             <p className="text-xs text-gray-400 leading-relaxed">
-              Your business files are stored in your {cloudLabel} <strong className="text-gray-200">MyBUK</strong> root folder{org.driveConnectedEmail ? ` (${org.driveConnectedEmail})` : ''}. Refresh your active session to browse live folders, search files, create subfolders, and upload directly.
+              Your business files are mapped in {cloudLabel} <strong className="text-gray-200">MyBUK</strong>
+              {org.driveConnectedEmail ? ` (${org.driveConnectedEmail})` : ''}. Load the folder browser to view subfolders, search files, or upload directly.
             </p>
           </div>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || mappingDrive}
             onClick={handleInitDriveFolders}
             className="px-4 py-2.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition"
           >
-            <FolderOpen className="w-4 h-4" /> Refresh {cloudLabel} Session
+            <FolderOpen className="w-4 h-4" />
+            {effectiveRootId ? `Load ${cloudLabel} Tree` : `Map ${cloudLabel} Folders`}
           </button>
         </div>
       ) : (
@@ -1204,7 +1219,7 @@ export function DocumentsDriveView({
                 )}
                 <div className="text-xs font-semibold text-white truncate">
                   {searchResults
-                    ? `Drive Search: "${searchText}" (${searchResults.length})`
+                    ? `${cloudLabel} Search: "${searchText}" (${searchResults.length})`
                     : selectedFolder?.path || 'MyBUK'}
                 </div>
               </div>
@@ -1447,9 +1462,9 @@ export function DocumentsDriveView({
                     <td className="px-4 py-2.5 text-gray-300">{d.docCategory}</td>
                     <td className="px-4 py-2.5 font-ledger text-gray-300">{d.fiscalYear}</td>
                     <td className="px-4 py-2.5">
-                      <StatusTag tone={d.extractionStatus === 'extracted' ? 'emerald' : 'slate'}>
+                      <StatusDotLabel tone={d.extractionStatus === 'extracted' ? 'emerald' : 'slate'}>
                         {d.extractionStatus}
-                      </StatusTag>
+                      </StatusDotLabel>
                     </td>
                     <td className="px-4 py-2.5 text-gray-300">
                       {d.extractedDataJson?.counterpartyName || '—'}
@@ -1753,7 +1768,7 @@ export function SettingsAndAuditView({
                     </div>
                   </div>
                 </div>
-                <StatusTag tone={o.id === org.id ? 'teal' : 'slate'}>{o.memberRole}</StatusTag>
+                <StatusDotLabel tone={o.id === org.id ? 'teal' : 'slate'}>{o.memberRole}</StatusDotLabel>
               </button>
             ))}
           </div>
@@ -1794,7 +1809,7 @@ export function SettingsAndAuditView({
                   <td className="px-3 py-2 font-medium text-white">{m.displayName || m.email}</td>
                   <td className="px-3 py-2 text-gray-300">{m.email}</td>
                   <td className="px-3 py-2 uppercase font-medium text-gray-200">{m.role.replace('_', ' ')}</td>
-                  <td className="px-3 py-2"><StatusTag tone="emerald">{m.status}</StatusTag></td>
+                  <td className="px-3 py-2"><StatusDotLabel tone="emerald">{m.status}</StatusDotLabel></td>
                 </tr>
               ))}
             </tbody>

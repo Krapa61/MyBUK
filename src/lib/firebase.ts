@@ -1,18 +1,34 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
+  getAdditionalUserInfo,
   getAuth,
   GoogleAuthProvider,
   OAuthProvider,
   getRedirectResult,
+  linkWithCredential,
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  unlink,
+  type AuthCredential,
+  type AuthError,
   type User,
   type UserCredential,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  canLinkPendingEmail,
+  planCrossEmailProviderSeparation,
+} from './accountSeparation';
 
 export type WorkspaceProvider = 'google' | 'microsoft';
 
@@ -32,11 +48,26 @@ export const MICROSOFT_WORKSPACE_SCOPES = [
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(
-  app,
+const firestoreDatabaseId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-    'ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36'
-);
+  'ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36';
+
+function createFirestoreClient(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreClient();
 
 export const googleAuthProvider = new GoogleAuthProvider();
 for (const scope of WORKSPACE_SCOPES) {
@@ -100,22 +131,106 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection(): Promise<void> {
+let activeConnectionTest: Promise<void> | null = null;
+
+export async function reconnectFirestore(): Promise<void> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+    await enableNetwork(db);
+  } catch {
+    // Ignore transient reconnect errors
   }
+}
+
+async function testConnection(): Promise<void> {
+  if (activeConnectionTest) return activeConnectionTest;
+  activeConnectionTest = (async () => {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.error('Please check your Firebase configuration.');
+      }
+    } finally {
+      activeConnectionTest = null;
+    }
+  })();
+  return activeConnectionTest;
 }
 
 void testConnection();
 
+export interface WorkspaceSignInResult {
+  user: User;
+  idToken: string;
+  workspaceAccessToken: string | null;
+  provider: WorkspaceProvider;
+  linkedProvider?: WorkspaceProvider;
+}
+
+export interface PendingAccountLinkInfo {
+  email: string;
+  pendingProvider: WorkspaceProvider;
+  existingProvider: WorkspaceProvider;
+}
+
+interface StoredPendingAccountLink extends PendingAccountLinkInfo {
+  credential: AuthCredential;
+}
+
 // Strictly in-memory OAuth access token (never written to localStorage/sessionStorage)
 let cachedWorkspaceAccessToken: string | null = null;
+let cachedWorkspaceTokenExpiresAt = 0;
 let cachedWorkspaceProvider: WorkspaceProvider | null = null;
 let isSigningIn = false;
+let activeAuthPopupPromise: Promise<WorkspaceSignInResult | null> | null = null;
+let cachedRedirectResultPromise: Promise<Error | null> | null = null;
+let pendingAccountLink: StoredPendingAccountLink | null = null;
+
+export function getPendingAccountLink(): PendingAccountLinkInfo | null {
+  if (!pendingAccountLink) return null;
+  return {
+    email: pendingAccountLink.email,
+    pendingProvider: pendingAccountLink.pendingProvider,
+    existingProvider: pendingAccountLink.existingProvider,
+  };
+}
+
+export function clearPendingAccountLink(): void {
+  pendingAccountLink = null;
+}
+
+export function getLinkedProviders(): Array<{ providerId: string; email: string }> {
+  const providers = auth.currentUser?.providerData || [];
+  return providers
+    .filter((p) => Boolean(p?.providerId))
+    .map((p) => ({
+      providerId: String(p.providerId),
+      email: String(p.email || ''),
+    }));
+}
+
+export async function unlinkWorkspaceProvider(
+  provider: WorkspaceProvider
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const providerId = provider === 'microsoft' ? 'microsoft.com' : 'google.com';
+  await unlink(user, providerId);
+}
+
+function setInMemoryWorkspaceToken(
+  token: string | null,
+  expiresInSec = 3300,
+  provider?: WorkspaceProvider
+): void {
+  cachedWorkspaceAccessToken = token;
+  cachedWorkspaceTokenExpiresAt = token
+    ? Date.now() + Math.max(60, expiresInSec - 60) * 1000
+    : 0;
+  if (provider) {
+    cachedWorkspaceProvider = provider;
+  }
+}
 
 export function inferProviderFromUser(user?: User | null): WorkspaceProvider {
   const target = user ?? auth.currentUser;
@@ -134,6 +249,12 @@ export function inferProviderFromUser(user?: User | null): WorkspaceProvider {
 }
 
 export function getWorkspaceAccessToken(): string | null {
+  if (!cachedWorkspaceAccessToken) return null;
+  if (cachedWorkspaceTokenExpiresAt && Date.now() >= cachedWorkspaceTokenExpiresAt) {
+    cachedWorkspaceAccessToken = null;
+    cachedWorkspaceTokenExpiresAt = 0;
+    return null;
+  }
   return cachedWorkspaceAccessToken;
 }
 
@@ -145,9 +266,115 @@ export function getWorkspaceDriveLabel(provider = getWorkspaceProvider()): strin
   return provider === 'microsoft' ? 'OneDrive' : 'Google Drive';
 }
 
+export function getWorkspaceMailLabel(provider = getWorkspaceProvider()): string {
+  return provider === 'microsoft' ? 'Outlook' : 'Gmail';
+}
+
 export function clearWorkspaceAccessToken(): void {
   cachedWorkspaceAccessToken = null;
+  cachedWorkspaceTokenExpiresAt = 0;
   cachedWorkspaceProvider = null;
+}
+
+/**
+ * Ensures an in-memory Workspace token is present. Must ONLY open a sign-in popup
+ * synchronously on direct user action (never in background effects) so browser
+ * popup blockers never block it.
+ */
+export function ensureWorkspaceAccessToken(
+  interactive = false
+): Promise<string | null> {
+  const existing = getWorkspaceAccessToken();
+  if (existing) return Promise.resolve(existing);
+  if (!interactive || !auth.currentUser) return Promise.resolve(null);
+  return signInWithWorkspaceProvider(getWorkspaceProvider(), false).then(
+    (res) => res?.workspaceAccessToken || getWorkspaceAccessToken()
+  );
+}
+
+function resolveInitialRedirectOnce(): Promise<Error | null> {
+  if (cachedRedirectResultPromise) return cachedRedirectResultPromise;
+  // In embedded preview iframes we never invoke signInWithRedirect; skipping
+  // getRedirectResult prevents stale PopupRedirectResolver consumers.
+  if (typeof window !== 'undefined' && window.self !== window.top) {
+    cachedRedirectResultPromise = Promise.resolve(null);
+    return cachedRedirectResultPromise;
+  }
+  cachedRedirectResultPromise = getRedirectResult(auth)
+    .then((result) => {
+      if (result) {
+        const isMicrosoft =
+          result.providerId === 'microsoft.com' ||
+          result.user?.providerData?.some((p) => p?.providerId === 'microsoft.com');
+        if (isMicrosoft) {
+          const msCred = OAuthProvider.credentialFromResult(result);
+          if (msCred?.accessToken) {
+            setInMemoryWorkspaceToken(msCred.accessToken, 3300, 'microsoft');
+          }
+        } else {
+          const gCred = GoogleAuthProvider.credentialFromResult(result);
+          if (gCred?.accessToken) {
+            setInMemoryWorkspaceToken(gCred.accessToken, 3300, 'google');
+          }
+        }
+      }
+      return null;
+    })
+    .catch((error: unknown) => {
+      console.error('Authentication redirect sign-in failed:', error);
+      return error instanceof Error ? error : new Error(String(error));
+    });
+  return cachedRedirectResultPromise;
+}
+
+const SESSION_CLEANUP_KEY = 'mybuk_session_clean_v2';
+let sessionCleanupDonePromise: Promise<boolean> | null = null;
+
+function ensureOneTimeCleanSignOut(): Promise<boolean> {
+  if (sessionCleanupDonePromise) return sessionCleanupDonePromise;
+  sessionCleanupDonePromise = (async () => {
+    try {
+      if (typeof window === 'undefined') return false;
+      let alreadyDone = false;
+      try {
+        alreadyDone = window.localStorage.getItem(SESSION_CLEANUP_KEY) === 'done';
+      } catch {
+        // Ignore storage restrictions
+      }
+      if (alreadyDone) return false;
+
+      await auth.authStateReady();
+      try {
+        window.localStorage.setItem(SESSION_CLEANUP_KEY, 'done');
+      } catch {
+        // Ignore storage restrictions
+      }
+
+      const currentUser = auth.currentUser;
+      if (!currentUser) return false;
+
+      const plan = planCrossEmailProviderSeparation({
+        clickedProvider: 'microsoft',
+        primaryEmail: currentUser.email,
+        providerData: currentUser.providerData,
+      });
+      if (plan.shouldSeparate && plan.providerToUnlink) {
+        try {
+          await unlink(currentUser, plan.providerToUnlink);
+        } catch {
+          // Ignore if requires recent login; signOut + next sign-in will unlink
+        }
+      }
+
+      clearPendingAccountLink();
+      clearWorkspaceAccessToken();
+      await signOut(auth);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return sessionCleanupDonePromise;
 }
 
 export function initFirebaseAuth(
@@ -158,53 +385,59 @@ export function initFirebaseAuth(
     redirectError?: Error | null
   ) => void
 ): () => void {
-  const redirectResult = getRedirectResult(auth)
-    .then((result) => {
-      if (result) {
-        const isMicrosoft =
-          result.providerId === 'microsoft.com' ||
-          result.user?.providerData?.some((p) => p?.providerId === 'microsoft.com');
-        if (isMicrosoft) {
-          const msCred = OAuthProvider.credentialFromResult(result);
-          if (msCred?.accessToken) {
-            cachedWorkspaceAccessToken = msCred.accessToken;
-            cachedWorkspaceProvider = 'microsoft';
-          }
-        } else {
-          const gCred = GoogleAuthProvider.credentialFromResult(result);
-          if (gCred?.accessToken) {
-            cachedWorkspaceAccessToken = gCred.accessToken;
-            cachedWorkspaceProvider = 'google';
-          }
-        }
-      }
-      return null;
-    })
-    .catch((error: unknown) => {
-      console.error('Authentication redirect sign-in failed:', error);
-      return error instanceof Error ? error : new Error(String(error));
-    });
+  const redirectResult = resolveInitialRedirectOnce();
+  const initialCleanup = ensureOneTimeCleanSignOut();
 
   return onAuthStateChanged(auth, async (user) => {
+    await initialCleanup;
     const redirectError = await redirectResult;
-    if (!user) {
-      cachedWorkspaceAccessToken = null;
-      cachedWorkspaceProvider = null;
+    if (!user || auth.currentUser?.uid !== user.uid) {
+      clearWorkspaceAccessToken();
       onUserChange(null, null, null, redirectError);
       return;
     }
+
+    const persistedPlan = planCrossEmailProviderSeparation({
+      clickedProvider: 'microsoft',
+      primaryEmail: user.email,
+      providerData: user.providerData,
+    });
+    if (persistedPlan.shouldSeparate && persistedPlan.providerToUnlink) {
+      try {
+        await unlink(user, persistedPlan.providerToUnlink);
+      } catch {
+        // Ignore if requires recent login
+      }
+      clearPendingAccountLink();
+      clearWorkspaceAccessToken();
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore
+      }
+      onUserChange(
+        null,
+        null,
+        null,
+        new Error(
+          persistedPlan.userMessage ||
+            'Separated linked accounts with different emails. Please sign in again.'
+        )
+      );
+      return;
+    }
+
     try {
       const idToken = await user.getIdToken();
-      if (!isSigningIn && !cachedWorkspaceAccessToken) {
-        cachedWorkspaceAccessToken = null;
+      if (!isSigningIn && !getWorkspaceAccessToken()) {
+        clearWorkspaceAccessToken();
       }
       if (!cachedWorkspaceProvider) {
         cachedWorkspaceProvider = inferProviderFromUser(user);
       }
-      void testConnection();
-      onUserChange(user, idToken, cachedWorkspaceAccessToken, redirectError);
+      onUserChange(user, idToken, getWorkspaceAccessToken(), redirectError);
     } catch {
-      onUserChange(user, null, cachedWorkspaceAccessToken, redirectError);
+      onUserChange(user, null, getWorkspaceAccessToken(), redirectError);
     }
   });
 }
@@ -222,8 +455,58 @@ function formatWorkspaceAuthError(error: unknown, provider: WorkspaceProvider): 
     );
   }
   if (code === 'auth/account-exists-with-different-credential') {
+    const authErr = error as AuthError;
+    const conflictEmail = String(
+      (authErr?.customData as { email?: unknown } | undefined)?.email || ''
+    ).trim();
+    const pendingCred =
+      provider === 'microsoft'
+        ? OAuthProvider.credentialFromError(authErr)
+        : GoogleAuthProvider.credentialFromError(authErr);
+    const existingProvider: WorkspaceProvider =
+      provider === 'microsoft' ? 'google' : 'microsoft';
+
+    if (pendingCred) {
+      pendingAccountLink = {
+        email: conflictEmail,
+        pendingProvider: provider,
+        existingProvider,
+        credential: pendingCred,
+      };
+      const existingLabel = existingProvider === 'google' ? 'Google (Gmail)' : 'Microsoft (Outlook)';
+      const pendingLabel = provider === 'microsoft' ? 'Microsoft (Outlook & OneDrive)' : 'Google (Gmail & Drive)';
+      return new Error(
+        `An account${conflictEmail ? ` (${conflictEmail})` : ''} already exists using ${existingLabel}. Sign in once with ${existingLabel} below to automatically link ${pendingLabel} to your MyBUK account.`
+      );
+    }
+
     return new Error(
-      'An account with this email already exists using a different sign-in provider. Sign in with the original provider you used.'
+      `An account${conflictEmail ? ` (${conflictEmail})` : ''} already exists using a different sign-in provider. Sign in with the original provider you used.`
+    );
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return new Error(
+      provider === 'microsoft'
+        ? 'Outlook / Microsoft sign-in was cancelled before completion.'
+        : 'Google sign-in was cancelled before completion.'
+    );
+  }
+  if (code === 'auth/user-cancelled') {
+    return new Error(
+      provider === 'microsoft'
+        ? 'Microsoft permission consent was cancelled or blocked (auth/user-cancelled). Click Accept on the Microsoft permissions prompt, or check that your Azure App Registration allows Microsoft Graph delegated permissions (User.Read, Files.ReadWrite, Mail.Read, Mail.Send).'
+        : 'Google permission consent was cancelled or denied (auth/user-cancelled). Please click Allow on the Google permissions prompt to continue.'
+    );
+  }
+  const msg = error instanceof Error ? error.message : String(error || '');
+  if (
+    msg.includes('Pending promise was never set') ||
+    code === 'auth/internal-error'
+  ) {
+    return new Error(
+      provider === 'microsoft'
+        ? 'Outlook / Microsoft sign-in popup was interrupted. Please click Continue with Microsoft (Outlook) again.'
+        : 'Google sign-in popup was interrupted. Please try signing in again.'
     );
   }
   if (error instanceof Error) return error;
@@ -238,103 +521,295 @@ function requirePopupInEmbeddedPreview(): void {
   }
 }
 
-export async function signInWithGoogle(forceConsent = false): Promise<{
-  user: User;
-  idToken: string;
-  workspaceAccessToken: string | null;
-  provider: WorkspaceProvider;
-} | null> {
-  isSigningIn = true;
+function extractClickedEmail(result: UserCredential): string {
   try {
-    googleAuthProvider.setCustomParameters({
-      prompt: forceConsent ? 'consent select_account' : 'select_account',
-    });
-    let result: UserCredential;
-    try {
-      result = await signInWithPopup(auth, googleAuthProvider);
-    } catch (error) {
-      if (
-        typeof error !== 'object' ||
-        error === null ||
-        !('code' in error) ||
-        error.code !== 'auth/popup-blocked'
-      ) {
-        throw formatWorkspaceAuthError(error, 'google');
-      }
-      requirePopupInEmbeddedPreview();
-      await signInWithRedirect(auth, googleAuthProvider);
-      return null;
-    }
-
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    const idToken = await result.user.getIdToken();
-    cachedWorkspaceProvider = 'google';
-    if (credential?.accessToken) {
-      cachedWorkspaceAccessToken = credential.accessToken;
-    }
-    return {
-      user: result.user,
-      idToken,
-      workspaceAccessToken: cachedWorkspaceAccessToken,
-      provider: 'google',
-    };
-  } finally {
-    isSigningIn = false;
+    const info = getAdditionalUserInfo(result);
+    const profile = (info?.profile || {}) as Record<string, unknown>;
+    return String(
+      profile.email ||
+        profile.mail ||
+        profile.userPrincipalName ||
+        profile.preferred_username ||
+        ''
+    ).trim();
+  } catch {
+    return '';
   }
 }
 
-export async function signInWithMicrosoft(forceConsent = false): Promise<{
-  user: User;
-  idToken: string;
-  workspaceAccessToken: string | null;
-  provider: WorkspaceProvider;
-} | null> {
-  isSigningIn = true;
-  try {
-    microsoftAuthProvider.setCustomParameters({
-      prompt: forceConsent ? 'consent' : 'select_account',
-    });
-    let result: UserCredential;
-    try {
-      result = await signInWithPopup(auth, microsoftAuthProvider);
-    } catch (error) {
-      if (
-        typeof error !== 'object' ||
-        error === null ||
-        !('code' in error) ||
-        error.code !== 'auth/popup-blocked'
-      ) {
-        throw formatWorkspaceAuthError(error, 'microsoft');
-      }
-      requirePopupInEmbeddedPreview();
-      await signInWithRedirect(auth, microsoftAuthProvider);
-      return null;
-    }
+async function enforceSameEmailProviders(
+  result: UserCredential,
+  clickedProvider: WorkspaceProvider
+): Promise<void> {
+  const plan = planCrossEmailProviderSeparation({
+    clickedProvider,
+    primaryEmail: result.user.email,
+    clickedEmail: extractClickedEmail(result),
+    providerData: result.user.providerData,
+  });
+  if (!plan.shouldSeparate || !plan.providerToUnlink) return;
 
-    const credential = OAuthProvider.credentialFromResult(result);
-    const idToken = await result.user.getIdToken();
-    cachedWorkspaceProvider = 'microsoft';
-    if (credential?.accessToken) {
-      cachedWorkspaceAccessToken = credential.accessToken;
-    }
-    return {
-      user: result.user,
-      idToken,
-      workspaceAccessToken: cachedWorkspaceAccessToken,
-      provider: 'microsoft',
-    };
-  } finally {
-    isSigningIn = false;
+  try {
+    await unlink(result.user, plan.providerToUnlink);
+  } catch {
+    // Ignore unlink failure if already detached on server
   }
+
+  if (plan.shouldSignOutAndRetry) {
+    clearPendingAccountLink();
+    clearWorkspaceAccessToken();
+    try {
+      await signOut(auth);
+    } catch {
+      // Ignore signOut error
+    }
+    throw new Error(
+      plan.userMessage ||
+        'Separated mismatched accounts. Please click sign-in once more.'
+    );
+  }
+}
+
+export async function signInWithGoogle(
+  forceConsent = false,
+  options?: { linkPending?: boolean }
+): Promise<WorkspaceSignInResult | null> {
+  if (activeAuthPopupPromise) {
+    return activeAuthPopupPromise;
+  }
+  isSigningIn = true;
+  let run: Promise<WorkspaceSignInResult | null> | null = null;
+  run = (async (): Promise<WorkspaceSignInResult | null> => {
+    try {
+      const linkHintEmail =
+        options?.linkPending &&
+        pendingAccountLink?.existingProvider === 'google' &&
+        pendingAccountLink.email
+          ? pendingAccountLink.email
+          : '';
+      const currentGoogleEmail =
+        inferProviderFromUser(auth.currentUser) === 'google'
+          ? auth.currentUser?.email || ''
+          : '';
+      const hintEmail = linkHintEmail || currentGoogleEmail;
+      const providerInstance = new GoogleAuthProvider();
+      for (const scope of WORKSPACE_SCOPES) {
+        providerInstance.addScope(scope);
+      }
+      if (forceConsent) {
+        providerInstance.setCustomParameters({ prompt: 'consent select_account' });
+      } else if (hintEmail) {
+        providerInstance.setCustomParameters({
+          prompt: 'select_account',
+          login_hint: hintEmail,
+        });
+      } else {
+        providerInstance.setCustomParameters({ prompt: 'select_account' });
+      }
+      let result: UserCredential;
+      try {
+        result = await signInWithPopup(auth, providerInstance);
+      } catch (error) {
+        if (
+          typeof error !== 'object' ||
+          error === null ||
+          !('code' in error) ||
+          error.code !== 'auth/popup-blocked'
+        ) {
+          throw formatWorkspaceAuthError(error, 'google');
+        }
+        requirePopupInEmbeddedPreview();
+        await signInWithRedirect(auth, providerInstance);
+        return null;
+      }
+
+      await enforceSameEmailProviders(result, 'google');
+
+      if (pendingAccountLink && pendingAccountLink.pendingProvider === 'google') {
+        pendingAccountLink = null;
+      }
+
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      let linkedProvider: WorkspaceProvider | undefined;
+      let linkedAccessToken: string | null = null;
+      if (pendingAccountLink && pendingAccountLink.existingProvider === 'google') {
+        const pending = pendingAccountLink;
+        pendingAccountLink = null;
+        const resultEmail =
+          result.user.email ||
+          result.user.providerData?.find((p) => p?.email)?.email ||
+          '';
+        if (canLinkPendingEmail(pending.email, resultEmail)) {
+          try {
+            const linkRes = await linkWithCredential(result.user, pending.credential);
+            linkedProvider = pending.pendingProvider;
+            const linkedCred =
+              pending.pendingProvider === 'microsoft'
+                ? OAuthProvider.credentialFromResult(linkRes)
+                : GoogleAuthProvider.credentialFromResult(linkRes);
+            linkedAccessToken =
+              linkedCred?.accessToken ||
+              (pending.credential as { accessToken?: string | null })?.accessToken ||
+              null;
+          } catch {
+            // Non-blocking: Google sign-in succeeded even if pending link expired or was already linked
+          }
+        }
+      }
+
+      const idToken = await result.user.getIdToken();
+      if (linkedProvider === 'microsoft' && linkedAccessToken) {
+        cachedWorkspaceProvider = 'microsoft';
+        setInMemoryWorkspaceToken(linkedAccessToken, 3300, 'microsoft');
+      } else {
+        cachedWorkspaceProvider = 'google';
+        if (credential?.accessToken) {
+          setInMemoryWorkspaceToken(credential.accessToken, 3300, 'google');
+        }
+      }
+      return {
+        user: result.user,
+        idToken,
+        workspaceAccessToken: getWorkspaceAccessToken(),
+        provider: cachedWorkspaceProvider,
+        ...(linkedProvider ? { linkedProvider } : {}),
+      };
+    } finally {
+      isSigningIn = false;
+      if (activeAuthPopupPromise === run) {
+        activeAuthPopupPromise = null;
+      }
+    }
+  })();
+  activeAuthPopupPromise = run;
+  return run;
+}
+
+export async function signInWithMicrosoft(
+  forceConsent = false,
+  options?: { basicProfileOnly?: boolean; linkPending?: boolean }
+): Promise<WorkspaceSignInResult | null> {
+  if (activeAuthPopupPromise) {
+    return activeAuthPopupPromise;
+  }
+  isSigningIn = true;
+  let run: Promise<WorkspaceSignInResult | null> | null = null;
+  run = (async (): Promise<WorkspaceSignInResult | null> => {
+    try {
+      const basicOnly = Boolean(options?.basicProfileOnly);
+      const linkHintEmail =
+        options?.linkPending &&
+        pendingAccountLink?.existingProvider === 'microsoft' &&
+        pendingAccountLink.email
+          ? pendingAccountLink.email
+          : '';
+      const currentMsEmail =
+        inferProviderFromUser(auth.currentUser) === 'microsoft'
+          ? auth.currentUser?.email || ''
+          : '';
+      const hintEmail = linkHintEmail || currentMsEmail;
+      const providerInstance = new OAuthProvider('microsoft.com');
+      const scopes = basicOnly ? (['User.Read'] as const) : MICROSOFT_WORKSPACE_SCOPES;
+      for (const scope of scopes) {
+        providerInstance.addScope(scope);
+      }
+      if (forceConsent) {
+        providerInstance.setCustomParameters({ prompt: 'consent' });
+      } else if (hintEmail) {
+        providerInstance.setCustomParameters({ prompt: 'select_account', login_hint: hintEmail });
+      } else {
+        providerInstance.setCustomParameters({ prompt: 'select_account' });
+      }
+      let result: UserCredential;
+      try {
+        result = await signInWithPopup(auth, providerInstance);
+      } catch (error) {
+        if (
+          typeof error !== 'object' ||
+          error === null ||
+          !('code' in error) ||
+          error.code !== 'auth/popup-blocked'
+        ) {
+          throw formatWorkspaceAuthError(error, 'microsoft');
+        }
+        requirePopupInEmbeddedPreview();
+        await signInWithRedirect(auth, providerInstance);
+        return null;
+      }
+
+      await enforceSameEmailProviders(result, 'microsoft');
+
+      if (pendingAccountLink && pendingAccountLink.pendingProvider === 'microsoft') {
+        pendingAccountLink = null;
+      }
+
+      const credential = OAuthProvider.credentialFromResult(result);
+      let linkedProvider: WorkspaceProvider | undefined;
+      let linkedAccessToken: string | null = null;
+      if (pendingAccountLink && pendingAccountLink.existingProvider === 'microsoft') {
+        const pending = pendingAccountLink;
+        pendingAccountLink = null;
+        const resultEmail =
+          result.user.email ||
+          result.user.providerData?.find((p) => p?.email)?.email ||
+          '';
+        if (canLinkPendingEmail(pending.email, resultEmail)) {
+          try {
+            const linkRes = await linkWithCredential(result.user, pending.credential);
+            linkedProvider = pending.pendingProvider;
+            const linkedCred =
+              pending.pendingProvider === 'google'
+                ? GoogleAuthProvider.credentialFromResult(linkRes)
+                : OAuthProvider.credentialFromResult(linkRes);
+            linkedAccessToken =
+              linkedCred?.accessToken ||
+              (pending.credential as { accessToken?: string | null })?.accessToken ||
+              null;
+          } catch {
+            // Non-blocking: Microsoft sign-in succeeded even if pending link expired or was already linked
+          }
+        }
+      }
+
+      const idToken = await result.user.getIdToken();
+      if (linkedProvider === 'google' && linkedAccessToken) {
+        cachedWorkspaceProvider = 'google';
+        setInMemoryWorkspaceToken(linkedAccessToken, 3300, 'google');
+      } else {
+        cachedWorkspaceProvider = 'microsoft';
+        if (!basicOnly && credential?.accessToken) {
+          setInMemoryWorkspaceToken(credential.accessToken, 3300, 'microsoft');
+        } else if (basicOnly) {
+          clearWorkspaceAccessToken();
+          cachedWorkspaceProvider = 'microsoft';
+        }
+      }
+      return {
+        user: result.user,
+        idToken,
+        workspaceAccessToken: basicOnly && !linkedAccessToken ? null : getWorkspaceAccessToken(),
+        provider: cachedWorkspaceProvider,
+        ...(linkedProvider ? { linkedProvider } : {}),
+      };
+    } finally {
+      isSigningIn = false;
+      if (activeAuthPopupPromise === run) {
+        activeAuthPopupPromise = null;
+      }
+    }
+  })();
+  activeAuthPopupPromise = run;
+  return run;
 }
 
 export async function signInWithWorkspaceProvider(
   provider: WorkspaceProvider = getWorkspaceProvider(),
-  forceConsent = false
+  forceConsent = false,
+  options?: { basicProfileOnly?: boolean; linkPending?: boolean }
 ) {
   return provider === 'microsoft'
-    ? signInWithMicrosoft(forceConsent)
-    : signInWithGoogle(forceConsent);
+    ? signInWithMicrosoft(forceConsent, options)
+    : signInWithGoogle(forceConsent, { linkPending: options?.linkPending });
 }
 
 export async function getCurrentIdToken(forceRefresh = false): Promise<string | null> {
@@ -348,7 +823,7 @@ export async function getCurrentIdToken(forceRefresh = false): Promise<string | 
 }
 
 export async function signOutMyBuk(): Promise<void> {
-  cachedWorkspaceAccessToken = null;
-  cachedWorkspaceProvider = null;
+  clearPendingAccountLink();
+  clearWorkspaceAccessToken();
   await signOut(auth);
 }

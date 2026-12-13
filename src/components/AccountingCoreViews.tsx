@@ -12,6 +12,9 @@ import {
   ExternalLink,
   Trash2,
   Search,
+  Copy,
+  Eye,
+  Pencil,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -21,7 +24,38 @@ import {
 } from '../services/mybukApi';
 import { syncDriveFolderInteraction } from '../lib/workspaceClient';
 import { Modal } from './Modal';
-import { ConfirmActionModal, StatusTag, downloadCsv, formatMoney, formatNumber, triggerPrint } from './Formatters';
+import { ConfirmActionModal, downloadCsv, formatMoney, formatNumber, triggerPrint } from './Formatters';
+
+function LedgerStatusLabel({
+  tone,
+  children,
+}: {
+  tone: 'emerald' | 'amber' | 'rose' | 'slate';
+  children: React.ReactNode;
+}) {
+  const dotCls =
+    tone === 'emerald'
+      ? 'bg-emerald-400'
+      : tone === 'amber'
+        ? 'bg-amber-400'
+        : tone === 'rose'
+          ? 'bg-red-400'
+          : 'bg-gray-400';
+  const textCls =
+    tone === 'emerald'
+      ? 'text-emerald-300'
+      : tone === 'amber'
+        ? 'text-amber-300'
+        : tone === 'rose'
+          ? 'text-red-300'
+          : 'text-gray-300';
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${textCls}`}>
+      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} />
+      {children}
+    </span>
+  );
+}
 
 const darkInput = 'px-3 py-2 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-xl focus:outline-none focus:border-[#f5a623]';
 
@@ -410,9 +444,9 @@ export function TrialBalanceView({
               </div>
             </div>
           </div>
-          <StatusTag tone={trialBalance.isBalanced ? 'emerald' : 'rose'}>
+          <LedgerStatusLabel tone={trialBalance.isBalanced ? 'emerald' : 'rose'}>
             {trialBalance.isBalanced ? 'Statements Verified' : 'Statements Blocked'}
-          </StatusTag>
+          </LedgerStatusLabel>
         </div>
       )}
 
@@ -627,6 +661,11 @@ export function JournalsAndLedgerView({
   onRefresh: () => void;
   onOrgUpdated?: (org: Organization) => void;
 }) {
+  const [statusTab, setStatusTab] = useState<'all' | 'posted' | 'draft' | 'reversed'>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [voucherJournal, setVoucherJournal] = useState<any | null>(null);
+
   const [showCreate, setShowCreate] = useState(false);
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [entryType, setEntryType] = useState<'standard' | 'opening' | 'adjusting' | 'recurring'>('standard');
@@ -650,6 +689,99 @@ export function JournalsAndLedgerView({
       ]);
     }
   }, [accounts]);
+
+  const counts = {
+    all: journals.length,
+    posted: journals.filter((j) => j.status === 'posted').length,
+    draft: journals.filter((j) => j.status === 'draft').length,
+    reversed: journals.filter((j) => j.status === 'reversed').length,
+  };
+
+  const sourceOptions = Array.from(
+    new Set(journals.map((j) => String(j.sourceModule || 'manual').toLowerCase()).filter(Boolean))
+  );
+
+  const filteredJournals = journals.filter((j) => {
+    if (statusTab !== 'all' && j.status !== statusTab) return false;
+    const mod = String(j.sourceModule || 'manual').toLowerCase();
+    if (sourceFilter !== 'all' && mod !== sourceFilter) return false;
+    if (searchTerm.trim()) {
+      const q = searchTerm.trim().toLowerCase();
+      const matchHeader = [j.journalNumber, j.description, j.reference, j.entryDate, j.entryType, mod]
+        .some((v) => String(v || '').toLowerCase().includes(q));
+      const matchLines = (j.lines || []).some((l: any) =>
+        [l.accountCode, l.accountName, l.description].some((v) => String(v || '').toLowerCase().includes(q))
+      );
+      if (!matchHeader && !matchLines) return false;
+    }
+    return true;
+  });
+
+  const handleCopyJournal = (j: any) => {
+    setError('');
+    setEntryDate(new Date().toISOString().slice(0, 10));
+    setEntryType(
+      ['standard', 'opening', 'adjusting', 'recurring'].includes(j.entryType) ? j.entryType : 'standard'
+    );
+    setReference(j.reference ? `${j.reference}-COPY` : '');
+    setDescription(j.description ? `${j.description} (Copy)` : '');
+    const copiedLines = (j.lines || []).map((l: any) => ({
+      accountId: Number(l.accountId) || accounts[0]?.id || 0,
+      description: String(l.description || ''),
+      debitAmount: Number(l.debitCents) > 0 ? (Number(l.debitCents) / 100).toFixed(2) : '',
+      creditAmount: Number(l.creditCents) > 0 ? (Number(l.creditCents) / 100).toFixed(2) : '',
+    }));
+    setLines(
+      copiedLines.length >= 2
+        ? copiedLines
+        : [
+            { accountId: accounts[0]?.id || 0, description: '', debitAmount: '', creditAmount: '' },
+            { accountId: accounts[1]?.id || accounts[0]?.id || 0, description: '', debitAmount: '', creditAmount: '' },
+          ]
+    );
+    setSaveAsDraft(false);
+    setShowCreate(true);
+  };
+
+  const handleExportCsv = () => {
+    const rows: Array<Array<string | number>> = [];
+    for (const j of filteredJournals) {
+      for (const l of j.lines || []) {
+        rows.push([
+          j.journalNumber,
+          j.entryDate,
+          j.status,
+          j.entryType,
+          j.sourceModule || 'manual',
+          j.reference || '',
+          j.description || '',
+          l.accountCode || '',
+          l.accountName || '',
+          l.description || '',
+          ((Number(l.debitCents) || 0) / 100).toFixed(2),
+          ((Number(l.creditCents) || 0) / 100).toFixed(2),
+        ]);
+      }
+    }
+    downloadCsv(
+      `MyBUK_Journals_${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        'Journal #',
+        'Date',
+        'Status',
+        'Type',
+        'Source',
+        'Reference',
+        'Narration',
+        'Account Code',
+        'Account Name',
+        'Line Memo',
+        `Debit (${org.currency})`,
+        `Credit (${org.currency})`,
+      ],
+      rows
+    );
+  };
 
   const totalDebit = lines.reduce((acc, l) => acc + (Number(l.debitAmount) || 0), 0);
   const totalCredit = lines.reduce((acc, l) => acc + (Number(l.creditAmount) || 0), 0);
@@ -727,29 +859,109 @@ export function JournalsAndLedgerView({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4 no-print">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">General Ledger & Journals</h1>
+          <h1 className="font-display text-2xl font-bold text-white">General Ledger & Manual Journals</h1>
           <p className="text-sm text-gray-400 mt-0.5">
             Immutable double-entry journal register · Corrections require reversing entries
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredJournals.length === 0}
+            className="px-3 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
           <button
             type="button"
             onClick={() => triggerPrint()}
-            className="px-3 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap"
+            className="px-3 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" /> Print Register
           </button>
           <button
             type="button"
-            onClick={() => setShowCreate(true)}
-            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap"
+            onClick={() => {
+              setError('');
+              setEntryDate(new Date().toISOString().slice(0, 10));
+              setEntryType('standard');
+              setReference('');
+              setDescription('');
+              setLines([
+                { accountId: accounts[0]?.id || 0, description: '', debitAmount: '', creditAmount: '' },
+                { accountId: accounts[1]?.id || accounts[0]?.id || 0, description: '', debitAmount: '', creditAmount: '' },
+              ]);
+              setSaveAsDraft(false);
+              setShowCreate(true);
+            }}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" /> New Journal Entry
+            <Plus className="w-4 h-4" /> New Journal
           </button>
+        </div>
+      </div>
+
+      {/* Xero-style Status Tabs + Search + Source Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-700/80 pb-3 no-print">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'all', label: 'All Journals', count: counts.all },
+              { id: 'posted', label: 'Posted', count: counts.posted },
+              { id: 'draft', label: 'Drafts', count: counts.draft },
+              { id: 'reversed', label: 'Reversed', count: counts.reversed },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setStatusTab(t.id)}
+              className={`px-3 py-1.5 text-xs rounded-lg font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                statusTab === t.id
+                  ? 'bg-[#f5a623] text-gray-950 font-bold'
+                  : 'bg-[#2b2f36] text-gray-300 border border-gray-700 hover:bg-[#343942]'
+              }`}
+            >
+              <span>{t.label}</span>
+              <span
+                className={`text-[11px] font-ledger tabular-nums px-1.5 py-0.5 rounded ${
+                  statusTab === t.id ? 'bg-gray-950/15 text-gray-950' : 'bg-[#1c1f24] text-gray-400'
+                }`}
+              >
+                {t.count}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            aria-label="Filter by source module"
+            className={`${darkInput} py-1.5 capitalize`}
+          >
+            <option value="all">All Sources</option>
+            {sourceOptions.map((src) => (
+              <option key={src} value={src}>
+                {src}
+              </option>
+            ))}
+          </select>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2" />
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search #, narration, account..."
+              className="pl-8 pr-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg w-56 focus:outline-none focus:border-[#f5a623]"
+            />
+          </div>
         </div>
       </div>
 
@@ -760,77 +972,248 @@ export function JournalsAndLedgerView({
       )}
 
       <div className="space-y-3">
-        {journals.length === 0 ? (
+        {filteredJournals.length === 0 ? (
           <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-8 text-center text-sm text-gray-400">
-            No journal entries recorded yet. Click "New Journal Entry" to post opening balances or standard entries.
+            {journals.length === 0
+              ? 'No journal entries recorded yet. Click "New Journal" to post opening balances or standard entries.'
+              : 'No journals match your active filter.'}
           </div>
         ) : (
-          journals.map((j) => (
-            <div key={j.id} className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
-              <div className="px-5 py-3 bg-[#1c1f24] border-b border-gray-700 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-ledger text-xs font-bold text-white">{j.journalNumber}</span>
-                  <span className="font-ledger text-xs text-gray-400">{j.entryDate}</span>
-                  <StatusTag
-                    tone={j.status === 'posted' ? 'emerald' : j.status === 'reversed' ? 'rose' : 'amber'}
-                  >
-                    {j.status}
-                  </StatusTag>
-                  <span className="text-xs text-gray-400 uppercase">{j.entryType}</span>
-                  <span className="text-sm font-medium text-gray-100">{j.description}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {j.status === 'draft' && (
+          filteredJournals.map((j) => {
+            const totalJournalDebitCents = (j.lines || []).reduce(
+              (acc: number, l: any) => acc + (Number(l.debitCents) || 0),
+              0
+            );
+            return (
+              <div key={j.id} className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+                <div className="px-5 py-3 bg-[#1c1f24] border-b border-gray-700 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3 min-w-0">
+                    <span className="font-ledger text-xs font-bold text-[#f5a623] tabular-nums">{j.journalNumber}</span>
+                    <span className="font-ledger text-xs text-gray-400 tabular-nums">{j.entryDate}</span>
+                    <LedgerStatusLabel
+                      tone={j.status === 'posted' ? 'emerald' : j.status === 'reversed' ? 'rose' : 'amber'}
+                    >
+                      {j.status === 'posted' ? 'Posted' : j.status === 'reversed' ? 'Reversed' : 'Draft'}
+                    </LedgerStatusLabel>
+                    <span className="text-[11px] text-gray-400 uppercase tracking-wide">
+                      {j.sourceModule || 'manual'} · {j.entryType}
+                    </span>
+                    <span className="text-sm font-medium text-gray-100 truncate">{j.description}</span>
+                    {j.reference && (
+                      <span className="text-xs font-ledger text-gray-400">Ref: {j.reference}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 no-print shrink-0">
+                    <span className="font-ledger text-xs font-semibold text-white tabular-nums mr-1">
+                      {formatMoney(totalJournalDebitCents, org.currency)}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => handlePostDraft(j.id)}
-                      className="px-2.5 py-1 text-xs font-bold bg-[#f5a623] text-gray-950 rounded-lg hover:bg-[#e0951f]"
+                      onClick={() => setVoucherJournal(j)}
+                      className="px-2.5 py-1 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-600 rounded-lg hover:bg-gray-700 inline-flex items-center gap-1 whitespace-nowrap"
                     >
-                      Approve & Post
+                      <Eye className="w-3 h-3" /> Voucher
                     </button>
-                  )}
-                  {j.status === 'posted' && (
                     <button
                       type="button"
-                      onClick={() => setReverseTarget(j)}
-                      className="px-2.5 py-1 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-600 rounded-lg hover:bg-gray-700 flex items-center gap-1"
+                      onClick={() => handleCopyJournal(j)}
+                      className="px-2.5 py-1 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-600 rounded-lg hover:bg-gray-700 inline-flex items-center gap-1 whitespace-nowrap"
                     >
-                      <RotateCcw className="w-3 h-3" /> Reverse
+                      <Copy className="w-3 h-3" /> Copy
                     </button>
-                  )}
+                    {j.status === 'draft' && (
+                      <button
+                        type="button"
+                        onClick={() => handlePostDraft(j.id)}
+                        className="px-2.5 py-1 text-xs font-bold bg-[#f5a623] text-gray-950 rounded-lg hover:bg-[#e0951f] whitespace-nowrap"
+                      >
+                        Approve & Post
+                      </button>
+                    )}
+                    {j.status === 'posted' && (
+                      <button
+                        type="button"
+                        onClick={() => setReverseTarget(j)}
+                        className="px-2.5 py-1 text-xs font-medium text-red-300 bg-red-950/30 border border-red-900/60 rounded-lg hover:bg-red-950/60 inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3" /> Reverse
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <table className="w-full text-xs">
-                <thead className="text-gray-400 border-b border-gray-700/70">
-                  <tr>
-                    <th className="text-left px-5 py-2 font-medium">Account</th>
-                    <th className="text-left px-4 py-2 font-medium">Line Memo</th>
-                    <th className="text-right px-4 py-2 font-medium">Debit</th>
-                    <th className="text-right px-5 py-2 font-medium">Credit</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-700/50">
-                  {(j.lines || []).map((l: any) => (
-                    <tr key={l.id}>
-                      <td className="px-5 py-2 font-medium text-gray-100">
-                        <span className="font-ledger text-gray-400 mr-2">{l.accountCode}</span>
-                        {l.accountName}
-                      </td>
-                      <td className="px-4 py-2 text-gray-300">{l.description || '-'}</td>
-                      <td className="px-4 py-2 text-right font-ledger">
-                        {l.debitCents > 0 ? formatNumber(l.debitCents) : '-'}
-                      </td>
-                      <td className="px-5 py-2 text-right font-ledger">
-                        {l.creditCents > 0 ? formatNumber(l.creditCents) : '-'}
-                      </td>
+                <table className="w-full text-xs">
+                  <thead className="text-gray-400 border-b border-gray-700/70">
+                    <tr>
+                      <th className="text-left px-5 py-2 font-medium">Account</th>
+                      <th className="text-left px-4 py-2 font-medium">Line Memo</th>
+                      <th className="text-right px-4 py-2 font-medium">Debit</th>
+                      <th className="text-right px-5 py-2 font-medium">Credit</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))
+                  </thead>
+                  <tbody className="divide-y divide-gray-700/50">
+                    {(j.lines || []).map((l: any) => (
+                      <tr key={l.id} className="hover:bg-[#1c1f24]/40">
+                        <td className="px-5 py-2 font-medium text-gray-100">
+                          <span className="font-ledger text-[#f5a623] mr-2 tabular-nums">{l.accountCode}</span>
+                          {l.accountName}
+                        </td>
+                        <td className="px-4 py-2 text-gray-300">{l.description || '—'}</td>
+                        <td className="px-4 py-2 text-right font-ledger tabular-nums text-gray-200">
+                          {l.debitCents > 0 ? formatNumber(l.debitCents) : '—'}
+                        </td>
+                        <td className="px-5 py-2 text-right font-ledger tabular-nums text-gray-200">
+                          {l.creditCents > 0 ? formatNumber(l.creditCents) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })
         )}
       </div>
+
+      {/* Printable White-Paper Journal Voucher Modal */}
+      <Modal
+        isOpen={Boolean(voucherJournal)}
+        onClose={() => setVoucherJournal(null)}
+        title={voucherJournal ? `Journal Voucher — ${voucherJournal.journalNumber}` : 'Journal Voucher'}
+        size="xl"
+        printable
+      >
+        {voucherJournal && (() => {
+          const vDebit = (voucherJournal.lines || []).reduce((acc: number, l: any) => acc + (Number(l.debitCents) || 0), 0);
+          const vCredit = (voucherJournal.lines || []).reduce((acc: number, l: any) => acc + (Number(l.creditCents) || 0), 0);
+          return (
+            <div className="space-y-4">
+              <div className="bg-white text-gray-900 rounded-xl p-6 sm:p-8 border border-gray-200 shadow-sm space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-200 pb-5">
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                      Double-Entry Journal Voucher
+                    </div>
+                    <h2 className="text-2xl font-bold text-gray-950 mt-0.5">{voucherJournal.journalNumber}</h2>
+                    <div className="text-xs text-gray-600 mt-1">
+                      {org.name} {org.tinNumber ? `· TIN ${org.tinNumber}` : ''}
+                    </div>
+                  </div>
+                  <div className="text-right text-xs space-y-1">
+                    <div>
+                      <span className="text-gray-500">Entry Date: </span>
+                      <span className="font-ledger font-semibold text-gray-900 tabular-nums">{voucherJournal.entryDate}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-500">Status: </span>
+                      <span className="font-semibold uppercase text-gray-900">{voucherJournal.status}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-500">Type / Source: </span>
+                      <span className="uppercase text-gray-800">
+                        {voucherJournal.entryType} ({voucherJournal.sourceModule || 'manual'})
+                      </span>
+                    </div>
+                    {voucherJournal.reference && (
+                      <div>
+                        <span className="text-gray-500">Reference: </span>
+                        <span className="font-ledger text-gray-900">{voucherJournal.reference}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-gray-500 mb-1">
+                    Narration
+                  </div>
+                  <div className="text-sm text-gray-900 font-medium">{voucherJournal.description}</div>
+                </div>
+
+                <table className="w-full text-xs border border-gray-200">
+                  <thead className="bg-gray-50 text-gray-600 border-b border-gray-200">
+                    <tr>
+                      <th className="text-left px-3 py-2 font-semibold">Code</th>
+                      <th className="text-left px-3 py-2 font-semibold">Account Name</th>
+                      <th className="text-left px-3 py-2 font-semibold">Line Description</th>
+                      <th className="text-right px-3 py-2 font-semibold">Debit ({org.currency})</th>
+                      <th className="text-right px-3 py-2 font-semibold">Credit ({org.currency})</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {(voucherJournal.lines || []).map((l: any) => (
+                      <tr key={l.id}>
+                        <td className="px-3 py-2 font-ledger font-semibold text-gray-900 tabular-nums">{l.accountCode}</td>
+                        <td className="px-3 py-2 text-gray-900 font-medium">{l.accountName}</td>
+                        <td className="px-3 py-2 text-gray-600">{l.description || '—'}</td>
+                        <td className="px-3 py-2 text-right font-ledger tabular-nums text-gray-900">
+                          {l.debitCents > 0 ? formatNumber(l.debitCents) : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-ledger tabular-nums text-gray-900">
+                          {l.creditCents > 0 ? formatNumber(l.creditCents) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-gray-50 border-t-2 border-gray-300 font-bold text-gray-950">
+                    <tr>
+                      <td colSpan={3} className="px-3 py-2.5 text-right uppercase text-[11px]">
+                        Voucher Totals ({org.currency})
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-ledger tabular-nums">{formatNumber(vDebit)}</td>
+                      <td className="px-3 py-2.5 text-right font-ledger tabular-nums">{formatNumber(vCredit)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+
+                <div className="grid grid-cols-3 gap-6 pt-4 border-t border-gray-200 text-[11px] text-gray-500">
+                  <div>
+                    <div className="border-b border-gray-300 pb-6 mb-1" />
+                    Prepared By
+                  </div>
+                  <div>
+                    <div className="border-b border-gray-300 pb-6 mb-1" />
+                    Reviewed / Accountant
+                  </div>
+                  <div>
+                    <div className="border-b border-gray-300 pb-6 mb-1" />
+                    Authorized Approval
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-700 no-print">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => triggerPrint({ modalOnly: true })}
+                    className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-600 rounded-lg inline-flex items-center gap-1.5 text-gray-200 hover:bg-gray-800 whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = voucherJournal;
+                      setVoucherJournal(null);
+                      handleCopyJournal(target);
+                    }}
+                    className="px-3 py-1.5 text-xs bg-[#1c1f24] border border-gray-600 rounded-lg inline-flex items-center gap-1.5 text-gray-200 hover:bg-gray-800 whitespace-nowrap"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Copy to New Journal
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVoucherJournal(null)}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-[#1c1f24] border border-gray-700 rounded-lg text-gray-300 hover:bg-gray-800"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
 
       {/* Create Journal Modal */}
       <Modal
@@ -994,8 +1377,8 @@ export function JournalsAndLedgerView({
                       {isBalanced ? 'Balanced (Debits = Credits)' : `Difference: ${diff.toFixed(2)}`}
                     </span>
                   </td>
-                  <td className="px-3 py-2 text-right font-ledger text-white">{totalDebit.toFixed(2)}</td>
-                  <td className="px-3 py-2 text-right font-ledger text-white">{totalCredit.toFixed(2)}</td>
+                  <td className="px-3 py-2 text-right font-ledger tabular-nums text-white">{totalDebit.toFixed(2)}</td>
+                  <td className="px-3 py-2 text-right font-ledger tabular-nums text-white">{totalCredit.toFixed(2)}</td>
                   <td />
                 </tr>
               </tfoot>
@@ -1064,13 +1447,19 @@ export function JournalsAndLedgerView({
 export function ChartOfAccountsView({
   org,
   accounts,
+  trialBalance = null,
+  onDrillDown,
   onRefresh,
 }: {
   org: Organization;
   accounts: Account[];
+  trialBalance?: TrialBalanceReport | null;
+  onDrillDown?: (accountId: number) => void;
   onRefresh: () => void;
 }) {
+  const canEdit = ['owner', 'admin', 'accountant'].includes(org.memberRole);
   const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [searchTerm, setSearchTerm] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -1080,7 +1469,50 @@ export function ChartOfAccountsView({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const visible = accounts.filter((a) => (typeFilter === 'all' ? true : a.accountType === typeFilter));
+  // Edit existing account modal state
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editSubType, setEditSubType] = useState('');
+  const [editTaxCode, setEditTaxCode] = useState('GST_10');
+  const [editDescription, setEditDescription] = useState('');
+  const [editIsActive, setEditIsActive] = useState(true);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState('');
+
+  const tbRowById = new Map((trialBalance?.rows || []).map((r) => [r.accountId, r]));
+
+  const getClosingBalanceCents = (a: Account): number => {
+    const row = tbRowById.get(a.id);
+    if (!row) {
+      return a.normalBalance === 'debit'
+        ? (Number(a.openingDebitCents) || 0) - (Number(a.openingCreditCents) || 0)
+        : (Number(a.openingCreditCents) || 0) - (Number(a.openingDebitCents) || 0);
+    }
+    return a.normalBalance === 'debit'
+      ? row.closingDebitCents - row.closingCreditCents
+      : row.closingCreditCents - row.closingDebitCents;
+  };
+
+  const categoryCounts: Record<string, number> = {
+    all: accounts.length,
+    asset: accounts.filter((a) => a.accountType === 'asset').length,
+    liability: accounts.filter((a) => a.accountType === 'liability').length,
+    equity: accounts.filter((a) => a.accountType === 'equity').length,
+    revenue: accounts.filter((a) => a.accountType === 'revenue').length,
+    cogs: accounts.filter((a) => a.accountType === 'cogs').length,
+    expense: accounts.filter((a) => a.accountType === 'expense').length,
+  };
+
+  const visible = accounts.filter((a) => {
+    if (typeFilter !== 'all' && a.accountType !== typeFilter) return false;
+    if (searchTerm.trim()) {
+      const q = searchTerm.trim().toLowerCase();
+      return [a.code, a.name, a.subType, a.taxCode, a.accountType].some((v) =>
+        String(v || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1099,68 +1531,213 @@ export function ChartOfAccountsView({
     }
   };
 
+  const openEdit = (a: Account) => {
+    setEditError('');
+    setEditingAccount(a);
+    setEditName(a.name);
+    setEditSubType(a.subType);
+    setEditTaxCode(a.taxCode || 'NONE');
+    setEditDescription(a.description || '');
+    setEditIsActive(a.isActive !== false);
+  };
+
+  const handleUpdateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAccount) return;
+    setEditBusy(true);
+    setEditError('');
+    try {
+      await mybukApi.updateAccount(org.id, editingAccount.id, {
+        name: editName.trim(),
+        subType: editSubType.trim() || editingAccount.subType,
+        taxCode: editTaxCode,
+        description: editDescription.trim(),
+        isActive: editIsActive,
+      });
+      setEditingAccount(null);
+      onRefresh();
+    } catch (err: any) {
+      setEditError(err?.message || 'Failed to update account.');
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    downloadCsv(
+      `MyBUK_Chart_of_Accounts_${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Code', 'Account Name', 'Type', 'Sub-Type', 'Normal Balance', 'Tax Rule', `YTD Balance (${org.currency})`, 'Status'],
+      visible.map((a) => [
+        a.code,
+        a.name,
+        a.accountType,
+        a.subType.replace(/_/g, ' '),
+        a.normalBalance,
+        a.taxCode,
+        (getClosingBalanceCents(a) / 100).toFixed(2),
+        a.isActive === false ? 'Archived' : 'Active',
+      ])
+    );
+  };
+
+  const tabMeta = [
+    { id: 'all', label: 'All Accounts' },
+    { id: 'asset', label: 'Assets' },
+    { id: 'liability', label: 'Liabilities' },
+    { id: 'equity', label: 'Equity' },
+    { id: 'revenue', label: 'Revenue' },
+    { id: 'cogs', label: 'COGS' },
+    { id: 'expense', label: 'Expenses' },
+  ];
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">Chart of Accounts</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            {accounts.length} configured accounts · Standard PNG SME structure
+            {accounts.length} configured accounts · Click any account row to drill into General Ledger transactions
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" /> Add Account
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={visible.length === 0}
+            className="px-3 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setError('');
+              setShowAdd(true);
+            }}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" /> Add Account
+          </button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {['all', 'asset', 'liability', 'equity', 'revenue', 'cogs', 'expense'].map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTypeFilter(t)}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-xl border capitalize transition ${
-              typeFilter === t
-                ? 'bg-[#f5a623] text-gray-950 border-[#f5a623]'
-                : 'bg-[#2b2f36] text-gray-300 border-gray-700 hover:bg-[#343942]'
-            }`}
-          >
-            {t === 'cogs' ? 'COGS' : t}
-          </button>
-        ))}
+      {/* Category Tabs with Counts + Search */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-700/80 pb-3">
+        <div className="flex flex-wrap gap-1.5">
+          {tabMeta.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTypeFilter(t.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                typeFilter === t.id
+                  ? 'bg-[#f5a623] text-gray-950 font-bold'
+                  : 'bg-[#2b2f36] text-gray-300 border border-gray-700 hover:bg-[#343942]'
+              }`}
+            >
+              <span>{t.label}</span>
+              <span
+                className={`text-[11px] font-ledger tabular-nums px-1.5 py-0.5 rounded ${
+                  typeFilter === t.id ? 'bg-gray-950/15 text-gray-950' : 'bg-[#1c1f24] text-gray-400'
+                }`}
+              >
+                {categoryCounts[t.id] || 0}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2" />
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Filter code, name, tax code..."
+            className="pl-8 pr-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg w-56 focus:outline-none focus:border-[#f5a623]"
+          />
+        </div>
       </div>
 
       <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
-        <table className="w-full text-xs">
-          <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
-            <tr>
-              <th className="text-left px-4 py-2.5 font-semibold">Code</th>
-              <th className="text-left px-4 py-2.5 font-semibold">Account Name</th>
-              <th className="text-left px-4 py-2.5 font-semibold">Category</th>
-              <th className="text-left px-4 py-2.5 font-semibold">Normal Balance</th>
-              <th className="text-left px-4 py-2.5 font-semibold">Tax Rule</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-700/60">
-            {visible.map((a) => (
-              <tr key={a.id} className="hover:bg-[#343942]/50">
-                <td className="px-4 py-2.5 font-ledger font-semibold text-[#f5a623]">{a.code}</td>
-                <td className="px-4 py-2.5 text-white font-medium">{a.name}</td>
-                <td className="px-4 py-2.5 uppercase text-gray-400">
-                  {a.accountType} · {a.subType.replace(/_/g, ' ')}
-                </td>
-                <td className="px-4 py-2.5 uppercase text-gray-300">{a.normalBalance}</td>
-                <td className="px-4 py-2.5 font-ledger text-gray-300">{a.taxCode}</td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
+              <tr>
+                <th className="text-left px-4 py-2.5 font-semibold">Code</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Account Name</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Type & Sub-Type</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Tax Rule</th>
+                <th className="text-right px-4 py-2.5 font-semibold">YTD Balance</th>
+                <th className="text-left px-4 py-2.5 font-semibold">Status</th>
+                {canEdit && <th className="text-right px-4 py-2.5 font-semibold">Action</th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-gray-700/60">
+              {visible.length === 0 ? (
+                <tr>
+                  <td colSpan={canEdit ? 7 : 6} className="px-4 py-8 text-center text-gray-400">
+                    No accounts match your filter.
+                  </td>
+                </tr>
+              ) : (
+                visible.map((a) => {
+                  const balCents = getClosingBalanceCents(a);
+                  const isArchived = a.isActive === false;
+                  return (
+                    <tr
+                      key={a.id}
+                      onClick={() => onDrillDown && onDrillDown(a.id)}
+                      className={`hover:bg-[#343942]/50 transition ${onDrillDown ? 'cursor-pointer' : ''} ${
+                        isArchived ? 'opacity-60' : ''
+                      }`}
+                      title={onDrillDown ? 'Click to inspect General Ledger lines' : undefined}
+                    >
+                      <td className="px-4 py-2.5 font-ledger font-semibold text-[#f5a623] tabular-nums whitespace-nowrap">
+                        {a.code}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <div className="text-white font-medium">{a.name}</div>
+                        {a.description && (
+                          <div className="text-[11px] text-gray-400 truncate max-w-xs">{a.description}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 uppercase text-gray-400 whitespace-nowrap">
+                        {a.accountType} · {a.subType.replace(/_/g, ' ')}
+                      </td>
+                      <td className="px-4 py-2.5 font-ledger text-gray-300 whitespace-nowrap">{a.taxCode}</td>
+                      <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums whitespace-nowrap">
+                        {formatMoney(balCents, org.currency)}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <LedgerStatusLabel tone={isArchived ? 'slate' : 'emerald'}>
+                          {isArchived ? 'Archived' : 'Active'}
+                        </LedgerStatusLabel>
+                      </td>
+                      {canEdit && (
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEdit(a);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-gray-200 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] hover:text-[#f5a623] rounded-lg transition whitespace-nowrap"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
+      {/* Add Account Modal */}
       <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="Add Chart of Accounts Entry">
         <form onSubmit={handleAdd} className="space-y-4">
           {error && <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-2.5">{error}</div>}
@@ -1239,6 +1816,112 @@ export function ChartOfAccountsView({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Edit Account Modal */}
+      <Modal
+        isOpen={Boolean(editingAccount)}
+        onClose={() => !editBusy && setEditingAccount(null)}
+        title={editingAccount ? `Edit Account · ${editingAccount.code}` : 'Edit Account'}
+      >
+        {editingAccount && (
+          <form onSubmit={handleUpdateAccount} className="space-y-4">
+            {editError && (
+              <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-2.5">
+                {editError}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">Account Code (Fixed)</label>
+                <input
+                  type="text"
+                  disabled
+                  value={editingAccount.code}
+                  className={`w-full ${darkInput} font-ledger opacity-70`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1">Type (Fixed)</label>
+                <input
+                  type="text"
+                  disabled
+                  value={editingAccount.accountType.toUpperCase()}
+                  className={`w-full ${darkInput} opacity-70`}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Account Name *</label>
+              <input
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-xl focus:outline-none focus:border-[#f5a623]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">Sub-Type</label>
+                <input
+                  type="text"
+                  value={editSubType}
+                  onChange={(e) => setEditSubType(e.target.value)}
+                  className={`w-full ${darkInput}`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">Default Tax Rule</label>
+                <select
+                  value={editTaxCode}
+                  onChange={(e) => setEditTaxCode(e.target.value)}
+                  className={`w-full ${darkInput}`}
+                >
+                  <option value="GST_10">GST 10%</option>
+                  <option value="EXEMPT">GST Exempt</option>
+                  <option value="NONE">No Tax</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Description / Guidance</label>
+              <input
+                type="text"
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                placeholder="Optional account usage notes..."
+                className={`w-full ${darkInput}`}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-gray-300">
+              <input
+                type="checkbox"
+                checked={editIsActive}
+                onChange={(e) => setEditIsActive(e.target.checked)}
+                className="rounded border-gray-600 bg-[#1c1f24] text-[#f5a623]"
+              />
+              Account is Active (uncheck to archive from dropdown pickers)
+            </label>
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+              <button
+                type="button"
+                disabled={editBusy}
+                onClick={() => setEditingAccount(null)}
+                className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 rounded-xl text-gray-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={editBusy || !editName.trim()}
+                className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl disabled:opacity-50"
+              >
+                {editBusy ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

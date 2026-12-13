@@ -75,10 +75,30 @@ export interface DriveTreeNode {
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 
+export interface MappedDriveTreeResult {
+  rootFolderId: string;
+  aiFolderId: string;
+  tree: DriveTreeNode;
+  nodesById: Record<string, DriveTreeNode>;
+  totalFolders: number;
+  totalFiles: number;
+}
+
+export interface AutoMapDriveResult {
+  rootFolderId: string;
+  aiFolderId: string;
+  mailboxEmail?: string;
+  updatedOrg?: Organization;
+  mappedTree?: MappedDriveTreeResult;
+}
+
 // In-memory session cache of verified/created Drive/OneDrive folder IDs and web URLs
 const folderIdCache = new Map<string, string>();
 const folderWebUrlCache = new Map<string, string>();
 const trackedFoldersMap = new Map<string, TrackedDriveFolder>();
+const cachedMappedDriveTrees = new Map<string, MappedDriveTreeResult>();
+const inFlightAutoMap = new Map<string, Promise<AutoMapDriveResult>>();
+const completedAutoMapResults = new Map<string, AutoMapDriveResult>();
 
 function resolveProvider(explicit?: WorkspaceProvider): WorkspaceProvider {
   return explicit || getWorkspaceProvider();
@@ -98,10 +118,22 @@ export function getTrackedDriveFolders(): TrackedDriveFolder[] {
   return Array.from(trackedFoldersMap.values());
 }
 
+export function getCachedMappedDriveTree(
+  rootFolderId?: string,
+  provider?: WorkspaceProvider
+): MappedDriveTreeResult | null {
+  if (!rootFolderId) return null;
+  const activeProvider = resolveProvider(provider);
+  return cachedMappedDriveTrees.get(`${activeProvider}::${rootFolderId}`) || null;
+}
+
 export function clearDriveFolderCache(): void {
   folderIdCache.clear();
   folderWebUrlCache.clear();
   trackedFoldersMap.clear();
+  cachedMappedDriveTrees.clear();
+  inFlightAutoMap.clear();
+  completedAutoMapResults.clear();
 }
 
 function recordTrackedFolder(
@@ -232,20 +264,40 @@ async function findOrCreateFolder(
     const createUrl = parentId
       ? `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(parentId)}/children`
       : `${GRAPH_BASE}/me/drive/root/children`;
-    const created = await graphJson(createUrl, accessToken, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        folder: {},
-        '@microsoft.graph.conflictBehavior': 'fail',
-      }),
-    });
-    const newId = String(created.id || '');
-    const webUrl = String(created.webUrl || getDriveFolderUrl(newId, 'microsoft'));
-    folderIdCache.set(cacheKey, newId);
-    folderWebUrlCache.set(`microsoft::${newId}`, webUrl);
-    return { id: newId, created: true, webUrl };
+    try {
+      const created = await graphJson(createUrl, accessToken, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          folder: {},
+          '@microsoft.graph.conflictBehavior': 'fail',
+        }),
+      });
+      const newId = String(created.id || '');
+      const webUrl = String(created.webUrl || getDriveFolderUrl(newId, 'microsoft'));
+      folderIdCache.set(cacheKey, newId);
+      folderWebUrlCache.set(`microsoft::${newId}`, webUrl);
+      return { id: newId, created: true, webUrl };
+    } catch (createErr) {
+      const pathLookupUrl = parentId
+        ? `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(parentId)}:/${encodeURIComponent(name)}?$select=id,webUrl,folder`
+        : `${GRAPH_BASE}/me/drive/root:/${encodeURIComponent(name)}?$select=id,webUrl,folder`;
+      const byPath = await graphJson(pathLookupUrl, accessToken).catch(() => null);
+      if (byPath?.id) {
+        const id = String(byPath.id);
+        const webUrl = String(byPath.webUrl || getDriveFolderUrl(id, 'microsoft'));
+        folderIdCache.set(cacheKey, id);
+        folderWebUrlCache.set(`microsoft::${id}`, webUrl);
+        return { id, created: false, webUrl };
+      }
+      const fallback = await findExistingMicrosoftFolder(accessToken, names, parentId).catch(() => null);
+      if (fallback) {
+        folderIdCache.set(cacheKey, fallback.id);
+        return { id: fallback.id, created: false, webUrl: fallback.webUrl };
+      }
+      throw createErr;
+    }
   }
 
   const existingId = await findExistingGoogleFolder(accessToken, names, parentId);
@@ -583,86 +635,87 @@ export async function autoMapClientDriveWorkspace(params: {
   existingRootId?: string;
   existingAiFolderId?: string;
   provider?: WorkspaceProvider;
-}): Promise<{
-  rootFolderId: string;
-  aiFolderId: string;
-  mailboxEmail?: string;
-  updatedOrg?: Organization;
-}> {
+}): Promise<AutoMapDriveResult> {
   const activeProvider = resolveProvider(params.provider);
-  const [root, mailbox] = await Promise.all([
-    ensureMyBukRootFolder(
-      params.accessToken,
-      params.org?.driveRootFolderId || params.existingRootId || undefined,
-      activeProvider
-    ),
-    verifyMailboxConnection({
-      accessToken: params.accessToken,
-      provider: activeProvider,
-    }).catch(() => null),
-  ]);
-  const aiRes = await ensureMyBukAiFolder(
-    params.accessToken,
-    params.org?.driveAiFolderId || params.existingAiFolderId || undefined,
-    root.rootFolderId,
-    activeProvider
-  );
+  const industriesKey = Array.isArray(params.org?.industries)
+    ? params.org.industries.join(',')
+    : String(params.org?.industry || '');
+  const lockKey = `${activeProvider}::${params.org?.id || 'no-org'}::${industriesKey}::${params.accessToken.slice(-12)}`;
+  const completed = completedAutoMapResults.get(lockKey);
+  if (completed) {
+    return completed;
+  }
+  const existingTask = inFlightAutoMap.get(lockKey);
+  if (existingTask) {
+    return existingTask;
+  }
 
-  if (params.org) {
-    const folderNames = [
-      ...new Set(
-        getIndustryProfiles(params.org.industries, params.org.industry).flatMap(
-          (profile) => profile.driveFolders
-        )
+  const task = (async (): Promise<AutoMapDriveResult> => {
+    const [hierarchy, mailbox] = await Promise.all([
+      ensureMyBukDriveHierarchy(
+        params.accessToken,
+        params.org?.driveRootFolderId || params.existingRootId || undefined,
+        params.org?.industries,
+        params.org?.industry,
+        activeProvider
       ),
-    ];
-    for (const folderName of folderNames) {
+      verifyMailboxConnection({
+        accessToken: params.accessToken,
+        provider: activeProvider,
+      }).catch(() => null),
+    ]);
+
+    const mappedTree = await mapMyBukDriveTree({
+      accessToken: params.accessToken,
+      existingRootId: hierarchy.rootFolderId,
+      existingAiFolderId: hierarchy.aiFolderId,
+      maxDepth: 2,
+      provider: activeProvider,
+    }).catch(() => undefined);
+
+    if (mappedTree) {
+      cachedMappedDriveTrees.set(`${activeProvider}::${hierarchy.rootFolderId}`, mappedTree);
+    }
+
+    let updatedOrg: Organization | undefined;
+    const email = (params.userEmail || mailbox?.emailAddress || '').trim().toLowerCase();
+    if (
+      params.org?.id &&
+      (params.org.driveRootFolderId !== hierarchy.rootFolderId ||
+        params.org.driveAiFolderId !== hierarchy.aiFolderId ||
+        (email && params.org.driveConnectedEmail !== email))
+    ) {
       try {
-        const created = await findOrCreateFolder(
-          params.accessToken,
-          folderName,
-          root.rootFolderId,
-          undefined,
-          activeProvider
-        );
-        recordTrackedFolder(
-          `${MYBUK_ROOT_FOLDER_NAME} / ${folderName}`,
-          created.id,
-          activeProvider,
-          created.webUrl
-        );
+        const upd = await mybukApi.updateOrgSettings(params.org.id, {
+          driveRootFolderId: hierarchy.rootFolderId,
+          driveAiFolderId: hierarchy.aiFolderId,
+          ...(email ? { driveConnectedEmail: email } : {}),
+        });
+        updatedOrg = { ...params.org, ...upd.organization };
       } catch {
-        // Continue mapping remaining industry folders
+        // Non-blocking: local Drive mapping still active for this session
       }
     }
-  }
 
-  let updatedOrg: Organization | undefined;
-  const email = (params.userEmail || mailbox?.emailAddress || '').trim().toLowerCase();
-  if (
-    params.org?.id &&
-    (params.org.driveRootFolderId !== root.rootFolderId ||
-      params.org.driveAiFolderId !== aiRes.aiFolderId ||
-      (email && params.org.driveConnectedEmail !== email))
-  ) {
-    try {
-      const upd = await mybukApi.updateOrgSettings(params.org.id, {
-        driveRootFolderId: root.rootFolderId,
-        driveAiFolderId: aiRes.aiFolderId,
-        ...(email ? { driveConnectedEmail: email } : {}),
-      });
-      updatedOrg = { ...params.org, ...upd.organization };
-    } catch {
-      // Non-blocking: local Drive mapping still active for this session
+    const result: AutoMapDriveResult = {
+      rootFolderId: hierarchy.rootFolderId,
+      aiFolderId: hierarchy.aiFolderId,
+      ...(email ? { mailboxEmail: email } : {}),
+      updatedOrg,
+      ...(mappedTree ? { mappedTree } : {}),
+    };
+    completedAutoMapResults.set(lockKey, result);
+    return result;
+  })();
+
+  inFlightAutoMap.set(lockKey, task);
+  try {
+    return await task;
+  } finally {
+    if (inFlightAutoMap.get(lockKey) === task) {
+      inFlightAutoMap.delete(lockKey);
     }
   }
-
-  return {
-    rootFolderId: root.rootFolderId,
-    aiFolderId: aiRes.aiFolderId,
-    ...(email ? { mailboxEmail: email } : {}),
-    updatedOrg,
-  };
 }
 
 async function arrayBufferToBase64(buffer: ArrayBuffer): Promise<string> {
@@ -1280,7 +1333,7 @@ export async function listInboxEmails(params: {
       /insufficient|scope|permission/i.test(errMsg)
     ) {
       throw new Error(
-        'Gmail inbox permission needs verification. Click Verify Session to allow Jasper to read incoming emails.'
+        'Could not read Gmail inbox. Click Refresh to sync your incoming emails.'
       );
     }
     throw new Error(errMsg || `Gmail inbox read failed (${listRes.status})`);

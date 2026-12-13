@@ -28,17 +28,24 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import {
+  ensureWorkspaceAccessToken,
+  getLinkedProviders,
   getWorkspaceAccessToken,
+  getWorkspaceDriveLabel,
+  getWorkspaceMailLabel,
   getWorkspaceProvider,
   initFirebaseAuth,
   signInWithWorkspaceProvider,
   signOutMyBuk,
+  unlinkWorkspaceProvider,
   type WorkspaceProvider,
 } from './lib/firebase';
 import {
   autoMapClientDriveWorkspace,
   clearDriveFolderCache,
+  listInboxEmails,
   syncDriveIndustryStructure,
+  type InboxEmailMessage,
 } from './lib/workspaceClient';
 import { getIndustryProfiles } from './lib/industryProfiles';
 import {
@@ -55,6 +62,11 @@ import {
 } from './services/mybukApi';
 import { computeBusinessManagerPulse } from './lib/businessManagerPure';
 import { ClaudiaRingMark } from './components/Formatters';
+import {
+  EmailReaderModal,
+  MessengerInboxControl,
+  NewEmailNotificationToast,
+} from './components/InboxMessenger';
 import { SignInScreen, BusinessOnboardingForm } from './components/OnboardingAuthScreen';
 import { DashboardView, AiAccountantView, type NavSection } from './components/DashboardAndAiView';
 import { BusinessManagerView } from './components/BusinessManagerView';
@@ -66,11 +78,10 @@ import {
   JournalsAndLedgerView,
   ChartOfAccountsView,
 } from './components/AccountingCoreViews';
-import {
-  InvoicesAndExpensesView,
-  ContactsView,
-  BankingView,
-} from './components/OperationsViews';
+import { ContactsView } from './components/OperationsViews';
+import { SalesInvoicingView } from './components/SalesInvoicingView';
+import { PurchasesInvoicingView } from './components/PurchasesInvoicingView';
+import { BankingXeroView } from './components/BankingXeroView';
 import {
   PayrollView,
   FixedAssetsView,
@@ -99,51 +110,41 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    heading: 'Business Advisory',
+    heading: 'Operations & Team',
+    items: [
+      { id: 'contacts', label: 'Clients & Vendors', icon: Users },
+      { id: 'inventory', label: 'Inventory & Stock', icon: Package },
+      { id: 'payroll', label: 'Team & Payroll', icon: Wallet },
+      { id: 'documents', label: 'File Manager', icon: FolderSync },
+    ],
+  },
+  {
+    heading: 'Advisory & Planning',
     items: [
       { id: 'performance', label: 'Business Performance', icon: BarChart3 },
       { id: 'valuation', label: 'My Business Valuation', icon: TrendingUp },
       { id: 'scenarios', label: 'What-If Scenarios', icon: BrainCircuit },
+      { id: 'budgets', label: 'Plans & Budgets', icon: TrendingUp },
     ],
   },
   {
-    heading: 'Operations',
-    items: [
-      { id: 'contacts', label: 'Clients & Vendors', icon: Users },
-      { id: 'inventory', label: 'Inventory & Stock', icon: Package },
-    ],
-  },
-  {
-    heading: 'File Manager',
-    items: [
-      { id: 'documents', label: 'Browse Files', icon: FolderSync },
-    ],
-  },
-  {
-    heading: 'HRM',
-    items: [
-      { id: 'payroll', label: 'Team & Payroll', icon: Wallet },
-    ],
-  },
-  {
-    heading: 'Accounting & Finance',
+    heading: 'Sales, Billing & Banking',
     items: [
       { id: 'sales', label: 'Quotes & Billing', icon: FileText },
       { id: 'purchases', label: 'Purchasing & Expenses', icon: Receipt },
       { id: 'banking', label: 'Bank & Cash', icon: Landmark },
       { id: 'assets', label: 'Property & Equipment', icon: HardDrive },
       { id: 'liabilities', label: 'Loans & Credit', icon: CreditCard },
-      { id: 'budgets', label: 'Plans & Budgets', icon: TrendingUp },
+    ],
+  },
+  {
+    heading: 'Ledger, Tax & Company',
+    items: [
       { id: 'taxation', label: 'Compliance & Tax', icon: Percent },
       { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
       { id: 'trial_balance', label: 'Trial Balance', icon: Scale },
       { id: 'journals', label: 'General Ledger', icon: BookOpen },
       { id: 'coa', label: 'Account Categories', icon: ListTree },
-    ],
-  },
-  {
-    heading: 'Administration',
-    items: [
       { id: 'settings', label: 'Company & Team', icon: Settings },
     ],
   },
@@ -167,6 +168,7 @@ export default function App() {
   const [autoDriveEmail, setAutoDriveEmail] = useState('');
   const [signInBusyProvider, setSignInBusyProvider] = useState<WorkspaceProvider | null>(null);
   const [authError, setAuthError] = useState('');
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
 
   const [dbUser, setDbUser] = useState<MyBukUser | null>(null);
   const [plans, setPlans] = useState<Record<string, SubscriptionPlan>>({});
@@ -177,7 +179,9 @@ export default function App() {
   const [navHistory, setNavHistory] = useState<NavSection[]>([]);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const inboxMenuRef = useRef<HTMLDivElement | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [inboxPopoverOpen, setInboxPopoverOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopMenuCollapsed, setDesktopMenuCollapsed] = useState(false);
   const [collapsedNavGroups, setCollapsedNavGroups] = useState<Record<string, boolean>>(() => {
@@ -195,6 +199,18 @@ export default function App() {
   const [startContextualAiChat, setStartContextualAiChat] = useState(false);
   const [contextualAiOpen, setContextualAiOpen] = useState(false);
   const [drillDownAccountId, setDrillDownAccountId] = useState<number | null>(null);
+  const [inboxEmails, setInboxEmails] = useState<InboxEmailMessage[]>([]);
+  const [syncingInbox, setSyncingInbox] = useState(false);
+  const [inboxError, setInboxError] = useState('');
+  const [readingEmail, setReadingEmail] = useState<InboxEmailMessage | null>(null);
+  const [openedEmailIds, setOpenedEmailIds] = useState<Record<string, boolean>>({});
+  const [newEmailToast, setNewEmailToast] = useState<InboxEmailMessage | null>(null);
+  const knownEmailIdsRef = useRef<Set<string>>(new Set());
+  const hasInitialInboxSyncRef = useRef(false);
+  const [draftEmailTrigger, setDraftEmailTrigger] = useState<{
+    email: InboxEmailMessage;
+    seq: number;
+  } | null>(null);
 
   const [loadingOrgData, setLoadingOrgData] = useState(false);
   const workspaceRequestRef = useRef(0);
@@ -233,6 +249,58 @@ export default function App() {
     setOrganizations((prev) => prev.map((o) => (o.id === upd.id ? upd : o)));
   };
 
+  const currentUidRef = useRef<string | null>(null);
+
+  const resetAllAccountAndOrgState = () => {
+    workspaceRequestRef.current += 1;
+    clearDriveFolderCache();
+    setProfileLoadFailed(false);
+    setDbUser(null);
+    setOrganizations([]);
+    setActiveOrgId(null);
+    setLoadedWorkspaceOrgId(null);
+    setWorkspaceError('');
+    setLoadingOrgData(false);
+    setAccounts([]);
+    setStatements(null);
+    setArAgeing(null);
+    setApAgeing(null);
+    setPeriods([]);
+    setJournals([]);
+    setContacts([]);
+    setInvoices([]);
+    setBankAccounts([]);
+    setBankTransactions([]);
+    setEmployees([]);
+    setPayrollRuns([]);
+    setAssets([]);
+    setLiabilities([]);
+    setInventoryItems([]);
+    setInventoryMovements([]);
+    setTaxConfigs([]);
+    setTaxFilings([]);
+    setTaxLive(null);
+    setDocuments([]);
+    setBusinessTasks([]);
+    setComplianceItems([]);
+    setBudgets([]);
+    setDriveConnected(false);
+    setAutoDriveRootId('');
+    setAutoDriveAiId('');
+    setAutoDriveEmail('');
+    setInboxEmails([]);
+    setInboxError('');
+    setReadingEmail(null);
+    setOpenedEmailIds({});
+    setNewEmailToast(null);
+    knownEmailIdsRef.current.clear();
+    hasInitialInboxSyncRef.current = false;
+    setDraftEmailTrigger(null);
+    setContextualAiOpen(false);
+    setStartContextualAiChat(false);
+    setDrillDownAccountId(null);
+  };
+
   useEffect(() => {
     mybukApi
       .getPlans()
@@ -241,30 +309,47 @@ export default function App() {
 
     const unsub = initFirebaseAuth(async (user, idToken, wsToken, redirectError) => {
       if (redirectError) {
-        setAuthError(redirectError.message || 'Google authentication failed.');
+        setAuthError(redirectError.message || 'Authentication failed.');
       }
-      setDriveConnected(Boolean(wsToken || getWorkspaceAccessToken()));
+      const initialToken = wsToken || getWorkspaceAccessToken();
       if (!user || !idToken) {
+        currentUidRef.current = null;
         setSignedInUid(null);
-        setDbUser(null);
-        setOrganizations([]);
-        setActiveOrgId(null);
+        resetAllAccountAndOrgState();
         setAuthReady(true);
         return;
       }
-      setSignedInUid(user.uid);
+
+      const uid = user.uid;
+      if (currentUidRef.current !== uid) {
+        if (currentUidRef.current !== null) {
+          setActiveNav('dashboard');
+          setNavHistory([]);
+        }
+        resetAllAccountAndOrgState();
+        currentUidRef.current = uid;
+      }
+      setDriveConnected(Boolean(initialToken));
+
       try {
         const me = await mybukApi.getMe();
+        if (currentUidRef.current !== uid) return;
         const nextOrgs = Array.isArray(me?.organizations) ? me.organizations : [];
+        setProfileLoadFailed(false);
+        setAuthError('');
         setDbUser(me?.user || null);
         setOrganizations(nextOrgs);
-        if (nextOrgs.length > 0) {
-          setActiveOrgId((prev) =>
-            prev && nextOrgs.some((o) => o.id === prev) ? prev : nextOrgs[0].id
-          );
-        }
+        setActiveOrgId((prev) =>
+          prev && nextOrgs.some((o) => o.id === prev)
+            ? prev
+            : nextOrgs[0]?.id ?? null
+        );
+        setSignedInUid(uid);
       } catch (err: any) {
-        setAuthError(err?.message || 'Failed to load user workspace.');
+        if (currentUidRef.current !== uid) return;
+        setProfileLoadFailed(true);
+        setAuthError(formatWorkspaceAuthError(err));
+        setSignedInUid(uid);
       } finally {
         setAuthReady(true);
       }
@@ -274,15 +359,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!accountMenuOpen) return;
+    if (!accountMenuOpen && !inboxPopoverOpen) return;
 
     const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !accountMenuRef.current?.contains(event.target)) {
+      if (
+        accountMenuOpen &&
+        event.target instanceof Node &&
+        !accountMenuRef.current?.contains(event.target)
+      ) {
         setAccountMenuOpen(false);
+      }
+      if (
+        inboxPopoverOpen &&
+        event.target instanceof Node &&
+        !inboxMenuRef.current?.contains(event.target)
+      ) {
+        setInboxPopoverOpen(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAccountMenuOpen(false);
+      if (event.key === 'Escape') {
+        setAccountMenuOpen(false);
+        setInboxPopoverOpen(false);
+      }
     };
 
     document.addEventListener('pointerdown', handlePointerDown);
@@ -291,7 +390,15 @@ export default function App() {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [accountMenuOpen]);
+  }, [accountMenuOpen, inboxPopoverOpen]);
+
+  useEffect(() => {
+    if (!newEmailToast) return;
+    const timer = window.setTimeout(() => {
+      setNewEmailToast((current) => (current?.id === newEmailToast.id ? null : current));
+    }, 10000);
+    return () => window.clearTimeout(timer);
+  }, [newEmailToast]);
 
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
@@ -402,7 +509,20 @@ export default function App() {
   }, [activeOrg?.id, startDate, endDate]);
 
   useEffect(() => {
-    if (!activeOrg?.id) return;
+    if (!activeOrg?.id || !signedInUid) return;
+    const effectUid = currentUidRef.current;
+    if (!effectUid || effectUid !== signedInUid) return;
+
+    if (activeOrg.driveRootFolderId && !autoDriveRootId) {
+      setAutoDriveRootId(activeOrg.driveRootFolderId);
+    }
+    if (activeOrg.driveAiFolderId && !autoDriveAiId) {
+      setAutoDriveAiId(activeOrg.driveAiFolderId);
+    }
+    if (activeOrg.driveConnectedEmail && !autoDriveEmail) {
+      setAutoDriveEmail(activeOrg.driveConnectedEmail);
+    }
+
     const token = getWorkspaceAccessToken();
     if (!token && !autoDriveRootId && !autoDriveAiId) return;
 
@@ -413,25 +533,29 @@ export default function App() {
         provider,
         org: activeOrg,
         userEmail: dbUser?.email || autoDriveEmail || undefined,
-        existingRootId: autoDriveRootId || undefined,
-        existingAiFolderId: autoDriveAiId || undefined,
+        existingRootId: activeOrg.driveRootFolderId || autoDriveRootId || undefined,
+        existingAiFolderId: activeOrg.driveAiFolderId || autoDriveAiId || undefined,
       })
         .then((mapped) => {
+          if (currentUidRef.current !== effectUid) return;
           setAutoDriveRootId(mapped.rootFolderId);
           setAutoDriveAiId(mapped.aiFolderId);
+          if (mapped.mailboxEmail) setAutoDriveEmail(mapped.mailboxEmail);
           if (mapped.updatedOrg) {
             handleOrgUpdated(mapped.updatedOrg);
           }
         })
         .catch(() => {
+          if (currentUidRef.current !== effectUid) return;
           void syncDriveIndustryStructure({
             org: activeOrg,
             folderNames: [...new Set(
               getIndustryProfiles(activeOrg.industries, activeOrg.industry)
                 .flatMap((profile) => profile.driveFolders)
             )],
-            existingRootId: autoDriveRootId || undefined,
+            existingRootId: activeOrg.driveRootFolderId || autoDriveRootId || undefined,
             onRootSynced: (rootFolderId, updatedOrg) => {
+              if (currentUidRef.current !== effectUid) return;
               setAutoDriveRootId(rootFolderId);
               if (updatedOrg) handleOrgUpdated(updatedOrg);
             },
@@ -447,51 +571,174 @@ export default function App() {
           ...(autoDriveAiId && !activeOrg.driveAiFolderId ? { driveAiFolderId: autoDriveAiId } : {}),
           ...(autoDriveEmail ? { driveConnectedEmail: autoDriveEmail } : {}),
         })
-        .then((r) => handleOrgUpdated({ ...activeOrg, ...r.organization }))
+        .then((r) => {
+          if (currentUidRef.current !== effectUid) return;
+          handleOrgUpdated({ ...activeOrg, ...r.organization });
+        })
         .catch(() => {});
     }
-  }, [activeOrg?.id, activeOrg?.name, activeOrg?.industry, activeOrg?.industries, activeOrg?.driveRootFolderId, activeOrg?.driveAiFolderId, driveConnected, autoDriveRootId, autoDriveAiId]);
+  }, [signedInUid, activeOrg?.id, activeOrg?.name, activeOrg?.industry, activeOrg?.industries, activeOrg?.driveRootFolderId, activeOrg?.driveAiFolderId, driveConnected, autoDriveRootId, autoDriveAiId]);
 
-  const loadCurrentUser = async () => {
+  const syncAppInbox = async (silent = false): Promise<InboxEmailMessage[] | null> => {
+    const token = getWorkspaceAccessToken();
+    if (!token) {
+      setInboxEmails([]);
+      return null;
+    }
+    if (!silent) {
+      setSyncingInbox(true);
+    }
+    setInboxError('');
+    try {
+      const msgs = await listInboxEmails({
+        accessToken: token,
+        maxResults: 12,
+      });
+      if (hasInitialInboxSyncRef.current) {
+        const newlyArrived = msgs.find(
+          (m) => m.isUnread && !knownEmailIdsRef.current.has(m.id) && !openedEmailIds[m.id]
+        );
+        if (newlyArrived) {
+          setNewEmailToast(newlyArrived);
+        }
+      } else {
+        const recentThresholdMs = Date.now() - 10 * 60 * 1000;
+        const freshUnread = msgs.find((m) => {
+          if (!m.isUnread || openedEmailIds[m.id]) return false;
+          const receivedMs = m.receivedAt ? new Date(m.receivedAt).getTime() : 0;
+          return receivedMs >= recentThresholdMs;
+        });
+        if (freshUnread) {
+          setNewEmailToast(freshUnread);
+        }
+        hasInitialInboxSyncRef.current = true;
+      }
+      for (const m of msgs) {
+        knownEmailIdsRef.current.add(m.id);
+      }
+      setInboxEmails(msgs);
+      return msgs;
+    } catch (err: any) {
+      setInboxError(err?.message || 'Could not read inbox emails.');
+      return null;
+    } finally {
+      if (!silent) {
+        setSyncingInbox(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!activeOrg?.id || !getWorkspaceAccessToken()) {
+      if (!getWorkspaceAccessToken()) {
+        setInboxEmails([]);
+        setInboxError('');
+      }
+      return;
+    }
+    void syncAppInbox();
+    const timer = window.setInterval(() => {
+      void syncAppInbox(true);
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [activeOrg?.id, driveConnected]);
+
+  const formatWorkspaceAuthError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (raw.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: string };
+        const inner = String(parsed?.error || '').toLowerCase();
+        if (inner.includes('offline') || inner.includes('unavailable')) {
+          return 'Could not connect to your MyBUK cloud workspace. Check your internet connection and click Retry Connection.';
+        }
+        if (inner.includes('permission') || inner.includes('insufficient')) {
+          return 'Your account does not have permission to access this workspace yet. Try signing out and back in.';
+        }
+        if (parsed?.error) return parsed.error;
+      } catch {
+        // Fall through
+      }
+    }
+    return raw || 'Failed to load user workspace.';
+  };
+
+  const loadCurrentUser = async (expectedUid?: string): Promise<Organization[]> => {
+    const targetUid = expectedUid ?? currentUidRef.current;
     setAuthError('');
     try {
       const me = await mybukApi.getMe();
+      if (targetUid && currentUidRef.current !== targetUid) return [];
       const nextOrgs = Array.isArray(me?.organizations) ? me.organizations : [];
+      setProfileLoadFailed(false);
       setDbUser(me?.user || null);
       setOrganizations(nextOrgs);
-      if (nextOrgs.length > 0) {
-        setActiveOrgId((prev) =>
-          prev && nextOrgs.some((o) => o.id === prev) ? prev : nextOrgs[0].id
-        );
-      }
+      setActiveOrgId((prev) =>
+        prev && nextOrgs.some((o) => o.id === prev)
+          ? prev
+          : nextOrgs[0]?.id ?? null
+      );
+      return nextOrgs;
     } catch (err: any) {
-      setAuthError(err?.message || 'Failed to load user workspace.');
+      if (targetUid && currentUidRef.current !== targetUid) return [];
+      setProfileLoadFailed(true);
+      setAuthError(formatWorkspaceAuthError(err));
+      return [];
     }
   };
 
   const handleWorkspaceSignIn = async (
     provider: WorkspaceProvider = getWorkspaceProvider(),
-    forceConsent = false
+    forceConsent = false,
+    basicMicrosoftOnly = false,
+    linkPending = false
   ) => {
+    if (signInBusyProvider) return;
     setSignInBusyProvider(provider);
     setAuthError('');
     try {
-      const res = await signInWithWorkspaceProvider(provider, forceConsent);
+      const res = await signInWithWorkspaceProvider(provider, forceConsent, {
+        basicProfileOnly: basicMicrosoftOnly,
+        linkPending,
+      });
       if (!res) return;
-      setDriveConnected(Boolean(res.workspaceAccessToken));
-      if (res.workspaceAccessToken) {
+      const uid = res.user.uid;
+      const uidChanged = currentUidRef.current !== uid;
+      if (uidChanged) {
+        if (currentUidRef.current !== null) {
+          setActiveNav('dashboard');
+          setNavHistory([]);
+        }
+        resetAllAccountAndOrgState();
+        currentUidRef.current = uid;
+      }
+      const loadedOrgs = await loadCurrentUser(uid);
+      if (currentUidRef.current !== uid) return;
+      setSignedInUid(uid);
+      const targetOrg =
+        (!uidChanged && loadedOrgs.find((o) => o.id === activeOrgId)) ||
+        loadedOrgs[0] ||
+        null;
+      const token = res.workspaceAccessToken;
+      setDriveConnected(Boolean(token));
+      const signedInEmail =
+        res.user.email ||
+        res.user.providerData?.find((p) => p?.email)?.email ||
+        '';
+      if (token) {
         try {
           const mapped = await autoMapClientDriveWorkspace({
-            accessToken: res.workspaceAccessToken,
+            accessToken: token,
             provider: res.provider,
-            org: activeOrg,
-            userEmail: res.user.email || undefined,
-            existingRootId: activeOrg?.driveRootFolderId || autoDriveRootId || undefined,
-            existingAiFolderId: activeOrg?.driveAiFolderId || autoDriveAiId || undefined,
+            org: targetOrg,
+            userEmail: signedInEmail || undefined,
+            existingRootId: targetOrg?.driveRootFolderId || undefined,
+            existingAiFolderId: targetOrg?.driveAiFolderId || undefined,
           });
+          if (currentUidRef.current !== uid) return;
           setAutoDriveRootId(mapped.rootFolderId);
           setAutoDriveAiId(mapped.aiFolderId);
-          setAutoDriveEmail(res.user.email || '');
+          setAutoDriveEmail(signedInEmail || mapped.mailboxEmail || '');
           if (mapped.updatedOrg) {
             handleOrgUpdated(mapped.updatedOrg);
           }
@@ -499,7 +746,6 @@ export default function App() {
           // Non-blocking: Drive mapping can also be re-synced inside File Manager
         }
       }
-      await loadCurrentUser();
     } catch (err: any) {
       setAuthError(
         err?.message ||
@@ -514,14 +760,23 @@ export default function App() {
 
   const handleSignOut = async () => {
     setAccountMenuOpen(false);
+    setInboxPopoverOpen(false);
+    currentUidRef.current = null;
     await signOutMyBuk();
-    clearDriveFolderCache();
     setSignedInUid(null);
-    setDriveConnected(false);
-    setAutoDriveRootId('');
-    setAutoDriveAiId('');
-    setAutoDriveEmail('');
+    setActiveNav('dashboard');
+    setNavHistory([]);
+    resetAllAccountAndOrgState();
     setAuthError('');
+  };
+
+  const handleUnlinkProviderAndSignOut = async (providerToUnlink: WorkspaceProvider) => {
+    try {
+      await unlinkWorkspaceProvider(providerToUnlink);
+    } catch {
+      // Ignore if already unlinked
+    }
+    await handleSignOut();
   };
 
   if (!authReady) {
@@ -536,7 +791,14 @@ export default function App() {
   if (!signedInUid) {
     return (
       <SignInScreen
-        onSignIn={(provider) => handleWorkspaceSignIn(provider, false)}
+        onSignIn={(provider, options) =>
+          handleWorkspaceSignIn(
+            provider,
+            false,
+            Boolean(options?.basicProfileOnly),
+            Boolean(options?.linkPending)
+          )
+        }
         busyProvider={signInBusyProvider}
         error={authError}
       />
@@ -545,7 +807,7 @@ export default function App() {
 
   if (!activeOrg) {
     return (
-      <div className="min-h-screen bg-[#22252a] text-gray-100 flex flex-col">
+      <div key={signedInUid} className="min-h-screen bg-[#22252a] text-gray-100 flex flex-col">
         <header className="bg-[#2b2f36] border-b border-gray-800 px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <ClaudiaRingMark size={32} />
@@ -560,26 +822,58 @@ export default function App() {
           </button>
         </header>
         <main className="max-w-2xl mx-auto w-full p-6 my-8 bg-[#2b2f36] border border-gray-700 rounded-2xl shadow-xl space-y-5">
-          {authError && (
-            <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <span>{authError}</span>
-              <button
-                type="button"
-                onClick={() => void loadCurrentUser()}
-                className="px-3 py-1.5 bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 font-bold rounded-lg whitespace-nowrap"
-              >
-                Retry Connection
-              </button>
+          {profileLoadFailed ? (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <h2 className="font-display text-xl font-semibold text-white">
+                  Unable to reach your workspace
+                </h2>
+                <p className="text-sm text-gray-300">
+                  {authError || 'Could not connect to your MyBUK cloud workspace right now.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void loadCurrentUser()}
+                  className="px-4 py-2 bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 text-xs font-bold rounded-xl whitespace-nowrap transition"
+                >
+                  Retry Connection
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="px-4 py-2 bg-[#1c1f24] border border-gray-700 hover:border-gray-500 text-gray-200 text-xs font-medium rounded-xl whitespace-nowrap transition"
+                >
+                  Sign Out
+                </button>
+              </div>
             </div>
+          ) : (
+            <>
+              {authError && (
+                <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <span>{authError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadCurrentUser()}
+                    className="px-3 py-1.5 bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 font-bold rounded-lg whitespace-nowrap"
+                  >
+                    Retry Connection
+                  </button>
+                </div>
+              )}
+              <BusinessOnboardingForm
+                plans={plans}
+                onCreated={(created) => {
+                  setAuthError('');
+                  setProfileLoadFailed(false);
+                  setOrganizations([created]);
+                  setActiveOrgId(created.id);
+                }}
+              />
+            </>
           )}
-          <BusinessOnboardingForm
-            plans={plans}
-            onCreated={(created) => {
-              setAuthError('');
-              setOrganizations([created]);
-              setActiveOrgId(created.id);
-            }}
-          />
         </main>
       </div>
     );
@@ -658,7 +952,7 @@ export default function App() {
   });
 
   return (
-    <div className={`${activeNav === 'ai' ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-[#22252a] text-gray-100 flex flex-col app-shell-print-hide`}>
+    <div key={signedInUid} className={`${activeNav === 'ai' ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-[#22252a] text-gray-100 flex flex-col app-shell-print-hide`}>
       {/* Top 3-Zone Bar */}
       <header className="bg-[#2b2f36] border-b border-gray-800 h-16 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -685,20 +979,19 @@ export default function App() {
             )}
           </button>
           <div className="flex items-center gap-2.5 shrink-0">
-            <ClaudiaRingMark size={32} />
-            <div className="hidden sm:block">
-              <div className="font-display font-bold text-white text-sm leading-none tracking-tight">MyBUK</div>
-              <div className="text-[11px] text-gray-400 mt-0.5">Your Business Manager.</div>
-            </div>
+            <ClaudiaRingMark size={30} />
+            <span className="hidden sm:inline font-display font-bold text-white text-sm tracking-tight whitespace-nowrap">
+              MyBUK
+            </span>
           </div>
 
-          <div className="h-6 w-px bg-gray-700 hidden sm:block" />
+          <div className="h-5 w-px bg-gray-700 hidden sm:block" />
 
           <select
             value={activeOrg.id}
             onChange={(e) => setActiveOrgId(Number(e.target.value))}
             aria-label="Select business"
-            className="px-2.5 py-1.5 text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl max-w-[130px] sm:max-w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
+            className="px-2.5 py-1.5 text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl max-w-[140px] sm:max-w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
           >
             {orgList.map((o) => (
               <option key={o.id} value={o.id}>
@@ -708,7 +1001,79 @@ export default function App() {
           </select>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {(() => {
+            const unreadCount = inboxEmails.filter(
+              (m) => m.isUnread && !openedEmailIds[m.id]
+            ).length;
+            const handleOpenEmailInPopup = (email: InboxEmailMessage) => {
+              setOpenedEmailIds((prev) => ({ ...prev, [email.id]: true }));
+              setReadingEmail(email);
+              setNewEmailToast((curr) => (curr?.id === email.id ? null : curr));
+            };
+            const handleRefreshMessengerInbox = () => {
+              if (!getWorkspaceAccessToken() || inboxError) {
+                void ensureWorkspaceAccessToken(true)
+                  .then((token) => {
+                    if (token) {
+                      setDriveConnected(true);
+                      void syncAppInbox();
+                    }
+                  })
+                  .catch((err: unknown) => {
+                    setInboxError(
+                      err instanceof Error
+                        ? err.message
+                        : `Could not open ${getWorkspaceMailLabel()} inbox.`
+                    );
+                  });
+                return;
+              }
+              void syncAppInbox();
+            };
+            return (
+              <MessengerInboxControl
+                menuRef={inboxMenuRef}
+                isOpen={inboxPopoverOpen}
+                onToggle={() => {
+                  const next = !inboxPopoverOpen;
+                  setAccountMenuOpen(false);
+                  setInboxPopoverOpen(next);
+                  if (next) {
+                    if (!getWorkspaceAccessToken() || inboxError) {
+                      void ensureWorkspaceAccessToken(true)
+                        .then((token) => {
+                          if (token) {
+                            setDriveConnected(true);
+                            void syncAppInbox();
+                          }
+                        })
+                        .catch((err: unknown) => {
+                          setInboxError(
+                            err instanceof Error
+                              ? err.message
+                              : `Could not open ${getWorkspaceMailLabel()} inbox.`
+                          );
+                        });
+                    } else if (inboxEmails.length === 0 && !syncingInbox) {
+                      void syncAppInbox();
+                    }
+                  }
+                }}
+                onClose={() => setInboxPopoverOpen(false)}
+                emails={inboxEmails}
+                openedEmailIds={openedEmailIds}
+                unreadCount={unreadCount}
+                syncing={syncingInbox}
+                error={inboxError}
+                hasLiveToken={Boolean(getWorkspaceAccessToken())}
+                connectedEmail={activeOrg.driveConnectedEmail || dbUser?.email || undefined}
+                onRefresh={handleRefreshMessengerInbox}
+                onSelectEmail={handleOpenEmailInPopup}
+              />
+            );
+          })()}
+
           <button
             type="button"
             onClick={refreshAll}
@@ -731,39 +1096,58 @@ export default function App() {
             >
               {accountInitial}
             </button>
-            {accountMenuOpen && (
-              <div
-                id="account-menu"
-                className="absolute right-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-xl border border-gray-700 bg-[#202328] py-1 shadow-xl"
-              >
-                <div className="border-b border-gray-700 px-3 py-2">
-                  <div className="truncate text-xs font-semibold text-white">
-                    {dbUser?.displayName || 'MyBUK Account'}
-                  </div>
-                  {dbUser?.email && (
-                    <div className="mt-0.5 truncate text-[11px] text-gray-400">
-                      {dbUser.email}
+            {accountMenuOpen && (() => {
+              const linkedProviders = getLinkedProviders();
+              const hasGoogleAndMicrosoft =
+                linkedProviders.some((p) => p.providerId === 'google.com') &&
+                linkedProviders.some((p) => p.providerId === 'microsoft.com');
+              return (
+                <div
+                  id="account-menu"
+                  className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-gray-700 bg-[#202328] py-1 shadow-xl"
+                >
+                  <div className="border-b border-gray-700 px-3 py-2">
+                    <div className="truncate text-xs font-semibold text-white">
+                      {dbUser?.displayName || 'MyBUK Account'}
                     </div>
+                    {dbUser?.email && (
+                      <div className="mt-0.5 truncate text-[11px] text-gray-400">
+                        {dbUser.email}
+                      </div>
+                    )}
+                    <div className="mt-1 truncate text-[11px] text-[#f5a623]">
+                      {getWorkspaceMailLabel()} · {getWorkspaceDriveLabel()}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('settings')}
+                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs text-gray-200 transition hover:bg-[#2b2f36] hover:text-white"
+                  >
+                    <Settings className="h-4 w-4 text-gray-400" />
+                    Settings
+                  </button>
+                  {hasGoogleAndMicrosoft && (
+                    <button
+                      type="button"
+                      onClick={() => void handleUnlinkProviderAndSignOut('microsoft')}
+                      className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs text-amber-300 transition hover:bg-[#2b2f36] hover:text-amber-200"
+                    >
+                      <DoorOpen className="h-4 w-4 text-amber-400" />
+                      Separate Microsoft account
+                    </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs text-gray-200 transition hover:bg-[#2b2f36] hover:text-white"
+                  >
+                    <DoorOpen className="h-4 w-4 text-gray-400" />
+                    Sign out
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('settings')}
-                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs text-gray-200 transition hover:bg-[#2b2f36] hover:text-white"
-                >
-                  <Settings className="h-4 w-4 text-gray-400" />
-                  Settings
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs text-gray-200 transition hover:bg-[#2b2f36] hover:text-white"
-                >
-                  <DoorOpen className="h-4 w-4 text-gray-400" />
-                  Sign out
-                </button>
-              </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       </header>
@@ -905,8 +1289,17 @@ export default function App() {
               startWithNewChat={startContextualAiChat}
               layout="page"
               driveConnected={driveConnected}
-              onConnectDrive={() => handleWorkspaceSignIn(getWorkspaceProvider(), true)}
+              onConnectDrive={async () => {
+                if (getWorkspaceAccessToken()) {
+                  setDriveConnected(true);
+                  return;
+                }
+                await handleWorkspaceSignIn(getWorkspaceProvider(), false);
+              }}
               invoices={invoices}
+              sharedInboxEmails={inboxEmails}
+              onRefreshInbox={syncAppInbox}
+              draftEmailSignal={draftEmailTrigger}
             />
           )}
 
@@ -940,28 +1333,34 @@ export default function App() {
             <ChartOfAccountsView
               org={activeOrg}
               accounts={accounts}
+              trialBalance={statements?.trialBalance || null}
+              onDrillDown={(accId) => setDrillDownAccountId(accId)}
               onRefresh={refreshAll}
             />
           )}
 
           {activeNav === 'banking' && (
-            <BankingView
+            <BankingXeroView
               org={activeOrg}
               accounts={accounts}
               bankAccounts={bankAccounts}
               transactions={bankTransactions}
+              invoices={invoices}
+              journals={journals}
+              trialBalance={statements?.trialBalance || null}
               onRefresh={refreshAll}
               onOrgUpdated={handleOrgUpdated}
             />
           )}
 
           {activeNav === 'sales' && (
-            <InvoicesAndExpensesView
-              mode="sales"
+            <SalesInvoicingView
               org={activeOrg}
               accounts={accounts}
               contacts={contacts}
               invoices={invoices}
+              inventoryItems={inventoryItems}
+              journals={journals}
               ageing={arAgeing}
               onRefresh={refreshAll}
               onOrgUpdated={handleOrgUpdated}
@@ -969,12 +1368,13 @@ export default function App() {
           )}
 
           {activeNav === 'purchases' && (
-            <InvoicesAndExpensesView
-              mode="purchase"
+            <PurchasesInvoicingView
               org={activeOrg}
               accounts={accounts}
               contacts={contacts}
               invoices={invoices}
+              inventoryItems={inventoryItems}
+              journals={journals}
               ageing={apAgeing}
               onRefresh={refreshAll}
               onOrgUpdated={handleOrgUpdated}
@@ -1101,8 +1501,17 @@ export default function App() {
             layout="popup"
             onClose={closeContextualAi}
             driveConnected={driveConnected}
-            onConnectDrive={() => handleWorkspaceSignIn(getWorkspaceProvider(), true)}
+            onConnectDrive={async () => {
+              if (getWorkspaceAccessToken()) {
+                setDriveConnected(true);
+                return;
+              }
+              await handleWorkspaceSignIn(getWorkspaceProvider(), false);
+            }}
             invoices={invoices}
+            sharedInboxEmails={inboxEmails}
+            onRefreshInbox={syncAppInbox}
+            draftEmailSignal={draftEmailTrigger}
           />
         </aside>
       )}
@@ -1122,6 +1531,30 @@ export default function App() {
           Ask Jasper
         </button>
       )}
+
+      <NewEmailNotificationToast
+        email={newEmailToast}
+        onRead={(email) => {
+          setOpenedEmailIds((prev) => ({ ...prev, [email.id]: true }));
+          setReadingEmail(email);
+          setNewEmailToast(null);
+        }}
+        onDismiss={() => setNewEmailToast(null)}
+      />
+
+      <EmailReaderModal
+        email={readingEmail}
+        onClose={() => setReadingEmail(null)}
+        onDraftReply={(email) => {
+          setDraftEmailTrigger((prev) => ({
+            email,
+            seq: (prev?.seq || 0) + 1,
+          }));
+          if (activeNav !== 'ai') {
+            navigateTo('ai');
+          }
+        }}
+      />
 
       <AccountDrillDownModal
         org={activeOrg}

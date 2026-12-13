@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer } from 'lucide-react';
+import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer, Download, Search } from 'lucide-react';
 import { mybukApi, type Organization } from '../services/mybukApi';
 import { syncDriveFolderInteraction } from '../lib/workspaceClient';
 import { Modal } from './Modal';
-import { StatusTag, formatMoney, triggerPrint } from './Formatters';
+import { StatusDotLabel, downloadCsv, formatMoney, triggerPrint } from './Formatters';
+
+const darkInput = 'px-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg focus:outline-none focus:border-[#f5a623]';
 
 export function PayrollView({
   org,
@@ -34,8 +36,37 @@ export function PayrollView({
   const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
   const [approveAndPost, setApproveAndPost] = useState(true);
   const [selectedRun, setSelectedRun] = useState<any | null>(null);
+  const [empSearch, setEmpSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const filteredEmployees = employees.filter((emp) => {
+    if (!empSearch.trim()) return true;
+    const q = empSearch.trim().toLowerCase();
+    return [emp.employeeCode, emp.fullName, emp.position, emp.department, emp.superFundName].some((v) =>
+      String(v || '').toLowerCase().includes(q)
+    );
+  });
+
+  const latestRun = runs[0] || null;
+  const totalGrossPayrollYtdCents = runs.reduce((acc, r) => acc + Number(r.totalGrossCents || 0), 0);
+
+  const handleExportPayrollCsv = () => {
+    downloadCsv(
+      `MyBUK_Payroll_Runs_${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Pay Date', 'Period Start', 'Period End', 'Status', 'Gross', 'PAYE Tax', 'Total Super', 'Net Pay'],
+      runs.map((r) => [
+        r.payDate,
+        r.payPeriodStart,
+        r.payPeriodEnd,
+        r.status,
+        ((Number(r.totalGrossCents) || 0) / 100).toFixed(2),
+        ((Number(r.totalPayeCents) || 0) / 100).toFixed(2),
+        (((Number(r.totalSuperEmployerCents) || 0) + (Number(r.totalSuperEmployeeCents) || 0)) / 100).toFixed(2),
+        ((Number(r.totalNetCents) || 0) / 100).toFixed(2),
+      ])
+    );
+  };
 
   const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,15 +123,23 @@ export function PayrollView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">Payroll Management</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            PNG IRC PAYE salary & wages tax, Nasfund/Nambawan Super (8.4% employer / 6% employee) & GL posting
+            PNG IRC PAYE salary &amp; wages tax, Nasfund/Nambawan Super (8.4% employer / 6% employee) &amp; GL posting
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportPayrollCsv}
+            disabled={runs.length === 0}
+            className="px-3 py-2 text-xs font-medium bg-[#2b2f36] text-gray-200 border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
           <button
             type="button"
             onClick={() => setShowAddEmp(true)}
@@ -118,6 +157,30 @@ export function PayrollView({
         </div>
       </div>
 
+      {/* KPI Strip */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Active Employees</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{employees.length}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Processed Pay Runs</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{runs.length}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Latest Net Pay</div>
+          <div className="font-ledger text-lg font-bold text-[#f5a623] mt-0.5 tabular-nums">
+            {formatMoney(latestRun ? Number(latestRun.totalNetCents || 0) : 0, org.currency)}
+          </div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Total Gross Wages</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">
+            {formatMoney(totalGrossPayrollYtdCents, org.currency)}
+          </div>
+        </div>
+      </div>
+
       {error && (
         <div className="bg-red-950/60 border border-red-800/80 text-red-300 text-xs rounded-xl p-3">
           {error}
@@ -125,8 +188,20 @@ export function PayrollView({
       )}
 
       <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
-          Employee Register ({employees.length})
+        <div className="px-4 py-3 border-b border-gray-700 flex flex-wrap items-center justify-between gap-3">
+          <div className="font-display text-sm font-semibold text-white">
+            Employee Register ({filteredEmployees.length})
+          </div>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2" />
+            <input
+              type="search"
+              value={empSearch}
+              onChange={(e) => setEmpSearch(e.target.value)}
+              placeholder="Search name, code, dept..."
+              className="pl-8 pr-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg w-52 focus:outline-none focus:border-[#f5a623]"
+            />
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -141,16 +216,16 @@ export function PayrollView({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
-              {employees.length === 0 ? (
+              {filteredEmployees.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                    No employees added yet.
+                    {employees.length === 0 ? 'No employees added yet.' : 'No matching employees.'}
                   </td>
                 </tr>
               ) : (
-                employees.map((emp) => (
+                filteredEmployees.map((emp) => (
                   <tr key={emp.id} className="hover:bg-[#1c1f24]/60 transition">
-                    <td className="px-4 py-2.5 font-ledger text-[#f5a623]">{emp.employeeCode}</td>
+                    <td className="px-4 py-2.5 font-ledger text-[#f5a623] tabular-nums">{emp.employeeCode}</td>
                     <td className="px-4 py-2.5 font-medium text-white">{emp.fullName}</td>
                     <td className="px-4 py-2.5 text-gray-300">
                       {emp.position || 'Staff'} · {emp.department}
@@ -198,12 +273,14 @@ export function PayrollView({
               ) : (
                 runs.map((r) => (
                   <tr key={r.id} className="hover:bg-[#1c1f24]/60 transition">
-                    <td className="px-4 py-2.5 font-ledger font-medium text-white">{r.payDate}</td>
-                    <td className="px-4 py-2.5 font-ledger text-gray-300">
+                    <td className="px-4 py-2.5 font-ledger font-medium text-white tabular-nums">{r.payDate}</td>
+                    <td className="px-4 py-2.5 font-ledger text-gray-300 tabular-nums">
                       {r.payPeriodStart} to {r.payPeriodEnd}
                     </td>
                     <td className="px-4 py-2.5">
-                      <StatusTag tone={r.status === 'posted' ? 'emerald' : 'amber'}>{r.status}</StatusTag>
+                      <StatusDotLabel tone={r.status === 'posted' ? 'emerald' : 'amber'}>
+                        {r.status === 'posted' ? 'Posted' : 'Draft'}
+                      </StatusDotLabel>
                     </td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(r.totalGrossCents, org.currency)}</td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(r.totalPayeCents, org.currency)}</td>
@@ -380,9 +457,47 @@ export function FixedAssetsView({
   const [usefulLifeYears, setUsefulLifeYears] = useState(5);
   const [depreciationMethod, setDepreciationMethod] = useState<'straight_line' | 'diminishing_value'>('straight_line');
   const [recordPurchaseJournal, setRecordPurchaseJournal] = useState(true);
+  const [assetSearch, setAssetSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('all');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  const totalCostCents = assets.reduce((acc, a) => acc + Number(a.purchaseCostCents || 0), 0);
+  const totalDepCents = assets.reduce((acc, a) => acc + Number(a.accumulatedDepCents || 0), 0);
+  const totalNbvCents = Math.max(0, totalCostCents - totalDepCents);
+
+  const visibleAssets = assets.filter((a) => {
+    if (catFilter !== 'all' && a.category !== catFilter) return false;
+    if (assetSearch.trim()) {
+      const q = assetSearch.trim().toLowerCase();
+      return [a.assetCode, a.name, a.category, a.depreciationMethod].some((v) =>
+        String(v || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const handleExportAssetsCsv = () => {
+    downloadCsv(
+      `MyBUK_Fixed_Assets_${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Code', 'Asset Name', 'Category', 'Purchase Date', 'Method', 'Life (Yrs)', 'Cost', 'Accum. Dep', 'Net Book Value'],
+      visibleAssets.map((a) => {
+        const nbv = Math.max(0, Number(a.purchaseCostCents) - Number(a.accumulatedDepCents));
+        return [
+          a.assetCode,
+          a.name,
+          a.category,
+          a.purchaseDate || '',
+          a.depreciationMethod,
+          a.usefulLifeYears,
+          ((Number(a.purchaseCostCents) || 0) / 100).toFixed(2),
+          ((Number(a.accumulatedDepCents) || 0) / 100).toFixed(2),
+          (nbv / 100).toFixed(2),
+        ];
+      })
+    );
+  };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -433,15 +548,23 @@ export function FixedAssetsView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">Fixed Assets & Depreciation</h1>
+          <h1 className="font-display text-2xl font-bold text-white">Fixed Assets &amp; Depreciation</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            Capital asset register, straight-line & diminishing value schedules, and monthly GL depreciation
+            Capital asset register, straight-line &amp; diminishing value schedules, and monthly GL depreciation
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportAssetsCsv}
+            disabled={visibleAssets.length === 0}
+            className="px-3 py-2 text-xs font-medium bg-[#2b2f36] text-gray-200 border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
           <button
             type="button"
             disabled={busy || assets.length === 0}
@@ -457,6 +580,50 @@ export function FixedAssetsView({
           >
             <Plus className="w-4 h-4" /> Register Asset
           </button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Registered Assets</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{assets.length}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Total Capital Cost</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{formatMoney(totalCostCents, org.currency)}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Accumulated Depreciation</div>
+          <div className="font-ledger text-lg font-bold text-amber-300 mt-0.5 tabular-nums">{formatMoney(totalDepCents, org.currency)}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Net Book Value</div>
+          <div className="font-ledger text-lg font-bold text-[#f5a623] mt-0.5 tabular-nums">{formatMoney(totalNbvCents, org.currency)}</div>
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={darkInput}>
+          <option value="all">All Categories</option>
+          <option value="vehicles">Vehicles</option>
+          <option value="equipment">Equipment</option>
+          <option value="machinery">Machinery</option>
+          <option value="computers">Computers &amp; IT</option>
+          <option value="furniture">Furniture &amp; Fittings</option>
+          <option value="buildings">Buildings</option>
+          <option value="land">Land</option>
+        </select>
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2" />
+          <input
+            type="search"
+            value={assetSearch}
+            onChange={(e) => setAssetSearch(e.target.value)}
+            placeholder="Search asset code or name..."
+            className="pl-8 pr-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg w-56 focus:outline-none focus:border-[#f5a623]"
+          />
         </div>
       </div>
 
@@ -478,18 +645,18 @@ export function FixedAssetsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
-              {assets.length === 0 ? (
+              {visibleAssets.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-gray-400">
-                    No fixed assets registered yet.
+                    {assets.length === 0 ? 'No fixed assets registered yet.' : 'No matching fixed assets.'}
                   </td>
                 </tr>
               ) : (
-                assets.map((a) => {
+                visibleAssets.map((a) => {
                   const nbv = Math.max(0, Number(a.purchaseCostCents) - Number(a.accumulatedDepCents));
                   return (
                     <tr key={a.id} className="hover:bg-[#1c1f24]/60 transition">
-                      <td className="px-4 py-2.5 font-ledger text-[#f5a623]">{a.assetCode}</td>
+                      <td className="px-4 py-2.5 font-ledger text-[#f5a623] tabular-nums">{a.assetCode}</td>
                       <td className="px-4 py-2.5 font-medium text-white">{a.name}</td>
                       <td className="px-4 py-2.5 capitalize text-gray-300">{a.category}</td>
                       <td className="px-4 py-2.5 text-gray-300">
@@ -586,7 +753,32 @@ export function LiabilitiesView({
   const [repayLoan, setRepayLoan] = useState<any | null>(null);
   const [principalAmount, setPrincipalAmount] = useState('');
   const [interestAmount, setInterestAmount] = useState('');
+  const [loanSearch, setLoanSearch] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const totalPrincipalCents = liabilities.reduce((acc, l) => acc + Number(l.principalCents || 0), 0);
+  const totalOutstandingCents = liabilities.reduce((acc, l) => acc + Number(l.outstandingCents || 0), 0);
+  const activeLoansCount = liabilities.filter((l) => Number(l.outstandingCents || 0) > 0).length;
+
+  const visibleLiabilities = liabilities.filter((l) => {
+    if (!loanSearch.trim()) return true;
+    const q = loanSearch.trim().toLowerCase();
+    return [l.lenderName, l.liabilityType].some((v) => String(v || '').toLowerCase().includes(q));
+  });
+
+  const handleExportLoansCsv = () => {
+    downloadCsv(
+      `MyBUK_Liabilities_${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Lender', 'Type', 'Rate % p.a.', 'Original Principal', 'Outstanding'],
+      visibleLiabilities.map((l) => [
+        l.lenderName,
+        l.liabilityType,
+        (Number(l.interestRateBps || 0) / 100).toFixed(2),
+        ((Number(l.principalCents) || 0) / 100).toFixed(2),
+        ((Number(l.outstandingCents) || 0) / 100).toFixed(2),
+      ])
+    );
+  };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -626,21 +818,60 @@ export function LiabilitiesView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-white">Liabilities & Loans</h1>
+          <h1 className="font-display text-2xl font-bold text-white">Liabilities &amp; Loans</h1>
           <p className="text-sm text-gray-400 mt-0.5">
             Track business loans, equipment leases, amortization schedules, and principal/interest splits
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
-        >
-          <Plus className="w-4 h-4" /> Add Loan / Liability
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportLoansCsv}
+            disabled={visibleLiabilities.length === 0}
+            className="px-3 py-2 text-xs font-medium bg-[#2b2f36] text-gray-200 border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <Plus className="w-4 h-4" /> Add Loan / Liability
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid sm:grid-cols-3 gap-3">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Active Facilities</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{activeLoansCount}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Total Original Principal</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{formatMoney(totalPrincipalCents, org.currency)}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Total Outstanding Balance</div>
+          <div className="font-ledger text-lg font-bold text-[#f5a623] mt-0.5 tabular-nums">{formatMoney(totalOutstandingCents, org.currency)}</div>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2" />
+          <input
+            type="search"
+            value={loanSearch}
+            onChange={(e) => setLoanSearch(e.target.value)}
+            placeholder="Search lender or facility type..."
+            className="pl-8 pr-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg w-56 focus:outline-none focus:border-[#f5a623]"
+          />
+        </div>
       </div>
 
       <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
@@ -657,14 +888,14 @@ export function LiabilitiesView({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
-              {liabilities.length === 0 ? (
+              {visibleLiabilities.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                    No business loans or long-term liabilities recorded.
+                    {liabilities.length === 0 ? 'No business loans or long-term liabilities recorded.' : 'No matching loans.'}
                   </td>
                 </tr>
               ) : (
-                liabilities.map((l) => (
+                visibleLiabilities.map((l) => (
                   <tr key={l.id} className="hover:bg-[#1c1f24]/60 transition">
                     <td className="px-4 py-2.5 font-medium text-white">{l.lenderName}</td>
                     <td className="px-4 py-2.5 capitalize text-gray-300">{l.liabilityType.replace('_', ' ')}</td>
@@ -826,6 +1057,7 @@ export function InventoryView({
   const [movementType, setMovementType] = useState('purchase');
   const [quantity, setQuantity] = useState('1');
   const [moveUnitCost, setMoveUnitCost] = useState('');
+  const [invSearch, setInvSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -873,23 +1105,85 @@ export function InventoryView({
     (acc, it) => acc + Number(it.quantityOnHand) * Number(it.unitCostCents),
     0
   );
+  const totalUnits = items.reduce((acc, it) => acc + Number(it.quantityOnHand || 0), 0);
+
+  const visibleItems = items.filter((it) => {
+    if (!invSearch.trim()) return true;
+    const q = invSearch.trim().toLowerCase();
+    return [it.sku, it.name, it.valuationMethod].some((v) => String(v || '').toLowerCase().includes(q));
+  });
+
+  const handleExportInventoryCsv = () => {
+    downloadCsv(
+      `MyBUK_Inventory_${new Date().toISOString().slice(0, 10)}.csv`,
+      ['SKU', 'Item Name', 'Valuation', 'Qty On Hand', 'Unit Cost', 'Selling Price', 'Stock Value'],
+      visibleItems.map((it) => [
+        it.sku,
+        it.name,
+        it.valuationMethod,
+        it.quantityOnHand,
+        ((Number(it.unitCostCents) || 0) / 100).toFixed(2),
+        ((Number(it.sellingPriceCents) || 0) / 100).toFixed(2),
+        ((Number(it.quantityOnHand) * Number(it.unitCostCents)) / 100).toFixed(2),
+      ])
+    );
+  };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-white">Inventory Management</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            Stock valuation ({formatMoney(totalInventoryValue, org.currency)} on hand) · Auto-posts Inventory & COGS journals
+            Stock valuation ({formatMoney(totalInventoryValue, org.currency)} on hand) · Auto-posts Inventory &amp; COGS journals
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
-        >
-          <Plus className="w-4 h-4" /> Add SKU Item
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportInventoryCsv}
+            disabled={visibleItems.length === 0}
+            className="px-3 py-2 text-xs font-medium bg-[#2b2f36] text-gray-200 border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <Plus className="w-4 h-4" /> Add SKU Item
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid sm:grid-cols-3 gap-3">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Active SKUs</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{items.length}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Total Units On Hand</div>
+          <div className="font-ledger text-lg font-bold text-white mt-0.5 tabular-nums">{totalUnits}</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3.5">
+          <div className="text-[11px] text-gray-400">Stock Valuation</div>
+          <div className="font-ledger text-lg font-bold text-[#f5a623] mt-0.5 tabular-nums">{formatMoney(totalInventoryValue, org.currency)}</div>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2" />
+          <input
+            type="search"
+            value={invSearch}
+            onChange={(e) => setInvSearch(e.target.value)}
+            placeholder="Search SKU or item name..."
+            className="pl-8 pr-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg w-56 focus:outline-none focus:border-[#f5a623]"
+          />
+        </div>
       </div>
 
       {error && <div className="bg-red-950/60 border border-red-800/80 text-red-300 text-xs rounded-xl p-3">{error}</div>}
@@ -909,16 +1203,16 @@ export function InventoryView({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
-              {items.length === 0 ? (
+              {visibleItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-gray-400">
-                    No inventory SKUs added yet.
+                    {items.length === 0 ? 'No inventory SKUs added yet.' : 'No matching SKUs.'}
                   </td>
                 </tr>
               ) : (
-                items.map((it) => (
+                visibleItems.map((it) => (
                   <tr key={it.id} className="hover:bg-[#1c1f24]/60 transition">
-                    <td className="px-4 py-2.5 font-ledger text-[#f5a623]">{it.sku}</td>
+                    <td className="px-4 py-2.5 font-ledger text-[#f5a623] tabular-nums">{it.sku}</td>
                     <td className="px-4 py-2.5 font-medium text-white">{it.name}</td>
                     <td className="px-4 py-2.5 uppercase text-gray-400">{it.valuationMethod.replace('_', ' ')}</td>
                     <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{it.quantityOnHand}</td>
@@ -1207,8 +1501,31 @@ export function TaxationView({
 
       {filings.length > 0 && (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-700 font-display text-sm font-semibold text-white">
-            Prepared Tax Returns
+          <div className="px-4 py-3 border-b border-gray-700 flex items-center justify-between gap-2">
+            <div className="font-display text-sm font-semibold text-white">
+              Prepared Tax Returns
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsv(
+                  `MyBUK_Tax_Returns_${new Date().toISOString().slice(0, 10)}.csv`,
+                  ['Period Label', 'Start Date', 'End Date', 'Output Tax', 'Input Tax', 'Net Liability', 'Status'],
+                  filings.map((f) => [
+                    f.periodLabel,
+                    f.startDate,
+                    f.endDate,
+                    ((Number(f.outputTaxCents) || 0) / 100).toFixed(2),
+                    ((Number(f.inputTaxCents) || 0) / 100).toFixed(2),
+                    ((Number(f.estimatedLiabilityCents) || 0) / 100).toFixed(2),
+                    f.status,
+                  ])
+                )
+              }
+              className="px-2.5 py-1 text-xs font-medium text-gray-200 bg-[#1c1f24] border border-gray-700 rounded-lg hover:bg-gray-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" /> CSV
+            </button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
@@ -1226,14 +1543,14 @@ export function TaxationView({
                 {filings.map((f) => (
                   <tr key={f.id} className="hover:bg-[#1c1f24]/60 transition">
                     <td className="px-4 py-2.5 font-medium text-white">{f.periodLabel}</td>
-                    <td className="px-4 py-2.5 font-ledger text-gray-300">{f.startDate} to {f.endDate}</td>
+                    <td className="px-4 py-2.5 font-ledger text-gray-300 tabular-nums">{f.startDate} to {f.endDate}</td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(f.outputTaxCents, org.currency)}</td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(f.inputTaxCents, org.currency)}</td>
                     <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(f.estimatedLiabilityCents, org.currency)}</td>
                     <td className="px-4 py-2.5">
-                      <StatusTag tone={f.status === 'approved_for_filing' ? 'emerald' : 'amber'}>
-                        {f.status.replace(/_/g, ' ')}
-                      </StatusTag>
+                      <StatusDotLabel tone={f.status === 'approved_for_filing' ? 'emerald' : 'amber'}>
+                        {f.status === 'approved_for_filing' ? 'Approved for Filing' : 'Estimated'}
+                      </StatusDotLabel>
                     </td>
                   </tr>
                 ))}

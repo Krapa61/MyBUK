@@ -21,8 +21,6 @@ import {
   ListChecks,
   Mail,
   Send,
-  Inbox,
-  RefreshCw,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -36,7 +34,12 @@ import type {
   TaskCategory,
   TaskPriority,
 } from '../lib/businessManagerPure';
-import { getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
+import {
+  ensureWorkspaceAccessToken,
+  getWorkspaceAccessToken,
+  getWorkspaceDriveLabel,
+  getWorkspaceProvider,
+} from '../lib/firebase';
 import { classifyEmailForReply } from '../lib/inboxFilter';
 import {
   listInboxEmails,
@@ -167,49 +170,67 @@ export function DashboardView({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-white">Executive Business Overview</h1>
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-bold text-white">Business Overview</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            {org.name} · {org.country} · Currency {org.currency} · {org.accountingBasis.toUpperCase()} Basis
+            {org.name} · {org.country} · {org.currency} · {org.accountingBasis.toUpperCase()} Basis
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('manager')}
-            className="px-3.5 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl whitespace-nowrap shrink-0 flex items-center gap-1.5 transition"
+            className="px-3.5 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition"
           >
             Business Manager
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('valuation')}
-            className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
-          >
-            My Business Valuation
-          </button>
-          <button
-            type="button"
             onClick={() => onNavigate('sales')}
-            className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
+            className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition"
           >
-            <Plus className="w-3.5 h-3.5 inline" /> New Invoice
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('purchases')}
-            className="px-3.5 py-2 text-xs font-medium text-gray-200 bg-[#2b2f36] border border-gray-700 hover:bg-[#343942] rounded-xl whitespace-nowrap shrink-0 transition"
-          >
-            Record Expense / Bill
+            <Plus className="w-3.5 h-3.5" /> New Invoice
           </button>
         </div>
       </div>
 
-      {managerPulse && (
-        <div className="rounded-xl border border-gray-700 bg-[#2b2f36] p-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+      {/* Unified Ledger Integrity & Operations Strip */}
+      <div
+        className={`rounded-xl border px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 ${
+          tb?.isBalanced
+            ? 'bg-[#2b2f36] border-gray-700/80'
+            : 'bg-red-950/50 border-red-800/80'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          {tb?.isBalanced ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+          )}
+          <div className="min-w-0 text-xs">
+            <span className="font-semibold text-white">
+              {tb?.isBalanced ? 'Trial Balance Verified' : 'Trial Balance Attention'}
+            </span>
+            <span className="text-gray-400 ml-2 font-ledger tabular-nums">
+              {tb
+                ? `${formatMoney(tb.totals.closingDebitCents, org.currency)} · ${tb.journalCount} journal(s)`
+                : 'Loading status...'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('trial_balance')}
+            className="text-xs font-semibold text-[#f5a623] hover:text-[#ffb84d] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <Scale className="w-3.5 h-3.5" /> Ledger Control
+          </button>
+        </div>
+
+        {managerPulse && (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs lg:border-l lg:border-gray-700 lg:pl-4">
             <div>
-              <span className="text-gray-400">Priority Alerts: </span>
+              <span className="text-gray-400">Alerts </span>
               <span
                 className={`font-ledger font-semibold tabular-nums ${
                   managerPulse.actionAlerts.some((a) => a.severity === 'urgent')
@@ -221,7 +242,7 @@ export function DashboardView({
               </span>
             </div>
             <div>
-              <span className="text-gray-400">Open Tasks: </span>
+              <span className="text-gray-400">Tasks </span>
               <span className="font-ledger font-semibold text-white tabular-nums">
                 {managerPulse.openTasksCount}
               </span>
@@ -232,9 +253,9 @@ export function DashboardView({
               )}
             </div>
             <div>
-              <span className="text-gray-400">Compliance Deadlines: </span>
+              <span className="text-gray-400">Deadlines </span>
               <span className="font-ledger font-semibold text-white tabular-nums">
-                {managerPulse.openComplianceCount} active
+                {managerPulse.openComplianceCount}
               </span>
               {managerPulse.overdueComplianceCount > 0 && (
                 <span className="ml-1 text-red-400 font-ledger tabular-nums">
@@ -243,188 +264,34 @@ export function DashboardView({
               )}
             </div>
             <div>
-              <span className="text-gray-400">Team: </span>
+              <span className="text-gray-400">Staff </span>
               <span className="font-ledger font-semibold text-white tabular-nums">
-                {managerPulse.activeEmployeesCount} staff
+                {managerPulse.activeEmployeesCount}
               </span>
             </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('manager')}
+              className="font-semibold text-[#f5a623] hover:text-[#ffb84d] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              Manager <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('manager')}
-            className="text-xs font-semibold text-[#f5a623] hover:text-[#ffb84d] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-          >
-            Open Business Manager <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Trial Balance Integrity Gate Banner */}
-      <div
-        className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4 ${
-          tb?.isBalanced
-            ? 'bg-[#2b2f36] border-gray-700'
-            : 'bg-red-950/50 border-red-800/80'
-        }`}
-      >
-        <div className="flex items-start gap-3">
-          {tb?.isBalanced ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-          ) : (
-            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-          )}
-          <div>
-            <div className="text-sm font-semibold text-white">
-              {tb?.isBalanced
-                ? 'Trial Balance Balanced & Financial Statements Verified'
-                : 'Trial Balance Requires Attention'}
-            </div>
-            <div className="text-xs text-gray-400 mt-0.5">
-              {tb
-                ? `Closing Debits ${formatMoney(tb.totals.closingDebitCents, org.currency)} = Closing Credits ${formatMoney(tb.totals.closingCreditCents, org.currency)} · ${tb.journalCount} posted journal(s)`
-                : 'Loading Trial Balance status...'}
-            </div>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('trial_balance')}
-          className="px-3.5 py-1.5 text-xs font-semibold text-[#f5a623] bg-[#f5a623]/10 border border-[#f5a623]/40 hover:bg-[#f5a623]/20 rounded-lg whitespace-nowrap shrink-0 flex items-center gap-1.5 transition"
-        >
-          <Scale className="w-3.5 h-3.5" /> Open Trial Balance Control
-        </button>
+        )}
       </div>
 
-      {industryProfiles.length > 0 && (
-        <section className="rounded-xl border border-gray-700 bg-[#2b2f36] p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-sm font-semibold text-white">Industry-specific setup</h2>
-              <p className="text-xs text-gray-400 mt-1">
-                Suggested workflows, reports and workspace folders for each selected industry.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('coa')}
-              className="text-xs font-medium text-[#f5a623] hover:text-[#e0951f]"
-            >
-              View chart of accounts <ArrowRight className="inline w-3 h-3 ml-1" />
-            </button>
-          </div>
-          <div className="grid md:grid-cols-2 gap-4">
-            {industryProfiles.map((profile) => (
-              <div key={profile.id} className="rounded-lg border border-gray-700 p-4 space-y-3">
-                <h3 className="text-xs font-semibold text-white">{profile.label}</h3>
-                <div>
-                  <h4 className="text-xs font-semibold text-gray-200 mb-2">Starter workflows</h4>
-                  <ul className="space-y-1.5 text-xs text-gray-400">
-                    {profile.workflows.map((item) => <li key={item}>{item}</li>)}
-                  </ul>
-                </div>
-                <div>
-                  <h4 className="text-xs font-semibold text-gray-200 mb-2">Recommended reports</h4>
-                  <ul className="space-y-1.5 text-xs text-gray-400">
-                    {profile.reports.map((item) => <li key={item}>{item}</li>)}
-                  </ul>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('reports')}
-                    className="mt-2 text-xs font-medium text-[#f5a623] hover:text-[#e0951f]"
-                  >
-                    Open reports <ArrowRight className="inline w-3 h-3 ml-1" />
-                  </button>
-                </div>
-                <div>
-                  <h4 className="text-xs font-semibold text-gray-200 mb-2">Google Drive folders</h4>
-                  {profile.driveFolders.length > 0 ? (
-                    <ul className="space-y-1.5 text-xs text-gray-400">
-                      {profile.driveFolders.map((item) => <li key={item}>{item}</li>)}
-                    </ul>
-                  ) : (
-                    <p className="text-xs text-gray-400">Standard business folders.</p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('documents')}
-                    className="mt-2 text-xs font-medium text-[#f5a623] hover:text-[#e0951f]"
-                  >
-                    Open documents <ArrowRight className="inline w-3 h-3 ml-1" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-          <p className="text-[11px] text-gray-500">
-            Recommended reports and workflows are starting points; review them against your business records and accounting needs.
-          </p>
-        </section>
-      )}
-
-      {/* Onboarding Empty State */}
-      {isEmptyLedger && (
-        <div className="bg-[#2b2f36] border border-gray-700 rounded-2xl p-6 space-y-4">
-          <div className="space-y-1">
-            <h2 className="font-display text-lg font-semibold text-white">
-              Your double-entry ledger is ready — record your first transaction
-            </h2>
-            <p className="text-sm text-gray-400">
-              All balances start at zero until verified transactions or opening balances are posted. Choose how you would like to begin:
-            </p>
-          </div>
-          <div className="grid sm:grid-cols-4 gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigate('journals')}
-              className="text-left p-4 rounded-xl border border-gray-700 bg-[#1c1f24] hover:border-[#f5a623] transition space-y-1.5"
-            >
-              <BookOpen className="w-4 h-4 text-[#f5a623]" />
-              <div className="text-sm font-semibold text-white">Opening Balances</div>
-              <div className="text-xs text-gray-400">Enter initial cash, bank, AR/AP, and owner capital.</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('sales')}
-              className="text-left p-4 rounded-xl border border-gray-700 bg-[#1c1f24] hover:border-[#f5a623] transition space-y-1.5"
-            >
-              <FileText className="w-4 h-4 text-[#f5a623]" />
-              <div className="text-sm font-semibold text-white">Create Sales Invoice</div>
-              <div className="text-xs text-gray-400">Bill a customer with automatic GST & AR posting.</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('purchases')}
-              className="text-left p-4 rounded-xl border border-gray-700 bg-[#1c1f24] hover:border-[#f5a623] transition space-y-1.5"
-            >
-              <Receipt className="w-4 h-4 text-[#f5a623]" />
-              <div className="text-sm font-semibold text-white">Scan Expense Receipt</div>
-              <div className="text-xs text-gray-400">Upload to Google Drive and extract details via AI.</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('banking')}
-              className="text-left p-4 rounded-xl border border-gray-700 bg-[#1c1f24] hover:border-[#f5a623] transition space-y-1.5"
-            >
-              <Sparkles className="w-4 h-4 text-[#f5a623]" />
-              <div className="text-sm font-semibold text-white">Import Bank Statement</div>
-              <div className="text-xs text-gray-400">Add BSP/Kina Bank statement CSV and reconcile.</div>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* KPI Grid */}
+      {/* KPI Grid — Above the Fold */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {kpis.map((kpi) => (
           <button
             key={kpi.label}
             type="button"
             onClick={kpi.onClick}
-            className="text-left bg-[#2b2f36] border border-gray-700 hover:border-gray-500 rounded-xl p-4 transition space-y-1.5"
+            className="text-left bg-[#2b2f36] border border-gray-700/80 hover:border-gray-500 rounded-xl p-4 transition space-y-1.5"
           >
             <div className="text-xs font-medium text-gray-400">{kpi.label}</div>
             <div
-              className={`font-ledger text-xl font-semibold ${
+              className={`font-ledger text-xl font-semibold tabular-nums ${
                 kpi.tone === 'rose'
                   ? 'text-red-400'
                   : kpi.tone === 'emerald'
@@ -434,22 +301,22 @@ export function DashboardView({
             >
               {kpi.value}
             </div>
-            <div className="text-xs text-gray-400 truncate">{kpi.sub}</div>
+            <div className="text-xs text-gray-400 truncate tabular-nums">{kpi.sub}</div>
           </button>
         ))}
       </div>
 
       {/* Receivables, Payables & Recent Journals */}
       <div className="grid lg:grid-cols-2 gap-6">
-        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-gray-700 flex items-center justify-between">
+        <div className="bg-[#2b2f36] border border-gray-700/80 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-gray-700 flex items-center justify-between gap-2">
             <h2 className="font-display text-sm font-semibold text-white">
               Upcoming & Overdue Obligations
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('sales')}
-              className="text-xs font-medium text-[#f5a623] hover:text-[#e0951f] flex items-center gap-1"
+              className="text-xs font-medium text-[#f5a623] hover:text-[#e0951f] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               View Sales & Bills <ArrowRight className="w-3 h-3" />
             </button>
@@ -466,11 +333,11 @@ export function DashboardView({
                     <div className="text-sm font-medium text-white truncate">
                       {item.invoiceNumber} · {item.contactName}
                     </div>
-                    <div className="text-xs text-gray-400">
+                    <div className="text-xs text-gray-400 tabular-nums">
                       {item.kind} · Due {item.dueDate} ({item.daysOverdue}d overdue)
                     </div>
                   </div>
-                  <div className="font-ledger text-sm font-semibold text-white shrink-0">
+                  <div className="font-ledger text-sm font-semibold text-white shrink-0 tabular-nums">
                     {formatMoney(item.outstandingCents, org.currency)}
                   </div>
                 </div>
@@ -479,15 +346,15 @@ export function DashboardView({
           </div>
         </div>
 
-        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-gray-700 flex items-center justify-between">
+        <div className="bg-[#2b2f36] border border-gray-700/80 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-gray-700 flex items-center justify-between gap-2">
             <h2 className="font-display text-sm font-semibold text-white">
               Recent General Ledger Journals
             </h2>
             <button
               type="button"
               onClick={() => onNavigate('journals')}
-              className="text-xs font-medium text-[#f5a623] hover:text-[#e0951f] flex items-center gap-1"
+              className="text-xs font-medium text-[#f5a623] hover:text-[#e0951f] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               Open Ledger <ArrowRight className="w-3 h-3" />
             </button>
@@ -518,10 +385,10 @@ export function DashboardView({
                     <div className="text-xs text-gray-400 truncate mt-0.5">{j.description}</div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="font-ledger text-sm font-semibold text-white">
+                    <div className="font-ledger text-sm font-semibold text-white tabular-nums">
                       {formatMoney(j.totalDebitCents, org.currency)}
                     </div>
-                    <div className="text-[11px] text-gray-400">{j.entryDate}</div>
+                    <div className="text-[11px] text-gray-400 tabular-nums">{j.entryDate}</div>
                   </div>
                 </div>
               ))
@@ -529,6 +396,125 @@ export function DashboardView({
           </div>
         </div>
       </div>
+
+      {/* Quick-Start Actions when Ledger is Empty (flat single-level grid) */}
+      {isEmptyLedger && (
+        <section className="border-t border-gray-800 pt-6 space-y-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-white">
+              Record your first transaction
+            </h2>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Balances start at zero until verified transactions or opening balances are posted.
+            </p>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate('journals')}
+              className="text-left p-4 rounded-xl border border-gray-700/80 bg-[#2b2f36] hover:border-[#f5a623] transition space-y-1.5"
+            >
+              <BookOpen className="w-4 h-4 text-[#f5a623]" />
+              <div className="text-sm font-semibold text-white">Opening Balances</div>
+              <div className="text-xs text-gray-400">Enter initial cash, bank, AR/AP, and owner capital.</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('sales')}
+              className="text-left p-4 rounded-xl border border-gray-700/80 bg-[#2b2f36] hover:border-[#f5a623] transition space-y-1.5"
+            >
+              <FileText className="w-4 h-4 text-[#f5a623]" />
+              <div className="text-sm font-semibold text-white">Create Sales Invoice</div>
+              <div className="text-xs text-gray-400">Bill a customer with automatic GST & AR posting.</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('purchases')}
+              className="text-left p-4 rounded-xl border border-gray-700/80 bg-[#2b2f36] hover:border-[#f5a623] transition space-y-1.5"
+            >
+              <Receipt className="w-4 h-4 text-[#f5a623]" />
+              <div className="text-sm font-semibold text-white">Scan Expense Receipt</div>
+              <div className="text-xs text-gray-400">Upload to Google Drive and extract details via AI.</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('banking')}
+              className="text-left p-4 rounded-xl border border-gray-700/80 bg-[#2b2f36] hover:border-[#f5a623] transition space-y-1.5"
+            >
+              <Sparkles className="w-4 h-4 text-[#f5a623]" />
+              <div className="text-sm font-semibold text-white">Import Bank Statement</div>
+              <div className="text-xs text-gray-400">Add BSP/Kina Bank statement CSV and reconcile.</div>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Industry Setup Reference (flat single-level cards) */}
+      {industryProfiles.length > 0 && (
+        <section className="border-t border-gray-800 pt-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-white">Industry-specific setup</h2>
+              <p className="text-xs text-gray-400 mt-0.5">
+                Suggested workflows, reports and workspace folders for each selected industry.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('coa')}
+              className="text-xs font-medium text-[#f5a623] hover:text-[#e0951f] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              View chart of accounts <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+          <div className="grid md:grid-cols-2 gap-4">
+            {industryProfiles.map((profile) => (
+              <div key={profile.id} className="rounded-xl border border-gray-700/80 bg-[#2b2f36] p-4 space-y-3">
+                <h3 className="text-xs font-semibold text-white">{profile.label}</h3>
+                <div>
+                  <h4 className="text-xs font-semibold text-gray-200 mb-1.5">Starter workflows</h4>
+                  <ul className="space-y-1 text-xs text-gray-400">
+                    {profile.workflows.map((item) => <li key={item}>{item}</li>)}
+                  </ul>
+                </div>
+                <div>
+                  <h4 className="text-xs font-semibold text-gray-200 mb-1.5">Recommended reports</h4>
+                  <ul className="space-y-1 text-xs text-gray-400">
+                    {profile.reports.map((item) => <li key={item}>{item}</li>)}
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('reports')}
+                    className="mt-2 text-xs font-medium text-[#f5a623] hover:text-[#e0951f] inline-flex items-center gap-1"
+                  >
+                    Open reports <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+                <div>
+                  <h4 className="text-xs font-semibold text-gray-200 mb-1.5">{getWorkspaceDriveLabel()} folders</h4>
+                  {profile.driveFolders.length > 0 ? (
+                    <ul className="space-y-1 text-xs text-gray-400">
+                      {profile.driveFolders.map((item) => <li key={item}>{item}</li>)}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-gray-400">Standard business folders.</p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('documents')}
+                    className="mt-2 text-xs font-medium text-[#f5a623] hover:text-[#e0951f] inline-flex items-center gap-1"
+                  >
+                    Open documents <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-gray-500">
+            Recommended reports and workflows are starting points; review them against your business records and accounting needs.
+          </p>
+        </section>
+      )}
     </div>
   );
 }
@@ -610,6 +596,9 @@ export function AiAccountantView({
   driveConnected,
   onConnectDrive,
   invoices = [],
+  sharedInboxEmails,
+  onRefreshInbox,
+  draftEmailSignal,
 }: {
   org: Organization;
   onJournalPosted: () => void;
@@ -620,6 +609,9 @@ export function AiAccountantView({
   driveConnected?: boolean;
   onConnectDrive?: () => void | Promise<void>;
   invoices?: any[];
+  sharedInboxEmails?: InboxEmailMessage[];
+  onRefreshInbox?: (silent?: boolean) => Promise<InboxEmailMessage[] | null>;
+  draftEmailSignal?: { email: InboxEmailMessage; seq: number } | null;
 }) {
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
@@ -664,10 +656,9 @@ export function AiAccountantView({
   const [deletingConversation, setDeletingConversation] = useState(false);
   const [driveAiSnapshot, setDriveAiSnapshot] = useState<DriveAiFolderReadResult | null>(null);
   const [syncingDriveAi, setSyncingDriveAi] = useState(false);
-  const [inboxEmails, setInboxEmails] = useState<InboxEmailMessage[]>([]);
-  const [syncingInbox, setSyncingInbox] = useState(false);
-  const [inboxError, setInboxError] = useState('');
-  const [inboxOpen, setInboxOpen] = useState(false);
+  const [localInboxEmails, setLocalInboxEmails] = useState<InboxEmailMessage[]>([]);
+
+  const inboxEmails = sharedInboxEmails ?? localInboxEmails;
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -694,39 +685,35 @@ export function AiAccountantView({
     }
   };
 
-  const syncCustomerInbox = async (silent = false): Promise<InboxEmailMessage[] | null> => {
+  const syncCustomerInbox = async (silent = false, interactive = false): Promise<InboxEmailMessage[] | null> => {
+    if (interactive && !getWorkspaceAccessToken()) {
+      try {
+        if (onConnectDrive) {
+          await Promise.resolve(onConnectDrive());
+        } else {
+          await ensureWorkspaceAccessToken(true);
+        }
+      } catch {
+        return null;
+      }
+    }
+    if (onRefreshInbox) {
+      return onRefreshInbox(silent);
+    }
     const token = getWorkspaceAccessToken();
     if (!token) {
-      setInboxEmails([]);
+      setLocalInboxEmails([]);
       return null;
     }
-    if (!silent) {
-      setSyncingInbox(true);
-    }
-    setInboxError('');
     try {
       const msgs = await listInboxEmails({
         accessToken: token,
         maxResults: 12,
       });
-      setInboxEmails(msgs);
+      setLocalInboxEmails(msgs);
       return msgs;
-    } catch (err: any) {
-      setInboxError(err?.message || 'Could not read inbox emails.');
+    } catch {
       return null;
-    } finally {
-      if (!silent) {
-        setSyncingInbox(false);
-      }
-    }
-  };
-
-  const handleVerifyMailSession = async () => {
-    if (!onConnectDrive) return;
-    await Promise.resolve(onConnectDrive());
-    if (getWorkspaceAccessToken()) {
-      void syncMyBukAiDrive();
-      void syncCustomerInbox();
     }
   };
 
@@ -750,24 +737,32 @@ export function AiAccountantView({
     void loadConversations(!startWithNewChat);
     if (getWorkspaceAccessToken()) {
       void syncMyBukAiDrive();
-      void syncCustomerInbox();
+      if (!onRefreshInbox) {
+        void syncCustomerInbox();
+      }
     } else {
       setDriveAiSnapshot(null);
-      setInboxEmails([]);
+      if (!onRefreshInbox) {
+        setLocalInboxEmails([]);
+      }
     }
   }, [org.id, startWithNewChat, driveConnected]);
 
   useEffect(() => {
-    if (!getWorkspaceAccessToken()) return;
+    if (onRefreshInbox || !getWorkspaceAccessToken()) return;
     const timer = window.setInterval(() => {
       void syncCustomerInbox(true);
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [org.id, driveConnected]);
+  }, [org.id, driveConnected, onRefreshInbox]);
 
-  const hasMailToken = Boolean(getWorkspaceAccessToken());
-  const unreadInboxEmails = inboxEmails.filter((m) => m.isUnread);
-  const connectedMailboxLabel = org.driveConnectedEmail || '';
+  const lastHandledDraftSeqRef = useRef(0);
+  useEffect(() => {
+    if (draftEmailSignal && draftEmailSignal.seq > lastHandledDraftSeqRef.current) {
+      lastHandledDraftSeqRef.current = draftEmailSignal.seq;
+      handleDraftReplyForInboxEmail(draftEmailSignal.email);
+    }
+  }, [draftEmailSignal?.seq]);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
@@ -1109,7 +1104,6 @@ export function AiAccountantView({
   };
 
   const handleDraftReplyForInboxEmail = (email: InboxEmailMessage) => {
-    setInboxOpen(false);
     const prompt = [
       `Reply to this incoming email and prepare any quote, invoice, vacancy, or business response needed:`,
       `Message ID: ${email.id}`,
@@ -1129,7 +1123,7 @@ export function AiAccountantView({
       !pendingDraftEmail.replyToThreadId &&
       !pendingDraftEmail.inReplyToHeader
     ) {
-      setError('Jasper only sends replies to incoming emails from Email Inbox.');
+      setError('Jasper only sends replies to incoming emails from your Messages inbox.');
       return;
     }
     const toEmail = pendingDraftEmail.toEmail.trim();
@@ -1148,11 +1142,27 @@ export function AiAccountantView({
       setError('Jasper does not reply to subscriptions, newsletters, or generic automated emails.');
       return;
     }
-    const token = getWorkspaceAccessToken();
     const provider = getWorkspaceProvider();
     const providerLabel = provider === 'microsoft' ? 'Outlook' : 'Gmail';
+    let token = getWorkspaceAccessToken();
     if (!token) {
-      setError(`Verify your ${providerLabel} mail session before sending email from Jasper.`);
+      try {
+        if (onConnectDrive) {
+          await Promise.resolve(onConnectDrive());
+          token = getWorkspaceAccessToken();
+        } else {
+          token = await ensureWorkspaceAccessToken(true);
+        }
+      } catch (err: any) {
+        setError(
+          err?.message ||
+            `Could not connect to your ${providerLabel} mailbox to send this reply.`
+        );
+        return;
+      }
+    }
+    if (!token) {
+      setError(`Could not connect to your ${providerLabel} mailbox to send this reply. Please try again.`);
       return;
     }
     setSendingDraftEmail(true);
@@ -1395,75 +1405,52 @@ export function AiAccountantView({
 
       <div className="flex min-w-0 flex-1 flex-col bg-[#191b1f]">
         {(!sidebarOpen || activeConv || layout === 'page') && (
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-gray-700/70 bg-[#1e2126] px-2.5">
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-gray-700/70 bg-[#1e2126] px-2.5">
             {!sidebarOpen ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => setSidebarOpen(true)}
                   title="Show chat history"
                   aria-label="Show chat history"
-                  className="rounded-lg p-2 text-gray-400 transition hover:bg-[#2b2f36] hover:text-white"
+                  className="rounded-lg p-1.5 text-gray-400 transition hover:bg-[#2b2f36] hover:text-white shrink-0"
                 >
                   <PanelLeft className="h-4 w-4" />
                 </button>
                 {layout === 'popup' && (
-                  <span className="text-xs font-semibold text-gray-200">Jasper</span>
+                  <span className="text-xs font-semibold text-gray-200 whitespace-nowrap">Jasper</span>
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 {driveAiSnapshot ? (
                   <a
                     href={driveAiSnapshot.aiFolderUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#252930] px-2.5 py-1 text-[11px] text-gray-300 transition hover:border-[#f5a623]/50 hover:text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#252930] px-2.5 py-1 text-[11px] text-gray-300 transition hover:border-[#f5a623]/50 hover:text-white whitespace-nowrap shrink-0"
                   >
                     <FolderOpen className="h-3.5 w-3.5 text-[#f5a623]" />
-                    <span>MyBUK AI ({driveAiSnapshot.files.length})</span>
+                    <span className="tabular-nums">MyBUK AI ({driveAiSnapshot.files.length})</span>
                   </a>
                 ) : syncingDriveAi ? (
-                  <span className="text-[11px] text-gray-400">Syncing MyBUK AI...</span>
+                  <span className="text-[11px] text-gray-400 truncate">Syncing MyBUK AI...</span>
                 ) : null}
               </div>
             )}
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !inboxOpen;
-                  setInboxOpen(next);
-                  if (next && getWorkspaceAccessToken() && inboxEmails.length === 0 && !syncingInbox) {
-                    void syncCustomerInbox();
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                  inboxOpen
-                    ? 'border-[#f5a623]/70 bg-[#f5a623]/15 text-[#ffd18a]'
-                    : 'border-gray-700 bg-[#252930] text-gray-300 hover:border-[#f5a623]/50 hover:text-white'
-                }`}
-              >
-                <Inbox className="h-3.5 w-3.5 text-[#f5a623]" />
-                <span>
-                  Email Inbox
-                  {unreadInboxEmails.length > 0
-                    ? ` (${unreadInboxEmails.length} unread)`
-                    : inboxEmails.length > 0
-                      ? ` (${inboxEmails.length})`
-                      : ''}
-                </span>
-              </button>
+            <div className="flex items-center gap-1.5 shrink-0">
               {activeConv && (
                 <button
                   type="button"
                   onClick={() => setDeleteTarget(activeConv)}
                   title="Delete chat"
                   aria-label="Delete current chat"
-                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-gray-400 transition hover:bg-red-950/70 hover:text-red-300"
+                  className={`flex items-center gap-1.5 rounded-lg text-xs text-gray-400 transition hover:bg-red-950/70 hover:text-red-300 whitespace-nowrap shrink-0 ${
+                    layout === 'popup' ? 'p-1.5' : 'px-2 py-1.5'
+                  }`}
                 >
                   <Trash2 className="h-4 w-4" />
-                  Delete chat
+                  {layout === 'page' && <span>Delete chat</span>}
                 </button>
               )}
               {!sidebarOpen && (
@@ -1477,7 +1464,9 @@ export function AiAccountantView({
                     setError('');
                     textareaRef.current?.focus();
                   }}
-                  className="rounded-lg border border-gray-700 bg-[#292c32] p-2 text-gray-200 transition hover:border-[#f5a623]/50 hover:bg-[#32353c] hover:text-white"
+                  className={`rounded-lg border border-gray-700 bg-[#292c32] text-gray-200 transition hover:border-[#f5a623]/50 hover:bg-[#32353c] hover:text-white shrink-0 ${
+                    layout === 'popup' ? 'p-1.5' : 'p-2'
+                  }`}
                 >
                   <Plus className="h-4 w-4 text-[#f5a623]" />
                 </button>
@@ -1488,185 +1477,10 @@ export function AiAccountantView({
                   onClick={onClose}
                   title="Close AI chat"
                   aria-label="Close AI chat"
-                  className="rounded-lg p-2 text-gray-400 transition hover:bg-[#2b2f36] hover:text-white"
+                  className="rounded-lg p-1.5 text-gray-400 transition hover:bg-[#2b2f36] hover:text-white shrink-0"
                 >
                   <X className="h-4 w-4" />
                 </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {!inboxOpen && (!hasMailToken || inboxError) && (
-          <div className="border-b border-amber-800/60 bg-amber-950/35 px-4 py-2 text-xs text-amber-200">
-            <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
-              <span>
-                {inboxError ||
-                  `Verify your mail session${connectedMailboxLabel ? ` (${connectedMailboxLabel})` : ''} so Jasper can check incoming emails and draft replies.`}
-              </span>
-              {onConnectDrive && (
-                <button
-                  type="button"
-                  onClick={() => void handleVerifyMailSession()}
-                  className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] shrink-0"
-                >
-                  Verify Session
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {!inboxOpen && hasMailToken && !inboxError && unreadInboxEmails.length > 0 && (
-          <div className="border-b border-gray-700/70 bg-[#202328] px-4 py-2 text-xs">
-            <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#f5a623]" />
-                <span className="truncate text-gray-200">
-                  New email from{' '}
-                  <strong className="text-white">
-                    {unreadInboxEmails[0].fromName || unreadInboxEmails[0].fromEmail}
-                  </strong>
-                  : &ldquo;{unreadInboxEmails[0].subject}&rdquo;
-                  {unreadInboxEmails.length > 1 ? ` (+${unreadInboxEmails.length - 1} more unread)` : ''}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleDraftReplyForInboxEmail(unreadInboxEmails[0])}
-                  className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] disabled:opacity-40 transition"
-                >
-                  Draft Reply
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInboxOpen(true)}
-                  className="rounded-lg border border-gray-700 bg-[#292c32] px-2.5 py-1 text-[11px] text-gray-200 hover:bg-[#32363e] transition"
-                >
-                  View Inbox
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {inboxOpen && (
-          <div className="border-b border-gray-700/80 bg-[#202328] px-4 py-3 text-xs">
-            <div className="mx-auto max-w-4xl space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="font-semibold text-white">
-                    Email Inbox{connectedMailboxLabel ? ` · ${connectedMailboxLabel}` : ''}
-                  </span>
-                  <span className="ml-2 text-[11px] text-gray-400">
-                    All incoming emails (subscriptions &amp; generic automated emails excluded).
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {inboxEmails.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setInboxOpen(false);
-                        void handleSend(
-                          'Review my recent inbox emails and draft the highest-priority reply (quotes, invoices, vacancies, suppliers, or general inquiries), skipping subscriptions and automated emails.',
-                          inboxEmails
-                        );
-                      }}
-                      className="rounded-lg bg-[#f5a623] hover:bg-[#ffb638] disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-bold text-gray-950 transition"
-                    >
-                      Triage & Draft Next Reply
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={syncingInbox || !getWorkspaceAccessToken()}
-                    onClick={() => void syncCustomerInbox()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-[#292c32] px-2.5 py-1.5 text-[11px] text-gray-200 hover:bg-[#32363e] disabled:opacity-40 transition"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${syncingInbox ? 'animate-spin text-[#f5a623]' : ''}`} />
-                    Refresh
-                  </button>
-                </div>
-              </div>
-
-              {!getWorkspaceAccessToken() ? (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-800/70 bg-amber-950/40 px-3 py-2 text-amber-200">
-                  <span>Verify your mail session to load incoming emails.</span>
-                  {onConnectDrive && (
-                    <button
-                      type="button"
-                      onClick={() => void handleVerifyMailSession()}
-                      className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] shrink-0"
-                    >
-                      Verify Session
-                    </button>
-                  )}
-                </div>
-              ) : inboxError ? (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-red-800/70 bg-red-950/40 px-3 py-2 text-red-200">
-                  <span>{inboxError}</span>
-                  {onConnectDrive && (
-                    <button
-                      type="button"
-                      onClick={() => void handleVerifyMailSession()}
-                      className="rounded-lg bg-[#f5a623] px-2.5 py-1 text-[11px] font-bold text-gray-950 hover:bg-[#ffb638] shrink-0"
-                    >
-                      Verify Session
-                    </button>
-                  )}
-                </div>
-              ) : syncingInbox && inboxEmails.length === 0 ? (
-                <div className="py-2 text-gray-400">Loading recent incoming emails...</div>
-              ) : inboxEmails.length === 0 ? (
-                <div className="py-2 text-gray-400">
-                  No actionable incoming emails found (subscriptions and generic automated emails are excluded).
-                </div>
-              ) : (
-                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
-                  {inboxEmails.map((email) => (
-                    <div
-                      key={email.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-gray-700/70 bg-[#17191d] px-3 py-2 hover:border-gray-600 transition"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          {email.isUnread && (
-                            <span className="h-2 w-2 shrink-0 rounded-full bg-[#f5a623]" />
-                          )}
-                          <span className="truncate font-semibold text-white">
-                            {email.fromName || email.fromEmail}
-                          </span>
-                          <span className="truncate text-[11px] text-gray-400">
-                            &lt;{email.fromEmail}&gt;
-                          </span>
-                          {email.receivedAt && (
-                            <span className="ml-auto shrink-0 text-[10px] text-gray-500">
-                              {new Date(email.receivedAt).toLocaleDateString()}
-                            </span>
-                          )}
-                        </div>
-                        <div className="truncate text-gray-200 mt-0.5">{email.subject}</div>
-                        {email.snippet && (
-                          <div className="truncate text-[11px] text-gray-500 mt-0.5">
-                            {email.snippet}
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleDraftReplyForInboxEmail(email)}
-                        className="shrink-0 rounded-lg border border-[#f5a623]/40 bg-[#f5a623]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#ffd18a] hover:bg-[#f5a623] hover:text-gray-950 disabled:opacity-40 transition"
-                      >
-                        Draft Reply
-                      </button>
-                    </div>
-                  ))}
-                </div>
               )}
             </div>
           </div>
@@ -1929,7 +1743,7 @@ export function AiAccountantView({
                             subject: draftEmail.subject,
                           });
                           const sendGateMessage = !isCustomerReply
-                            ? 'Jasper only sends replies to incoming emails from Email Inbox.'
+                            ? 'Jasper only sends replies to incoming emails from your Messages inbox.'
                             : !recipientEligibility.replyEligible
                               ? 'Jasper does not reply to subscriptions, newsletters, or generic automated emails.'
                               : hasLinkedSalesDoc && !approvedDoc
@@ -2264,22 +2078,6 @@ export function AiAccountantView({
             <div className="rounded-xl border border-gray-700 bg-[#1b1e23] px-3 py-2 text-[11px] text-gray-300">
               Replying directly inside the incoming email thread.
             </div>
-            {!getWorkspaceAccessToken() && (
-              <div className="bg-amber-950/60 border border-amber-800/80 text-amber-200 rounded-xl p-3 flex items-center justify-between gap-3">
-                <span>
-                  Verify your mail session so MyBUK can send this email from your account.
-                </span>
-                {onConnectDrive && (
-                  <button
-                    type="button"
-                    onClick={() => void handleVerifyMailSession()}
-                    className="px-3 py-1.5 bg-[#f5a623] hover:bg-[#ffb638] text-gray-950 font-bold rounded-lg shrink-0 transition"
-                  >
-                    Verify Session
-                  </button>
-                )}
-              </div>
-            )}
             <div>
               <label className="block text-gray-300 font-medium mb-1">
                 Recipient Email (Locked to Incoming Sender)
@@ -2327,7 +2125,7 @@ export function AiAccountantView({
               </button>
               <button
                 type="submit"
-                disabled={sendingDraftEmail || !getWorkspaceAccessToken()}
+                disabled={sendingDraftEmail}
                 className="px-4 py-2 rounded-lg bg-[#f5a623] hover:bg-[#e0951f] disabled:opacity-40 text-gray-950 font-bold transition inline-flex items-center gap-1.5"
               >
                 <Send className="w-3.5 h-3.5" />

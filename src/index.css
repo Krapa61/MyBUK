@@ -11,6 +11,10 @@
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 
+  .font-brand-cursive {
+    font-family: 'Dancing Script', 'Brush Script MT', cursive;
+  }
+
   .font-mono, .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
