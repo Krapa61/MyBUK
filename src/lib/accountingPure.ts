@@ -128,6 +128,7 @@ export function calculatePngPayeForPeriodCents(
   frequency: 'weekly' | 'fortnightly' | 'monthly',
   options?: {
     taxResidency?: 'resident' | 'non_resident';
+    dependantCount?: number;
   }
 ): number {
   const periodsPerYear = frequency === 'weekly' ? 52 : frequency === 'monthly' ? 12 : 26;
@@ -136,15 +137,13 @@ export function calculatePngPayeForPeriodCents(
 
   if (options?.taxResidency === 'non_resident') {
     annualTaxPgk =
-      annualPgk <= 20000
-        ? annualPgk * 0.22
-        : annualPgk <= 33000
-          ? 4400 + (annualPgk - 20000) * 0.30
-          : annualPgk <= 70000
-            ? 8300 + (annualPgk - 33000) * 0.35
-            : annualPgk <= 250000
-              ? 21250 + (annualPgk - 70000) * 0.40
-              : 93250 + (annualPgk - 250000) * 0.42;
+      annualPgk <= 33000
+        ? annualPgk * 0.30
+        : annualPgk <= 70000
+          ? 9900 + (annualPgk - 33000) * 0.35
+          : annualPgk <= 250000
+            ? 22850 + (annualPgk - 70000) * 0.40
+            : 94850 + (annualPgk - 250000) * 0.42;
   } else if (annualPgk <= 20000) {
     annualTaxPgk = 0;
   } else if (annualPgk <= 33000) {
@@ -155,6 +154,16 @@ export function calculatePngPayeForPeriodCents(
     annualTaxPgk = 16850 + (annualPgk - 70000) * 0.40;
   } else {
     annualTaxPgk = 88850 + (annualPgk - 250000) * 0.42;
+  }
+
+  if (options?.taxResidency !== 'non_resident') {
+    const dependantCount = Math.max(0, Math.min(3, Math.trunc(options?.dependantCount ?? 0)));
+    if (dependantCount >= 1) {
+      const firstRebate = Math.min(450, annualTaxPgk * 0.15);
+      const secondRebate = dependantCount >= 2 ? Math.min(300, annualTaxPgk * 0.10) : 0;
+      const thirdRebate = dependantCount >= 3 ? Math.min(300, annualTaxPgk * 0.10) : 0;
+      annualTaxPgk = Math.max(0, annualTaxPgk - firstRebate - secondRebate - thirdRebate);
+    }
   }
 
   return Math.max(0, Math.round((annualTaxPgk / periodsPerYear) * 100));

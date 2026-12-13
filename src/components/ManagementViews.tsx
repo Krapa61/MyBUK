@@ -170,9 +170,10 @@ export function PayrollView({
       <div className="rounded-xl border border-[#f5a623]/30 bg-[#f5a623]/5 px-4 py-3 text-xs text-gray-300">
         <div className="font-semibold text-[#f5a623]">PNG IRC payroll policy</div>
         <div className="mt-1 leading-relaxed">
-          SWT from 1 January 2024: residents are tax-free through PGK 20,000, then 30%, 35%, 40% and 42%.
-          Non-resident salary/wages use the IRC 22%, 30%, 35%, 40% and 42% scale.
+          Income Tax Act 2025 effective 1 January 2026: resident salary/wages are tax-free through PGK 20,000, then 30%, 35%, 40% and 42%.
+          Non-residents pay 30%, 35%, 40% and 42% from the first kina. Resident dependant rebates apply.
           Superannuation is 8.4% employer and 6.0% employee; remittance is due within 14 days of the end of the calendar month.
+          Income Tax (Amendment) Act 2026 (No. 9 of 2026), certified 10 September 2026, raised infrastructure tax credits from 2% to 3% of assessable income and introduced separate project-area allocations; it does not replace the SWT resident/non-resident bands.
           Confirm exceptional cases, employee declarations and current IRC guidance before filing or remitting.
           {' '}
           <a href="https://irc.gov.pg/pages/know-your-taxes/salary-wages-tax/irc-business-processes/salary-wages-tax" target="_blank" rel="noreferrer" className="font-semibold text-[#f5a623] underline">

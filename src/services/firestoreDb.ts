@@ -3266,6 +3266,7 @@ export const firestoreDbApi = {
         (emp.payFrequency as any) || 'fortnightly',
         {
           taxResidency: emp.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
+          dependantCount: Math.max(0, Math.min(3, Math.trunc(Number(emp.dependantCount ?? 0)))),
         }
       );
       const employerSuperRateBps = emp.employerSuperRateBps === 840 ? 840 : 840;
@@ -3383,12 +3384,19 @@ export const firestoreDbApi = {
       totalNetCents: Math.trunc(totalNetCents),
       payslipsJson: payslips,
       payePolicy: {
-        effectiveDate: '2024-01-01',
-        source: 'PNG IRC - Salary and Wages Tax',
+        effectiveDate: '2026-01-01',
+        source: 'Income Tax Act 2025 / PNG IRC Salary and Wages Tax',
         sourceUrl: 'https://irc.gov.pg/pages/know-your-taxes/salary-wages-tax/irc-business-processes/salary-wages-tax',
         residentBandsPgk: [20000, 33000, 70000, 250000],
         residentRatesBps: [0, 3000, 3500, 4000, 4200],
-        nonResidentRatesBps: [2200, 3000, 3500, 4000, 4200],
+        nonResidentRatesBps: [3000, 3500, 4000, 4200],
+      },
+      incomeTaxAmendment2026: {
+        act: 'Income Tax (Amendment) Act 2026',
+        actNumber: 'No. 9 of 2026',
+        certifiedDate: '2026-09-10',
+        infrastructureTaxCredit: 'Spending cap increased from 2% to 3% of assessable income',
+        sourceUrl: 'https://www.pwc.com/pg/en/publications/png-pulse-keeping-you-informed/png-pulse-november-2026.html',
       },
       superannuationPolicy: {
         effectiveDate: '2002',
