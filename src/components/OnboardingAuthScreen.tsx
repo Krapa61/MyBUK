@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, BookOpenCheck, FolderSync, BrainCircuit, Check } from 'lucide-react';
+import { ShieldCheck, BookOpenCheck, FolderSync, BrainCircuit, Check, Lock } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { MicrosoftSignInButton } from './MicrosoftSignInButton';
 import { ClaudiaRingMark } from './Formatters';
@@ -98,15 +98,18 @@ export function SignInScreen({
 
         <div className="lg:col-span-5">
           <div className="bg-[#2b2f36] border border-gray-700 rounded-2xl p-7 shadow-2xl space-y-5">
-            <div className="space-y-1">
-              <h2 className="font-display text-xl font-semibold text-white">Sign in to MyBUK</h2>
-              <p className="text-sm text-gray-400">
-                Sign in with Google or Microsoft Outlook to access your businesses, automatically map your Drive for File Manager, and connect your inbox for Jasper.
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f5a623]">
+                Workspace Sign-In
+              </div>
+              <h2 className="font-display text-xl font-bold text-white">Sign in to MyBUK</h2>
+              <p className="text-sm text-gray-400 leading-relaxed">
+                Choose your Google or Microsoft account to open your business ledger, cloud files, and inbox.
               </p>
             </div>
 
             {error && (
-              <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-3 space-y-2">
+              <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-3.5 space-y-2">
                 <div>{error}</div>
                 {error.includes('Microsoft provider') && (
                   <div className="border-t border-red-800/60 pt-2 text-[11px] text-red-100/90 space-y-1">
@@ -167,23 +170,31 @@ export function SignInScreen({
               </div>
             )}
 
-            <div className="pt-1 space-y-3">
-              <GoogleSignInButton
-                onClick={() => onSignIn('google')}
-                disabled={busy}
-                label={busyProvider === 'google' ? 'Signing in with Google...' : 'Continue with Google (Gmail)'}
-                className="!w-full"
-              />
-              <MicrosoftSignInButton
-                onClick={() => onSignIn('microsoft')}
-                disabled={busy}
-                label={busyProvider === 'microsoft' ? 'Signing in with Microsoft...' : 'Continue with Microsoft (Outlook)'}
-                className="!w-full"
-              />
+            <div className="border-t border-gray-700/80 pt-4 space-y-3">
+              <div className="text-xs font-medium text-gray-400">
+                Select a workspace provider
+              </div>
+              <div className="space-y-2.5">
+                <GoogleSignInButton
+                  onClick={() => onSignIn('google')}
+                  disabled={busy}
+                  label={busyProvider === 'google' ? 'Signing in with Google...' : 'Continue with Google'}
+                  sublabel={busyProvider === 'google' ? undefined : 'Gmail · Drive'}
+                />
+                <MicrosoftSignInButton
+                  onClick={() => onSignIn('microsoft')}
+                  disabled={busy}
+                  label={busyProvider === 'microsoft' ? 'Signing in with Microsoft...' : 'Continue with Microsoft'}
+                  sublabel={busyProvider === 'microsoft' ? undefined : 'Outlook · OneDrive'}
+                />
+              </div>
             </div>
 
-            <div className="border-t border-gray-700 pt-4 text-xs text-gray-400 space-y-1">
-              <div>Your cloud Drive (Google Drive or OneDrive) and inbox (Gmail or Outlook) are automatically mapped on sign-in for File Manager and Jasper inbox replies.</div>
+            <div className="border-t border-gray-700/80 pt-4 flex items-start gap-2.5 text-xs text-gray-400 leading-relaxed">
+              <Lock className="w-3.5 h-3.5 text-[#f5a623] shrink-0 mt-0.5" />
+              <span>
+                Your Drive (Google Drive or OneDrive) and inbox (Gmail or Outlook) map automatically on sign-in. Each email uses its own isolated workspace.
+              </span>
             </div>
           </div>
         </div>

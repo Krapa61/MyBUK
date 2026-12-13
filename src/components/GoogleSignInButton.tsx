@@ -4,6 +4,7 @@ type Props = {
   onClick: () => void;
   disabled?: boolean;
   label?: string;
+  sublabel?: string;
   className?: string;
 };
 
@@ -11,6 +12,7 @@ export function GoogleSignInButton({
   onClick,
   disabled,
   label = 'Continue with Google',
+  sublabel = 'Gmail · Drive',
   className = '',
 }: Props) {
   return (
@@ -18,16 +20,16 @@ export function GoogleSignInButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`gsi-material-button ${className}`}
+      className={`group flex h-12 w-full items-center justify-between gap-3 rounded-xl border border-gray-600/80 bg-[#1c1f24] px-4 text-left text-sm font-medium text-gray-100 shadow-sm transition hover:border-[#f5a623] hover:bg-[#242830] focus:outline-none focus:ring-2 focus:ring-[#f5a623]/40 disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
     >
-      <div className="gsi-material-button-state" />
-      <div className="gsi-material-button-content-wrapper">
-        <div className="gsi-material-button-icon">
+      <span className="flex min-w-0 items-center gap-3">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white p-1 shadow-xs">
           <svg
             version="1.1"
             xmlns="http://www.w3.org/2000/svg"
             viewBox="0 0 48 48"
-            style={{ display: 'block' }}
+            className="h-4 w-4 block"
+            aria-hidden="true"
           >
             <path
               fill="#EA4335"
@@ -46,9 +48,14 @@ export function GoogleSignInButton({
               d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
             />
           </svg>
-        </div>
-        <span className="gsi-material-button-contents">{label}</span>
-      </div>
+        </span>
+        <span className="truncate font-semibold text-white">{label}</span>
+      </span>
+      {sublabel && (
+        <span className="shrink-0 text-[11px] font-medium text-gray-400 transition group-hover:text-gray-300">
+          {sublabel}
+        </span>
+      )}
     </button>
   );
 }
