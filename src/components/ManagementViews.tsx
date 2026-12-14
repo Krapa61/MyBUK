@@ -27,8 +27,10 @@ export function PayrollView({
   const [baseSalary, setBaseSalary] = useState('');
   const [allowances, setAllowances] = useState('0');
   const [payFrequency, setPayFrequency] = useState<'fortnightly' | 'monthly' | 'weekly'>('fortnightly');
+  const [employmentType, setEmploymentType] = useState<'full_time' | 'part_time' | 'casual' | 'trainee' | 'contractor'>('full_time');
   const [tinNumber, setTinNumber] = useState('');
   const [superFundName, setSuperFundName] = useState('NASFUND');
+  const [superContributing, setSuperContributing] = useState(true);
   const [taxResidency, setTaxResidency] = useState<'resident' | 'non_resident'>('resident');
   const [dependantCount, setDependantCount] = useState('0');
 
@@ -82,8 +84,10 @@ export function PayrollView({
         baseSalary: Number(baseSalary) || 0,
         allowances: Number(allowances) || 0,
         payFrequency,
+        employmentType,
         tinNumber,
         superFundName,
+        superContributing,
         taxResidency,
         dependantCount: Number(dependantCount) || 0,
         employerSuperRateBps: 840,
@@ -95,6 +99,8 @@ export function PayrollView({
       setBaseSalary('');
       setAllowances('0');
       setTinNumber('');
+      setEmploymentType('full_time');
+      setSuperContributing(true);
       setTaxResidency('resident');
       setDependantCount('0');
       onRefresh();
@@ -172,7 +178,7 @@ export function PayrollView({
         <div className="mt-1 leading-relaxed">
           Income Tax Act 2025 effective 1 January 2026: resident salary/wages are tax-free through PGK 20,000, then 30%, 35%, 40% and 42%.
           Non-residents pay 30%, 35%, 40% and 42% from the first kina. Resident dependant rebates apply.
-          Superannuation is 8.4% employer and 6.0% employee; remittance is due within 14 days of the end of the calendar month.
+          Superannuation is optional per employee: 8.4% employer and 6.0% employee where eligible/contributing. Casual, trainee and contractor status defaults to not contributing; confirm eligibility under the Superannuation Act and relevant contract/employment terms.
           Income Tax (Amendment) Act 2026 (No. 9 of 2026), certified 10 September 2026, raised infrastructure tax credits from 2% to 3% of assessable income and introduced separate project-area allocations; it does not replace the SWT resident/non-resident bands.
           Confirm exceptional cases, employee declarations and current IRC guidance before filing or remitting.
           {' '}
@@ -258,7 +264,9 @@ export function PayrollView({
                     </td>
                     <td className="px-4 py-2.5 capitalize text-gray-300">{emp.payFrequency}</td>
                     <td className="px-4 py-2.5 text-gray-300">
-                      {emp.superFundName} ({(emp.employerSuperRateBps / 100).toFixed(1)}% / {(emp.employeeSuperRateBps / 100).toFixed(1)}%)
+                      {emp.superContributing === false
+                        ? 'Not contributing'
+                        : `${emp.superFundName || 'Super Fund'} (${(emp.employerSuperRateBps / 100).toFixed(1)}% / ${(emp.employeeSuperRateBps / 100).toFixed(1)}%)`}
                     </td>
                     <td className="px-4 py-2.5 text-gray-300">
                       {emp.taxResidency === 'non_resident' ? 'Non-resident' : 'Resident'}
@@ -370,8 +378,43 @@ export function PayrollView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Employment Type</label>
+              <select
+                value={employmentType}
+                onChange={(e) => {
+                  const next = e.target.value as typeof employmentType;
+                  setEmploymentType(next);
+                  setSuperContributing(next !== 'casual' && next !== 'trainee');
+                }}
+                className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+              >
+                <option value="full_time">Full-time</option>
+                <option value="part_time">Part-time</option>
+                <option value="casual">Casual</option>
+                <option value="trainee">Trainee</option>
+                <option value="contractor">Contractor</option>
+              </select>
+            </div>
+            <label className="flex items-end gap-2 pb-2 text-xs text-gray-300">
+              <input
+                type="checkbox"
+                checked={superContributing}
+                onChange={(e) => setSuperContributing(e.target.checked)}
+                className="rounded border-gray-600 accent-[#f5a623]"
+              />
+              Employee contributes to super
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">Superannuation Fund</label>
-              <input type="text" value={superFundName} onChange={(e) => setSuperFundName(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
+              <input
+                type="text"
+                value={superFundName}
+                disabled={!superContributing}
+                onChange={(e) => setSuperFundName(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">Employee TIN</label>

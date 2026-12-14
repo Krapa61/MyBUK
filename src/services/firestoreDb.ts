@@ -30,6 +30,7 @@ import {
   buildLoanSchedule,
   calculateAnnualDepreciationCents,
   calculatePngPayeForPeriodCents,
+  calculatePngSuperContributionsCents,
   computeAgeingReportFromInvoices,
   computeFinancialStatementsFromTb,
   computeTrialBalanceFromRecords,
@@ -3207,7 +3208,9 @@ export const firestoreDbApi = {
       employeeCode,
       fullName,
       email: String(body?.email || '').trim(),
-      employmentType: String(body?.employmentType || 'full_time'),
+      employmentType: ['full_time', 'part_time', 'casual', 'trainee', 'contractor'].includes(body?.employmentType)
+        ? body.employmentType
+        : 'full_time',
       position: String(body?.position || '').trim(),
       department: String(body?.department || 'Operations').trim(),
       baseSalaryCents: Math.max(0, amountToCents(body?.baseSalary || 0)),
@@ -3217,6 +3220,14 @@ export const firestoreDbApi = {
         : 'fortnightly',
       tinNumber: String(body?.tinNumber || '').trim(),
       superFundName: String(body?.superFundName || 'NASFUND').trim(),
+      superContributing:
+        typeof body?.superContributing === 'boolean'
+          ? body.superContributing
+          : !['casual', 'trainee', 'contractor'].includes(
+              ['full_time', 'part_time', 'casual', 'trainee', 'contractor'].includes(body?.employmentType)
+                ? body.employmentType
+                : 'full_time'
+            ),
       taxResidency: body?.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
       dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(body?.dependantCount ?? 0)))),
       employerSuperRateBps: 840,
@@ -3269,10 +3280,13 @@ export const firestoreDbApi = {
           dependantCount: Math.max(0, Math.min(3, Math.trunc(Number(emp.dependantCount ?? 0)))),
         }
       );
-      const employerSuperRateBps = emp.employerSuperRateBps === 840 ? 840 : 840;
-      const employeeSuperRateBps = emp.employeeSuperRateBps === 600 ? 600 : 600;
-      const superEmployerCents = Math.round((grossCents * employerSuperRateBps) / 10000);
-      const superEmployeeCents = Math.round((grossCents * employeeSuperRateBps) / 10000);
+      const superContributing =
+        emp.superContributing === false
+          ? false
+          : emp.employmentType !== 'casual' && emp.employmentType !== 'trainee';
+      const superAmounts = calculatePngSuperContributionsCents(grossCents, superContributing);
+      const superEmployerCents = superAmounts.employerCents;
+      const superEmployeeCents = superAmounts.employeeCents;
       const netCents = Math.max(0, grossCents - payeCents - superEmployeeCents);
 
       totalGrossCents += grossCents;
@@ -3291,6 +3305,7 @@ export const firestoreDbApi = {
         taxResidency: emp.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
         dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(emp.dependantCount ?? 0)))),
         payePolicyEffectiveDate: '2024-01-01',
+        superContributing,
         superEmployerCents,
         superEmployeeCents,
         netCents,

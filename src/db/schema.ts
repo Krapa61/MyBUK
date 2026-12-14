@@ -246,6 +246,7 @@ export const employees = pgTable('employees', {
   allowancesCents: bigint('allowances_cents', { mode: 'number' }).notNull().default(0),
   tinNumber: text('tin_number').notNull().default(''),
   superFundName: text('super_fund_name').notNull().default('NASFUND'),
+  superContributing: integer('super_contributing').notNull().default(1),
   taxResidency: text('tax_residency').notNull().default('resident'),
   dependantCount: integer('dependant_count').notNull().default(0),
   employerSuperRateBps: integer('employer_super_rate_bps').notNull().default(840),

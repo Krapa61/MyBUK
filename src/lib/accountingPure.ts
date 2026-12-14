@@ -169,6 +169,20 @@ export function calculatePngPayeForPeriodCents(
   return Math.max(0, Math.round((annualTaxPgk / periodsPerYear) * 100));
 }
 
+export function calculatePngSuperContributionsCents(
+  grossPeriodCents: number,
+  contributing: boolean
+): { employerCents: number; employeeCents: number } {
+  if (!contributing) {
+    return { employerCents: 0, employeeCents: 0 };
+  }
+
+  return {
+    employerCents: Math.round((grossPeriodCents * 840) / 10000),
+    employeeCents: Math.round((grossPeriodCents * 600) / 10000),
+  };
+}
+
 export function calculateAnnualDepreciationCents(params: {
   purchaseCostCents: number;
   residualValueCents: number;
