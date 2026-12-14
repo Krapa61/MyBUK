@@ -1,6 +1,9 @@
 {
-  "firestore": {
-    "rules": "firestore.rules",
-    "database": "ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36"
-  }
+  "firestore": [
+    {
+      "database": "ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36",
+      "rules": "firestore.rules",
+      "location": "asia-southeast1"
+    }
+  ]
 }
