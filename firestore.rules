@@ -388,13 +388,13 @@ service cloud.firestore {
 
     function isValidEmployee(data) {
       return data.keys().hasAll(['id', 'organizationId', 'employeeCode', 'fullName', 'employmentType', 'baseSalaryCents', 'allowancesCents', 'payFrequency', 'superFundName', 'employerSuperRateBps', 'employeeSuperRateBps', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'organizationId', 'employeeCode', 'fullName', 'email', 'employmentType', 'position', 'department', 'baseSalaryCents', 'allowancesCents', 'payFrequency', 'tinNumber', 'superFundName', 'employerSuperRateBps', 'employeeSuperRateBps', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'employeeCode', 'fullName', 'email', 'employmentType', 'position', 'department', 'baseSalaryCents', 'allowancesCents', 'payFrequency', 'tinNumber', 'superFundName', 'taxResidency', 'dependantCount', 'superContributing', 'employerSuperRateBps', 'employeeSuperRateBps', 'status', 'createdAt'])
         && data.id is int && data.id > 0
         && data.organizationId is int && data.organizationId > 0
         && data.employeeCode is string && data.employeeCode.size() > 0 && data.employeeCode.size() <= 40
         && data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 200
         && isOptString(data, 'email', 320)
-        && data.employmentType is string && data.employmentType.size() <= 40
+        && data.employmentType in ['full_time', 'part_time', 'casual', 'trainee', 'contractor']
         && isOptString(data, 'position', 160)
         && isOptString(data, 'department', 120)
         && data.baseSalaryCents is int && data.baseSalaryCents >= 0
@@ -402,6 +402,9 @@ service cloud.firestore {
         && data.payFrequency in ['weekly', 'fortnightly', 'monthly']
         && isOptString(data, 'tinNumber', 100)
         && data.superFundName is string && data.superFundName.size() <= 120
+        && (!('taxResidency' in data) || data.taxResidency == null || data.taxResidency in ['resident', 'non_resident'])
+        && (!('dependantCount' in data) || data.dependantCount == null || (data.dependantCount is int && data.dependantCount >= 0 && data.dependantCount <= 20))
+        && (!('superContributing' in data) || data.superContributing == null || data.superContributing is bool)
         && data.employerSuperRateBps is int && data.employerSuperRateBps >= 0 && data.employerSuperRateBps <= 10000
         && data.employeeSuperRateBps is int && data.employeeSuperRateBps >= 0 && data.employeeSuperRateBps <= 10000
         && data.status in ['active', 'inactive']
@@ -410,7 +413,7 @@ service cloud.firestore {
 
     function isValidPayrollRun(data) {
       return data.keys().hasAll(['id', 'organizationId', 'payPeriodStart', 'payPeriodEnd', 'payDate', 'status', 'totalGrossCents', 'totalPayeCents', 'totalSuperEmployerCents', 'totalSuperEmployeeCents', 'totalNetCents', 'payslipsJson', 'createdAt'])
-        && data.keys().hasOnly(['id', 'organizationId', 'payPeriodStart', 'payPeriodEnd', 'payDate', 'status', 'totalGrossCents', 'totalPayeCents', 'totalSuperEmployerCents', 'totalSuperEmployeeCents', 'totalNetCents', 'payslipsJson', 'journalId', 'approvedByUserId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'payPeriodStart', 'payPeriodEnd', 'payDate', 'status', 'totalGrossCents', 'totalPayeCents', 'totalSuperEmployerCents', 'totalSuperEmployeeCents', 'totalNetCents', 'payslipsJson', 'payePolicy', 'superannuationPolicy', 'incomeTaxAmendment2026', 'journalId', 'approvedByUserId', 'createdAt'])
         && data.id is int && data.id > 0
         && data.organizationId is int && data.organizationId > 0
         && data.payPeriodStart is string && data.payPeriodStart.size() == 10
@@ -423,6 +426,9 @@ service cloud.firestore {
         && data.totalSuperEmployeeCents is int && data.totalSuperEmployeeCents >= 0
         && data.totalNetCents is int && data.totalNetCents >= 0
         && data.payslipsJson is list && data.payslipsJson.size() > 0 && data.payslipsJson.size() <= 500
+        && isOptMap(data, 'payePolicy')
+        && isOptMap(data, 'superannuationPolicy')
+        && isOptMap(data, 'incomeTaxAmendment2026') && data.payslipsJson.size() > 0 && data.payslipsJson.size() <= 500
         && isOptInt(data, 'journalId')
         && isOptInt(data, 'approvedByUserId')
         && data.createdAt is timestamp;
