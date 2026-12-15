@@ -1486,7 +1486,13 @@ export function AiAccountantView({
           </div>
         )}
 
-        <div className={`flex-1 overflow-y-auto ${layout === 'popup' ? 'px-3 py-4' : 'px-4 py-6 sm:px-7 sm:py-8'}`}>
+        <div
+          className={`flex-1 ${
+            layout === 'popup' && messages.length === 0 && !optimisticUserMsg
+              ? 'overflow-hidden'
+              : 'overflow-y-auto'
+          } ${layout === 'popup' ? 'px-3 py-4' : 'px-4 py-6 sm:px-7 sm:py-8'}`}
+        >
           <div className={`mx-auto max-w-4xl ${layout === 'popup' ? 'space-y-4' : 'space-y-7'}`}>
             {messages.length === 0 && !optimisticUserMsg && (
               <div className="flex min-h-full flex-col items-center justify-center px-4 pb-8 text-center">

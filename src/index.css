@@ -1,6 +1,29 @@
 @import "tailwindcss";
 
 @layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #59616d transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: #59616d;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: #707987;
+  }
+
   body {
     font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
     background-color: #22252a;
