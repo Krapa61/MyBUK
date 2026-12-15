@@ -767,7 +767,7 @@ export function AiAccountantView({
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
   const popupMessageCount = messages.length + (optimisticUserMsg ? 1 : 0);
-  const popupHeight = `min(82vh, ${Math.min(540, 280 + popupMessageCount * 46)}px)`;
+  const popupHeight = `min(82vh, ${Math.min(500, 240 + popupMessageCount * 44)}px)`;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1212,7 +1212,11 @@ export function AiAccountantView({
     <div
       className={`relative flex ${
         layout === 'popup' ? 'h-auto transition-[height] duration-300 ease-out' : 'h-full'
-      } min-h-0 w-full min-w-0 overflow-hidden rounded-xl border border-gray-700/80 bg-[#17191d]`}
+      } min-h-0 w-full min-w-0 overflow-hidden ${
+        layout === 'popup'
+          ? 'rounded-lg border border-gray-700/60 bg-[#17191d] shadow-lg shadow-black/30'
+          : 'rounded-xl border border-gray-700/80 bg-[#17191d]'
+      }`}
       style={layout === 'popup' ? { height: popupHeight } : undefined}
     >
       {/* Collapsible ChatGPT-style History Rail */}
@@ -1483,14 +1487,6 @@ export function AiAccountantView({
                 </button>
               )}
             </div>
-          </div>
-        )}
-
-        {layout === 'popup' && messages.length === 0 && !optimisticUserMsg && (
-          <div className="shrink-0 border-b border-gray-700/70 px-3 py-2.5 text-center">
-            <h2 className="text-xs font-medium leading-snug text-gray-200">
-              {`How can I help you with ${contextualPageLabel}?`}
-            </h2>
           </div>
         )}
 
@@ -1932,7 +1928,11 @@ export function AiAccountantView({
                 e.preventDefault();
                 void handleSend();
               }}
-              className="rounded-2xl border border-gray-600/80 bg-[#292c32] px-4 pb-2.5 pt-3 shadow-xl shadow-black/10 transition focus-within:border-[#f5a623]/70"
+              className={`${
+                layout === 'popup'
+                  ? 'border-t border-gray-700/70 bg-transparent px-3 pb-2 pt-2'
+                  : 'rounded-2xl border border-gray-600/80 bg-[#292c32] px-4 pb-2.5 pt-3 shadow-xl shadow-black/10'
+              } transition focus-within:border-[#f5a623]/70`}
             >
               <textarea
                 ref={textareaRef}
@@ -1945,7 +1945,11 @@ export function AiAccountantView({
                     void handleSend();
                   }
                 }}
-                placeholder="Ask a question..."
+                placeholder={
+                  layout === 'popup' && messages.length === 0 && !optimisticUserMsg
+                    ? `How can I help you with ${contextualPageLabel}?`
+                    : 'Ask a question...'
+                }
                 aria-label="Message Jasper, MyBUK's Business Manager"
                 className="max-h-[180px] w-full resize-none bg-transparent text-sm leading-relaxed text-gray-100 placeholder-gray-400 focus:outline-none"
               />
