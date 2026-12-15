@@ -21,14 +21,6 @@ import {
   ListChecks,
   Mail,
   Send,
-  Bot,
-  Info,
-  Play,
-  Wrench,
-  Minus,
-  Maximize2,
-  Paperclip,
-  Mic,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -775,10 +767,7 @@ export function AiAccountantView({
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
   const popupMessageCount = messages.length + (optimisticUserMsg ? 1 : 0);
-  const [popupExpanded, setPopupExpanded] = useState(false);
-  const popupHeight = popupExpanded
-    ? 'min(86vh, 680px)'
-    : `min(82vh, ${Math.min(520, 320 + popupMessageCount * 42)}px)`;
+  const popupHeight = `min(82vh, ${Math.min(520, 320 + popupMessageCount * 42)}px)`;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1225,7 +1214,7 @@ export function AiAccountantView({
         layout === 'popup' ? 'h-auto transition-[height] duration-300 ease-out' : 'h-full'
       } min-h-0 w-full min-w-0 overflow-hidden ${
         layout === 'popup'
-          ? 'rounded-[18px] border border-[#dbe4f0] bg-[#f7f9fc] shadow-2xl shadow-slate-900/25'
+          ? 'rounded-xl border border-gray-700/70 bg-[#17191d] shadow-2xl shadow-black/40'
           : 'rounded-xl border border-gray-700/80 bg-[#17191d]'
       }`}
       style={layout === 'popup' ? { height: popupHeight } : undefined}
@@ -1419,40 +1408,13 @@ export function AiAccountantView({
       )}
 
       <div className={`flex min-w-0 flex-1 flex-col ${
-        layout === 'popup' ? 'bg-[#f7f9fc]' : 'bg-[#191b1f]'
+        layout === 'popup' ? 'bg-[#17191d]' : 'bg-[#191b1f]'
       }`}>
         {(!sidebarOpen || activeConv || layout === 'page') && (
-          layout === 'popup' ? (
-          <div className="flex h-[66px] shrink-0 items-center justify-between gap-3 bg-[#285fe6] px-4 text-white">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-2 border-white/90 bg-[#eef4ff] text-[#285fe6] shadow-sm">
-                <Bot className="h-7 w-7" strokeWidth={2.2} />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[17px] font-bold leading-tight">Ask Jasper</div>
-                <div className="mt-1 flex items-center gap-1.5 text-xs text-white/90">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                  <span>Online</span>
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-1">
-              <button type="button" onClick={onClose} title="Minimize Jasper" aria-label="Minimize Jasper" className="rounded-lg p-2 text-white/90 hover:bg-white/10">
-                <Minus className="h-5 w-5" />
-              </button>
-              <button type="button" onClick={() => setPopupExpanded((value) => !value)} title={popupExpanded ? 'Restore Jasper' : 'Expand Jasper'} aria-label={popupExpanded ? 'Restore Jasper' : 'Expand Jasper'} className="rounded-lg p-2 text-white/90 hover:bg-white/10">
-                <Maximize2 className="h-5 w-5" />
-              </button>
-              {onClose && (
-                <button type="button" onClick={onClose} title="Close Jasper" aria-label="Close Jasper" className="rounded-lg p-2 text-white/90 hover:bg-white/10">
-                  <X className="h-5 w-5" />
-                </button>
-              )}
-            </div>
-          </div>
-          ) : (
           <div className={`flex shrink-0 items-center justify-between gap-2 ${
-            'h-11 border-b border-gray-700/70 bg-[#1e2126] px-2.5'
+            layout === 'popup'
+              ? 'h-12 bg-[#17191d] px-3'
+              : 'h-11 border-b border-gray-700/70 bg-[#1e2126] px-2.5'
           }`}>
             {!sidebarOpen ? (
               <div className="flex items-center gap-1.5 min-w-0">
@@ -1465,6 +1427,12 @@ export function AiAccountantView({
                 >
                   <PanelLeft className="h-4 w-4" />
                 </button>
+                {layout === 'popup' && (
+                  <div className="flex items-center gap-2 whitespace-nowrap">
+                    <span className="text-sm font-semibold text-gray-100">Jasper</span>
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-emerald-400/20" />
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex items-center gap-2 min-w-0">
@@ -1490,7 +1458,9 @@ export function AiAccountantView({
                   onClick={() => setDeleteTarget(activeConv)}
                   title="Delete chat"
                   aria-label="Delete current chat"
-                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-gray-400 transition hover:bg-red-950/70 hover:text-red-300 whitespace-nowrap shrink-0"
+                  className={`flex items-center gap-1.5 rounded-lg text-xs text-gray-400 transition hover:bg-red-950/70 hover:text-red-300 whitespace-nowrap shrink-0 ${
+                    layout === 'popup' ? 'p-1.5' : 'px-2 py-1.5'
+                  }`}
                 >
                   <Trash2 className="h-4 w-4" />
                   {layout === 'page' && <span>Delete chat</span>}
@@ -1507,14 +1477,26 @@ export function AiAccountantView({
                     setError('');
                     textareaRef.current?.focus();
                   }}
-                  className="rounded-lg border border-gray-700 bg-[#292c32] p-2 text-gray-200 transition hover:border-[#f5a623]/50 hover:bg-[#32353c] hover:text-white shrink-0"
+                  className={`rounded-lg border border-gray-700 bg-[#292c32] text-gray-200 transition hover:border-[#f5a623]/50 hover:bg-[#32353c] hover:text-white shrink-0 ${
+                    layout === 'popup' ? 'p-1.5' : 'p-2'
+                  }`}
                 >
                   <Plus className="h-4 w-4 text-[#f5a623]" />
                 </button>
               )}
+              {layout === 'popup' && onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  title="Close AI chat"
+                  aria-label="Close AI chat"
+                  className="rounded-lg p-1.5 text-gray-400 transition hover:bg-[#2b2f36] hover:text-white shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
-          )
         )}
 
         <div
@@ -1525,63 +1507,17 @@ export function AiAccountantView({
           } ${layout === 'popup' ? 'px-3 py-4' : 'px-4 py-6 sm:px-7 sm:py-8'}`}
         >
           <div className={`mx-auto max-w-4xl ${layout === 'popup' ? 'space-y-4' : 'space-y-7'}`}>
-            {layout === 'popup' && messages.length === 0 && !optimisticUserMsg && (
-              <div className="space-y-3">
-                <div className="flex items-start gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#c9d9fb] bg-white text-[#285fe6] shadow-sm">
-                    <Bot className="h-5 w-5" strokeWidth={2.2} />
-                  </div>
-                  <div>
-                    <h2 className="text-[15px] font-bold text-[#172033]">Hi! Need help with this page?</h2>
-                    <p className="mt-1 text-xs leading-relaxed text-[#566174]">
-                      I can explain what you're seeing, guide you through a task, or help you fix an issue.
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 gap-2 pl-11">
-                  {[
-                    { text: 'Explain this page', icon: Info },
-                    { text: 'How do I use this feature?', icon: Play },
-                    { text: 'Guide me step by step', icon: ListChecks },
-                    { text: 'Help me fix an error', icon: Wrench },
-                  ].map(({ text, icon: Icon }) => (
-                    <button
-                      key={text}
-                      type="button"
-                      onClick={() => void handleSend(text)}
-                      className="flex h-9 items-center gap-2.5 rounded-full border border-[#6c91e8] bg-white px-3 text-left text-xs font-semibold text-[#17345c] transition hover:border-[#285fe6] hover:bg-[#eef4ff]"
-                    >
-                      <Icon className="h-4 w-4 text-[#285fe6]" />
-                      <span>{text}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
             {messages.map((m, idx) => (
               <div key={idx}>
                 {m.role === 'user' ? (
                   <div className="flex justify-end">
-                    <div className={`max-w-[88%] rounded-2xl rounded-br-md px-4 py-3 text-[14px] leading-relaxed shadow-sm sm:max-w-[78%] ${
-                      layout === 'popup'
-                        ? 'border border-[#285fe6] bg-[#285fe6] text-white'
-                        : 'border border-gray-600/70 bg-[#30343b] text-gray-100'
-                    }`}>
+                    <div className="max-w-[88%] rounded-2xl rounded-br-md border border-gray-600/70 bg-[#30343b] px-4 py-3 text-[14px] leading-relaxed text-gray-100 shadow-sm sm:max-w-[78%]">
                       {m.content}
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-start gap-2.5">
-                    {layout === 'popup' && (
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#c9d9fb] bg-white text-[#285fe6]">
-                        <Bot className="h-5 w-5" strokeWidth={2.2} />
-                      </div>
-                    )}
-                    <div className={`min-w-0 flex-1 ${
-                      layout === 'popup'
-                        ? 'rounded-2xl rounded-tl-md bg-[#eef2f7] px-3.5 py-3 text-[#172033]'
-                        : 'rounded-2xl border border-gray-700/70 bg-[#22252a] p-4 sm:p-5'
-                    }`}>
+                  <div className="flex items-start">
+                    <div className="min-w-0 flex-1 rounded-2xl border border-gray-700/70 bg-[#22252a] p-4 sm:p-5">
                       {m.draftAction?.classificationTag &&
                         m.draftAction.classificationTag !== 'Conversational' && (
                         <div className="mb-3">
@@ -2003,18 +1939,13 @@ export function AiAccountantView({
               }}
               className={`${
                 layout === 'popup'
-                  ? 'bg-[#f7f9fc] px-3 pb-3 pt-2'
+                  ? 'bg-[#17191d] px-3 py-3'
                   : 'rounded-2xl border border-gray-600/80 bg-[#292c32] px-4 pb-2.5 pt-3 shadow-xl shadow-black/10'
               } transition focus-within:border-[#f5a623]/70`}
             >
               <div className={layout === 'popup'
-                ? 'flex items-center gap-1.5 rounded-2xl border border-[#dbe4f0] bg-white px-2.5 py-1.5 shadow-sm'
+                ? 'flex items-end gap-2 rounded-full bg-[#17191d] px-1 py-1'
                 : ''}>
-                {layout === 'popup' && (
-                  <button type="button" title="Attach file" aria-label="Attach file" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#64748b] transition hover:bg-[#eef4ff] hover:text-[#285fe6]">
-                    <Paperclip className="h-4 w-4" />
-                  </button>
-                )}
                 <textarea
                   ref={textareaRef}
                   rows={1}
@@ -2034,19 +1965,12 @@ export function AiAccountantView({
                   aria-label="Message Jasper, MyBUK's Business Manager"
                   className="max-h-[180px] min-h-[28px] flex-1 resize-none bg-transparent text-sm leading-relaxed text-gray-100 placeholder-gray-400 focus:outline-none"
                 />
-                {layout === 'popup' && (
-                  <button type="button" title="Voice input" aria-label="Voice input" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#64748b] transition hover:bg-[#eef4ff] hover:text-[#285fe6]">
-                    <Mic className="h-4 w-4" />
-                  </button>
-                )}
                 <button
                   type="submit"
                   disabled={busy || !question.trim()}
                   aria-label="Send message"
-                  className={`flex shrink-0 items-center justify-center text-white transition disabled:cursor-not-allowed disabled:opacity-35 ${
-                    layout === 'popup'
-                      ? 'h-9 w-9 rounded-full bg-[#285fe6] hover:bg-[#1f4fc9]'
-                      : 'h-9 w-9 rounded-xl bg-[#f5a623] text-gray-950 hover:bg-[#ffb638]'
+                  className={`flex shrink-0 items-center justify-center bg-[#f5a623] text-gray-950 transition hover:bg-[#ffb638] disabled:cursor-not-allowed disabled:opacity-35 ${
+                    layout === 'popup' ? 'h-8 w-8 rounded-full' : 'h-9 w-9 rounded-xl'
                   }`}
                 >
                   <ArrowUp className="h-4 w-4 stroke-[2.5]" />
