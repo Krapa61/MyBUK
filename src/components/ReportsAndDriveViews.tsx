@@ -1658,7 +1658,7 @@ export function DocumentsDriveView({
           </div>
         </div>
         <UploadActionMenu
-          label="Upload & Archive Document"
+          label="Upload"
           disabled={busy || mappingDrive}
           onFileSelected={(f) => openUploadModal(f, null)}
         />
