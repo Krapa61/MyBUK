@@ -28,6 +28,16 @@
     color-scheme: dark;
   }
 
+  select {
+    cursor: pointer;
+    overflow-y: auto;
+  }
+
+  select option,
+  select optgroup {
+    padding-block: 6px;
+  }
+
   button {
     transition: transform 120ms ease, filter 120ms ease;
   }
