@@ -1520,7 +1520,7 @@ export default function App() {
         <aside
           role="dialog"
           aria-label={`Ask Jasper about ${activeModuleLabel}`}
-          className="fixed bottom-5 right-5 z-50 w-[min(92vw,420px)]"
+          className="fixed bottom-16 right-4 z-50 w-[min(92vw,380px)] sm:bottom-5 sm:right-5"
         >
           <AiAccountantView
             org={activeOrg}
@@ -1554,10 +1554,9 @@ export default function App() {
           }}
           title={`Ask Jasper about ${activeModuleLabel}`}
           aria-label={`Ask Jasper about ${activeModuleLabel}`}
-          className="fixed bottom-5 right-5 z-20 inline-flex items-center gap-2 rounded-full border border-[#f5a623]/40 bg-[#f5a623] px-4 py-3 text-xs font-bold text-gray-950 shadow-xl shadow-black/30 transition hover:bg-[#ffb638]"
+          className="fixed bottom-5 right-5 z-20 inline-flex h-14 w-14 items-center justify-center rounded-full border border-[#f5a623]/60 bg-[#f5a623] text-gray-950 shadow-xl shadow-black/30 transition hover:scale-105 hover:bg-[#ffb638]"
         >
-          <BrainCircuit className="h-4 w-4" />
-          Ask Jasper
+          <BrainCircuit className="h-6 w-6" aria-hidden="true" />
         </button>
       )}
 
