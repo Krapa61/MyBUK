@@ -1505,6 +1505,13 @@ export function AiAccountantView({
           } ${layout === 'popup' ? 'px-3 py-4' : 'px-4 py-6 sm:px-7 sm:py-8'}`}
         >
           <div className={`mx-auto max-w-4xl ${layout === 'popup' ? 'space-y-4' : 'space-y-7'}`}>
+            {layout === 'popup' && messages.length === 0 && !optimisticUserMsg && (
+              <div className="text-center">
+                <p className="text-sm leading-relaxed text-gray-400">
+                  {`How can I help you with ${contextualPageLabel}?`}
+                </p>
+              </div>
+            )}
             {messages.map((m, idx) => (
               <div key={idx}>
                 {m.role === 'user' ? (
@@ -1957,7 +1964,7 @@ export function AiAccountantView({
                   }}
                   placeholder={
                     layout === 'popup' && messages.length === 0 && !optimisticUserMsg
-                      ? `How can I help you with ${contextualPageLabel}?`
+                      ? 'Ask a question...'
                       : 'Ask a question...'
                   }
                   aria-label="Message Jasper, MyBUK's Business Manager"
