@@ -794,7 +794,7 @@ export default function App() {
         onSignIn={(provider, options) =>
           handleWorkspaceSignIn(
             provider,
-            false,
+            Boolean(options?.forceConsent),
             Boolean(options?.basicProfileOnly),
             Boolean(options?.linkPending)
           )

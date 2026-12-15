@@ -10,7 +10,6 @@ import {
   getWorkspaceDriveLabel,
   type WorkspaceProvider,
   signInWithEmailPassword,
-  createEmailPasswordAccount,
   resetEmailPassword,
 } from '../lib/firebase';
 import { IndustrySelectorList } from './IndustrySelectorList';
@@ -23,7 +22,7 @@ export function SignInScreen({
 }: {
   onSignIn: (
     provider: WorkspaceProvider,
-    options?: { basicProfileOnly?: boolean; linkPending?: boolean }
+    options?: { basicProfileOnly?: boolean; linkPending?: boolean; forceConsent?: boolean }
   ) => void;
   busyProvider?: WorkspaceProvider | null;
   error: string;
@@ -56,8 +55,6 @@ export function SignInScreen({
       if (emailMode === 'reset') {
         await resetEmailPassword(email);
         setEmailStatus('Password reset instructions were sent to your email.');
-      } else if (emailMode === 'register') {
-        await createEmailPasswordAccount(email, password);
       } else {
         await signInWithEmailPassword(email, password);
       }
@@ -212,24 +209,52 @@ export function SignInScreen({
 
             <div className="border-t border-gray-700/80 pt-4 space-y-3">
               <div className="text-xs font-medium text-gray-400">
-                Select a workspace provider
+                {emailMode === 'register'
+                  ? 'Choose a workspace to register'
+                  : 'Select a workspace provider'}
               </div>
               <div className="space-y-2.5">
                 <GoogleSignInButton
-                  onClick={() => onSignIn('google')}
+                  onClick={() => onSignIn('google', { forceConsent: emailMode === 'register' })}
                   disabled={busy}
-                  label={busyProvider === 'google' ? 'Signing in with Google...' : 'Continue with Google'}
-                  sublabel={busyProvider === 'google' ? undefined : 'Gmail · Drive'}
+                  label={busyProvider === 'google'
+                    ? 'Signing in with Google...'
+                    : emailMode === 'register'
+                      ? 'Register with Google'
+                      : 'Continue with Google'}
+                  sublabel={busyProvider === 'google'
+                    ? undefined
+                    : emailMode === 'register'
+                      ? 'Gmail · Drive · Full workspace permissions'
+                      : 'Gmail · Drive'}
                 />
                 <MicrosoftSignInButton
-                  onClick={() => onSignIn('microsoft')}
+                  onClick={() => onSignIn('microsoft', { forceConsent: emailMode === 'register' })}
                   disabled={busy}
-                  label={busyProvider === 'microsoft' ? 'Signing in with Microsoft...' : 'Continue with Microsoft'}
-                  sublabel={busyProvider === 'microsoft' ? undefined : 'Outlook · OneDrive'}
+                  label={busyProvider === 'microsoft'
+                    ? 'Signing in with Microsoft...'
+                    : emailMode === 'register'
+                      ? 'Register with Microsoft'
+                      : 'Continue with Microsoft'}
+                  sublabel={busyProvider === 'microsoft'
+                    ? undefined
+                    : emailMode === 'register'
+                      ? 'Outlook · OneDrive · Full workspace permissions'
+                      : 'Outlook · OneDrive'}
                 />
+                {emailMode === 'register' && (
+                  <button
+                    type="button"
+                    onClick={() => setEmailMode('signin')}
+                    className="w-full text-xs text-gray-400 hover:text-[#f5a623] transition"
+                  >
+                    Already registered? Sign in with email
+                  </button>
+                )}
               </div>
             </div>
 
+            {emailMode !== 'register' && (
             <div className="border-t border-gray-700/80 pt-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="text-xs font-medium text-gray-400">Email and password</div>
@@ -246,11 +271,8 @@ export function SignInScreen({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setEmailMode('register');
-                      setEmailStatus('');
-                    }}
-                    className={`px-2 py-1 text-[11px] rounded-md ${emailMode === 'register' ? 'bg-[#f5a623] text-gray-950 font-bold' : 'text-gray-400'}`}
+                    onClick={() => setEmailMode('register')}
+                    className="px-2 py-1 text-[11px] rounded-md text-gray-400"
                   >
                     Register
                   </button>
@@ -274,8 +296,8 @@ export function SignInScreen({
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={emailMode === 'register' ? 'Create password (6+ characters)' : 'Password'}
-                    autoComplete={emailMode === 'register' ? 'new-password' : 'current-password'}
+                    placeholder="Password"
+                    autoComplete="current-password"
                     className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
                   />
                 )}
@@ -291,11 +313,9 @@ export function SignInScreen({
                 >
                   {emailBusy
                     ? 'Please wait...'
-                    : emailMode === 'register'
-                      ? 'Create account'
-                      : emailMode === 'reset'
-                        ? 'Send reset email'
-                        : 'Sign in with email'}
+                    : emailMode === 'reset'
+                      ? 'Send reset email'
+                      : 'Sign in with email'}
                 </button>
                 {emailMode === 'signin' && (
                   <button
@@ -312,6 +332,7 @@ export function SignInScreen({
                 )}
               </form>
             </div>
+            )}
 
             <div className="border-t border-gray-700/80 pt-4 flex items-start gap-2.5 text-xs text-gray-400 leading-relaxed">
               <Lock className="w-3.5 h-3.5 text-[#f5a623] shrink-0 mt-0.5" />

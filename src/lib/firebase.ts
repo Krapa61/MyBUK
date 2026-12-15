@@ -4,7 +4,6 @@ import {
   getAuth,
   GoogleAuthProvider,
   OAuthProvider,
-  createUserWithEmailAndPassword,
   getRedirectResult,
   linkWithCredential,
   onAuthStateChanged,
@@ -836,13 +835,6 @@ export async function signInWithEmailPassword(
   password: string
 ): Promise<UserCredential> {
   return signInWithEmailAndPassword(auth, email.trim(), password);
-}
-
-export async function createEmailPasswordAccount(
-  email: string,
-  password: string
-): Promise<UserCredential> {
-  return createUserWithEmailAndPassword(auth, email.trim(), password);
 }
 
 export async function resetEmailPassword(email: string): Promise<void> {
