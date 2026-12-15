@@ -9,6 +9,9 @@ import {
   getPendingAccountLink,
   getWorkspaceDriveLabel,
   type WorkspaceProvider,
+  signInWithEmailPassword,
+  createEmailPasswordAccount,
+  resetEmailPassword,
 } from '../lib/firebase';
 import { IndustrySelectorList } from './IndustrySelectorList';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -27,6 +30,43 @@ export function SignInScreen({
 }) {
   const busy = Boolean(busyProvider);
   const pendingLink = getPendingAccountLink();
+  const [emailMode, setEmailMode] = useState<'signin' | 'register' | 'reset'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailStatus, setEmailStatus] = useState('');
+
+  const formatEmailAuthError = (err: any) => {
+    const code = String(err?.code || '');
+    if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) {
+      return 'Email or password is incorrect.';
+    }
+    if (code.includes('email-already-in-use')) return 'An account already exists with this email.';
+    if (code.includes('weak-password')) return 'Use a stronger password with at least 6 characters.';
+    if (code.includes('invalid-email')) return 'Enter a valid email address.';
+    if (code.includes('too-many-requests')) return 'Too many attempts. Please wait and try again.';
+    return err?.message || 'Email sign-in could not be completed.';
+  };
+
+  const handleEmailSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setEmailBusy(true);
+    setEmailStatus('');
+    try {
+      if (emailMode === 'reset') {
+        await resetEmailPassword(email);
+        setEmailStatus('Password reset instructions were sent to your email.');
+      } else if (emailMode === 'register') {
+        await createEmailPasswordAccount(email, password);
+      } else {
+        await signInWithEmailPassword(email, password);
+      }
+    } catch (err: any) {
+      setEmailStatus(formatEmailAuthError(err));
+    } finally {
+      setEmailBusy(false);
+    }
+  };
   return (
     <div className="min-h-screen bg-[#22252a] text-gray-100 flex flex-col justify-between">
       <header className="border-b border-gray-800 bg-[#2b2f36]">
@@ -188,6 +228,89 @@ export function SignInScreen({
                   sublabel={busyProvider === 'microsoft' ? undefined : 'Outlook · OneDrive'}
                 />
               </div>
+            </div>
+
+            <div className="border-t border-gray-700/80 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs font-medium text-gray-400">Email and password</div>
+                <div className="flex rounded-lg border border-gray-700 bg-[#1c1f24] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmailMode('signin');
+                      setEmailStatus('');
+                    }}
+                    className={`px-2 py-1 text-[11px] rounded-md ${emailMode === 'signin' ? 'bg-[#f5a623] text-gray-950 font-bold' : 'text-gray-400'}`}
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmailMode('register');
+                      setEmailStatus('');
+                    }}
+                    className={`px-2 py-1 text-[11px] rounded-md ${emailMode === 'register' ? 'bg-[#f5a623] text-gray-950 font-bold' : 'text-gray-400'}`}
+                  >
+                    Register
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleEmailSubmit} className="space-y-2.5">
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email address"
+                  autoComplete="email"
+                  className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
+                />
+                {emailMode !== 'reset' && (
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={emailMode === 'register' ? 'Create password (6+ characters)' : 'Password'}
+                    autoComplete={emailMode === 'register' ? 'new-password' : 'current-password'}
+                    className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
+                  />
+                )}
+                {emailStatus && (
+                  <div className="rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-[11px] text-gray-300">
+                    {emailStatus}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={emailBusy || busy || !email.trim() || (emailMode !== 'reset' && !password)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 text-sm font-bold transition disabled:opacity-50"
+                >
+                  {emailBusy
+                    ? 'Please wait...'
+                    : emailMode === 'register'
+                      ? 'Create account'
+                      : emailMode === 'reset'
+                        ? 'Send reset email'
+                        : 'Sign in with email'}
+                </button>
+                {emailMode === 'signin' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmailMode('reset');
+                      setPassword('');
+                      setEmailStatus('');
+                    }}
+                    className="w-full text-xs text-gray-400 hover:text-[#f5a623] transition"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </form>
             </div>
 
             <div className="border-t border-gray-700/80 pt-4 flex items-start gap-2.5 text-xs text-gray-400 leading-relaxed">

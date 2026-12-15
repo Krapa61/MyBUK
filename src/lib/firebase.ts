@@ -4,11 +4,14 @@ import {
   getAuth,
   GoogleAuthProvider,
   OAuthProvider,
+  createUserWithEmailAndPassword,
   getRedirectResult,
   linkWithCredential,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithPopup,
   signInWithRedirect,
+  signInWithEmailAndPassword,
   signOut,
   unlink,
   type AuthCredential,
@@ -826,4 +829,22 @@ export async function signOutMyBuk(): Promise<void> {
   clearPendingAccountLink();
   clearWorkspaceAccessToken();
   await signOut(auth);
+}
+
+export async function signInWithEmailPassword(
+  email: string,
+  password: string
+): Promise<UserCredential> {
+  return signInWithEmailAndPassword(auth, email.trim(), password);
+}
+
+export async function createEmailPasswordAccount(
+  email: string,
+  password: string
+): Promise<UserCredential> {
+  return createUserWithEmailAndPassword(auth, email.trim(), password);
+}
+
+export async function resetEmailPassword(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
 }
