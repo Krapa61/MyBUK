@@ -1495,7 +1495,11 @@ export function AiAccountantView({
         >
           <div className={`mx-auto max-w-4xl ${layout === 'popup' ? 'space-y-4' : 'space-y-7'}`}>
             {messages.length === 0 && !optimisticUserMsg && (
-              <div className="flex min-h-full flex-col items-center justify-center px-4 pb-8 text-center">
+              <div className={`flex flex-col items-center text-center ${
+                layout === 'popup'
+                  ? 'justify-start px-2 pt-2'
+                  : 'min-h-full justify-center px-4 pb-8'
+              }`}>
                 <h2 className="text-sm font-medium text-gray-200">
                   {`How can I help you with ${contextualPageLabel}?`}
                 </h2>
