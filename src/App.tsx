@@ -361,9 +361,10 @@ export default function App() {
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+
       if (
         !desktopMenuCollapsed &&
-        event.target instanceof Node &&
         desktopSidebarRef.current &&
         !desktopSidebarRef.current.contains(event.target)
       ) {
@@ -371,7 +372,6 @@ export default function App() {
       }
       if (
         mobileMenuOpen &&
-        event.target instanceof Node &&
         desktopSidebarRef.current &&
         !desktopSidebarRef.current.contains(event.target)
       ) {
@@ -379,14 +379,12 @@ export default function App() {
       }
       if (
         accountMenuOpen &&
-        event.target instanceof Node &&
         !accountMenuRef.current?.contains(event.target)
       ) {
         setAccountMenuOpen(false);
       }
       if (
         inboxPopoverOpen &&
-        event.target instanceof Node &&
         !inboxMenuRef.current?.contains(event.target)
       ) {
         setInboxPopoverOpen(false);
@@ -408,6 +406,23 @@ export default function App() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [accountMenuOpen, inboxPopoverOpen, mobileMenuOpen, desktopMenuCollapsed]);
+
+  useEffect(() => {
+    const canvas = mainScrollRef.current;
+    if (!canvas) return;
+
+    const handleCanvasPointerDown = () => {
+      if (!desktopMenuCollapsed) {
+        setDesktopMenuCollapsed(true);
+      }
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+      }
+    };
+
+    canvas.addEventListener('pointerdown', handleCanvasPointerDown);
+    return () => canvas.removeEventListener('pointerdown', handleCanvasPointerDown);
+  }, [desktopMenuCollapsed, mobileMenuOpen, activeNav]);
 
   useEffect(() => {
     if (!newEmailToast) return;
