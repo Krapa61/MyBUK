@@ -1407,12 +1407,14 @@ export function AiAccountantView({
         </aside>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col bg-[#191b1f]">
+      <div className={`flex min-w-0 flex-1 flex-col ${
+        layout === 'popup' ? 'bg-[#17191d]' : 'bg-[#191b1f]'
+      }`}>
         {(!sidebarOpen || activeConv || layout === 'page') && (
-          <div className={`flex shrink-0 items-center justify-between gap-2 border-b border-gray-700/70 ${
+          <div className={`flex shrink-0 items-center justify-between gap-2 ${
             layout === 'popup'
-              ? 'h-12 bg-[#202328] px-3'
-              : 'h-11 bg-[#1e2126] px-2.5'
+              ? 'h-12 bg-[#17191d] px-3'
+              : 'h-11 border-b border-gray-700/70 bg-[#1e2126] px-2.5'
           }`}>
             {!sidebarOpen ? (
               <div className="flex items-center gap-1.5 min-w-0">
@@ -1944,12 +1946,12 @@ export function AiAccountantView({
               }}
               className={`${
                 layout === 'popup'
-                  ? 'border-t border-gray-800/80 bg-[#1b1e22] px-3 py-3'
+                  ? 'bg-[#17191d] px-3 py-3'
                   : 'rounded-2xl border border-gray-600/80 bg-[#292c32] px-4 pb-2.5 pt-3 shadow-xl shadow-black/10'
               } transition focus-within:border-[#f5a623]/70`}
             >
               <div className={layout === 'popup'
-                ? 'flex items-end gap-2 rounded-full border border-gray-700/80 bg-[#25282e] px-3 py-1.5'
+                ? 'flex items-end gap-2 rounded-full bg-[#17191d] px-1 py-1'
                 : ''}>
                 <textarea
                   ref={textareaRef}
