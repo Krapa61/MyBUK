@@ -48,7 +48,7 @@ import {
   type DriveAiFolderReadResult,
   type InboxEmailMessage,
 } from '../lib/workspaceClient';
-import { ClaudiaRingMark, ConfirmActionModal, StatusTag, formatMoney } from './Formatters';
+import { ConfirmActionModal, StatusTag, formatMoney } from './Formatters';
 import { Modal } from './Modal';
 import { getIndustryProfiles } from '../lib/industryProfiles';
 
@@ -1496,8 +1496,7 @@ export function AiAccountantView({
           <div className={`mx-auto max-w-4xl ${layout === 'popup' ? 'space-y-4' : 'space-y-7'}`}>
             {messages.length === 0 && !optimisticUserMsg && (
               <div className="flex min-h-full flex-col items-center justify-center px-4 pb-8 text-center">
-                <ClaudiaRingMark size={layout === 'popup' ? 28 : 40} />
-                <h2 className="mt-3 text-sm font-medium text-gray-200">
+                <h2 className="text-sm font-medium text-gray-200">
                   {`How can I help you with ${contextualPageLabel}?`}
                 </h2>
               </div>
@@ -1512,10 +1511,7 @@ export function AiAccountantView({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-start gap-3">
-                    <div className="mt-1 shrink-0">
-                      <ClaudiaRingMark size={28} />
-                    </div>
+                  <div className="flex items-start">
                     <div className="min-w-0 flex-1 rounded-2xl border border-gray-700/70 bg-[#22252a] p-4 sm:p-5">
                       {m.draftAction?.classificationTag &&
                         m.draftAction.classificationTag !== 'Conversational' && (
@@ -1882,10 +1878,7 @@ export function AiAccountantView({
             )}
 
             {busy && (
-              <div className="flex items-start gap-3">
-                <div className="mt-1 shrink-0">
-                  <ClaudiaRingMark size={28} />
-                </div>
+              <div className="flex items-start">
                 <div
                   aria-label="Jasper is responding"
                   className="flex items-center rounded-2xl border border-gray-700/70 bg-[#22252a] px-4 py-3.5"
