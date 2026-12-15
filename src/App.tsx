@@ -1520,7 +1520,7 @@ export default function App() {
         <aside
           role="dialog"
           aria-label={`Ask Jasper about ${activeModuleLabel}`}
-          className="fixed bottom-20 left-3 right-3 z-50 sm:bottom-5 sm:left-auto sm:right-5 sm:w-[380px]"
+          className="fixed bottom-20 left-3 right-3 z-50 sm:bottom-5 sm:left-auto sm:right-5 sm:w-[340px]"
         >
           <AiAccountantView
             org={activeOrg}

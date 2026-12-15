@@ -767,7 +767,7 @@ export function AiAccountantView({
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
   const popupMessageCount = messages.length + (optimisticUserMsg ? 1 : 0);
-  const popupHeight = `min(82vh, ${Math.min(620, 320 + popupMessageCount * 52)}px)`;
+  const popupHeight = `min(82vh, ${Math.min(540, 280 + popupMessageCount * 46)}px)`;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
