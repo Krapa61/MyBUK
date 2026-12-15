@@ -767,7 +767,7 @@ export function AiAccountantView({
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
   const popupMessageCount = messages.length + (optimisticUserMsg ? 1 : 0);
-  const popupHeight = `min(82vh, ${Math.min(520, 320 + popupMessageCount * 42)}px)`;
+  const popupHeight = `min(82vh, ${Math.min(520, 280 + popupMessageCount * 42)}px)`;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1500,7 +1500,7 @@ export function AiAccountantView({
         )}
 
         {layout === 'popup' && messages.length === 0 && !optimisticUserMsg && (
-          <div className="shrink-0 border-b border-gray-800/70 px-3 py-2.5 text-center">
+          <div className="shrink-0 border-b border-gray-800/70 px-3 py-1.5 text-center">
             <p className="text-xs font-medium leading-snug text-gray-200">
               {`How can I help you with ${contextualPageLabel}?`}
             </p>
@@ -1512,7 +1512,7 @@ export function AiAccountantView({
             layout === 'popup' && messages.length === 0 && !optimisticUserMsg
               ? 'overflow-hidden'
               : 'overflow-y-auto'
-          } ${layout === 'popup' ? 'px-3 py-4' : 'px-4 py-6 sm:px-7 sm:py-8'}`}
+          } ${layout === 'popup' ? 'px-3 py-1' : 'px-4 py-6 sm:px-7 sm:py-8'}`}
         >
           <div className={`mx-auto max-w-4xl ${layout === 'popup' ? 'space-y-4' : 'space-y-7'}`}>
             {messages.map((m, idx) => (
@@ -1947,7 +1947,7 @@ export function AiAccountantView({
               }}
               className={`${
                 layout === 'popup'
-                  ? 'bg-[#17191d] px-3 py-3'
+                  ? 'bg-[#17191d] px-3 pb-2 pt-1'
                   : 'rounded-2xl border border-gray-600/80 bg-[#292c32] px-4 pb-2.5 pt-3 shadow-xl shadow-black/10'
               } transition focus-within:border-[#f5a623]/70`}
             >
