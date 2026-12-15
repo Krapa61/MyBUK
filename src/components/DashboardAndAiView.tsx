@@ -767,7 +767,7 @@ export function AiAccountantView({
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
   const messages: any[] = activeConv?.messagesJson || [];
   const popupMessageCount = messages.length + (optimisticUserMsg ? 1 : 0);
-  const popupHeight = `min(82vh, ${Math.min(500, 240 + popupMessageCount * 44)}px)`;
+  const popupHeight = `min(82vh, ${Math.min(520, 320 + popupMessageCount * 42)}px)`;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1214,7 +1214,7 @@ export function AiAccountantView({
         layout === 'popup' ? 'h-auto transition-[height] duration-300 ease-out' : 'h-full'
       } min-h-0 w-full min-w-0 overflow-hidden ${
         layout === 'popup'
-          ? 'rounded-lg border border-gray-700/60 bg-[#17191d] shadow-lg shadow-black/30'
+          ? 'rounded-xl border border-gray-700/70 bg-[#17191d] shadow-2xl shadow-black/40'
           : 'rounded-xl border border-gray-700/80 bg-[#17191d]'
       }`}
       style={layout === 'popup' ? { height: popupHeight } : undefined}
@@ -1409,7 +1409,11 @@ export function AiAccountantView({
 
       <div className="flex min-w-0 flex-1 flex-col bg-[#191b1f]">
         {(!sidebarOpen || activeConv || layout === 'page') && (
-          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-gray-700/70 bg-[#1e2126] px-2.5">
+          <div className={`flex shrink-0 items-center justify-between gap-2 border-b border-gray-700/70 ${
+            layout === 'popup'
+              ? 'h-12 bg-[#202328] px-3'
+              : 'h-11 bg-[#1e2126] px-2.5'
+          }`}>
             {!sidebarOpen ? (
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
@@ -1422,7 +1426,10 @@ export function AiAccountantView({
                   <PanelLeft className="h-4 w-4" />
                 </button>
                 {layout === 'popup' && (
-                  <span className="text-xs font-semibold text-gray-200 whitespace-nowrap">Jasper</span>
+                  <div className="flex items-center gap-2 whitespace-nowrap">
+                    <span className="text-sm font-semibold text-gray-100">Jasper</span>
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-emerald-400/20" />
+                  </div>
                 )}
               </div>
             ) : (
@@ -1930,46 +1937,56 @@ export function AiAccountantView({
               }}
               className={`${
                 layout === 'popup'
-                  ? 'border-t border-gray-700/70 bg-transparent px-3 pb-2 pt-2'
+                  ? 'border-t border-gray-800/80 bg-[#1b1e22] px-3 py-3'
                   : 'rounded-2xl border border-gray-600/80 bg-[#292c32] px-4 pb-2.5 pt-3 shadow-xl shadow-black/10'
               } transition focus-within:border-[#f5a623]/70`}
             >
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
+              <div className={layout === 'popup'
+                ? 'flex items-end gap-2 rounded-full border border-gray-700/80 bg-[#25282e] px-3 py-1.5'
+                : ''}>
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                  placeholder={
+                    layout === 'popup' && messages.length === 0 && !optimisticUserMsg
+                      ? `How can I help you with ${contextualPageLabel}?`
+                      : 'Ask a question...'
                   }
-                }}
-                placeholder={
-                  layout === 'popup' && messages.length === 0 && !optimisticUserMsg
-                    ? `How can I help you with ${contextualPageLabel}?`
-                    : 'Ask a question...'
-                }
-                aria-label="Message Jasper, MyBUK's Business Manager"
-                className="max-h-[180px] w-full resize-none bg-transparent text-sm leading-relaxed text-gray-100 placeholder-gray-400 focus:outline-none"
-              />
-              <div className="flex items-center justify-between gap-3 border-t border-gray-700/50 pt-2">
-                <span className="text-[10px] leading-relaxed text-gray-500 sm:text-[11px]">
-                  Enter to send
-                  <span className="hidden sm:inline">
-                    <span className="mx-1 text-gray-700">·</span> Shift+Enter for a new line
-                  </span>
-                  <span className="hidden sm:inline"> <span className="mx-1 text-gray-700">·</span> Proposed actions require approval</span>
-                </span>
+                  aria-label="Message Jasper, MyBUK's Business Manager"
+                  className="max-h-[180px] min-h-[28px] flex-1 resize-none bg-transparent text-sm leading-relaxed text-gray-100 placeholder-gray-400 focus:outline-none"
+                />
                 <button
                   type="submit"
                   disabled={busy || !question.trim()}
                   aria-label="Send message"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f5a623] text-gray-950 transition hover:bg-[#ffb638] disabled:cursor-not-allowed disabled:opacity-35"
+                  className={`flex shrink-0 items-center justify-center bg-[#f5a623] text-gray-950 transition hover:bg-[#ffb638] disabled:cursor-not-allowed disabled:opacity-35 ${
+                    layout === 'popup' ? 'h-8 w-8 rounded-full' : 'h-9 w-9 rounded-xl'
+                  }`}
                 >
                   <ArrowUp className="h-4 w-4 stroke-[2.5]" />
                 </button>
               </div>
+              {layout === 'page' && (
+                <div className="mt-2 flex items-center justify-between gap-3 border-t border-gray-700/50 pt-2">
+                  <span className="text-[10px] leading-relaxed text-gray-500 sm:text-[11px]">
+                    Enter to send
+                    <span className="hidden sm:inline">
+                      <span className="mx-1 text-gray-700">·</span> Shift+Enter for a new line
+                    </span>
+                    <span className="hidden sm:inline">
+                      <span className="mx-1 text-gray-700">·</span> Proposed actions require approval
+                    </span>
+                  </span>
+                </div>
+              )}
             </form>
             <p className="text-center text-[10px] text-gray-600">
               Review AI-generated figures against source records before making decisions.
