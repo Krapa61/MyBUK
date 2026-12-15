@@ -1492,9 +1492,7 @@ export function AiAccountantView({
               <div className="flex min-h-full flex-col items-center justify-center px-4 pb-8 text-center">
                 <ClaudiaRingMark size={layout === 'popup' ? 28 : 40} />
                 <h2 className="mt-3 text-sm font-medium text-gray-200">
-                  {conversations.length === 0 || layout === 'popup'
-                    ? `Hey! I'm Jasper, your Business Manager. What can I do for you today?`
-                    : 'Hey! What can I do for you today?'}
+                  {`How can I help you with ${contextualPageLabel}?`}
                 </h2>
               </div>
             )}
