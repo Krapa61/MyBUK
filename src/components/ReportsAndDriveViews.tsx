@@ -15,6 +15,7 @@ import {
   Search,
   CornerLeftUp,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -47,6 +48,7 @@ import {
   listDriveFolderChildren,
   mapMyBukDriveTree,
   searchDriveWorkspaceFiles,
+  renameDriveEntry,
   syncDriveFolderInteraction,
   uploadFileToDrive,
   type DriveEntryItem,
@@ -772,6 +774,12 @@ export function DocumentsDriveView({
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [pendingRenameDriveEntry, setPendingRenameDriveEntry] = useState<{
+    item: DriveEntryItem;
+    path?: string;
+  } | null>(null);
+  const [renameDriveName, setRenameDriveName] = useState('');
+  const [renamingDriveEntry, setRenamingDriveEntry] = useState(false);
   const [pendingDeleteDriveEntry, setPendingDeleteDriveEntry] = useState<{
     item: DriveEntryItem;
     path?: string;
@@ -1047,6 +1055,47 @@ export function DocumentsDriveView({
       setError(err?.message || `Could not create ${cloudLabel} folder.`);
     } finally {
       setCreatingFolder(false);
+    }
+  };
+
+  const handleConfirmRenameDriveEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingRenameDriveEntry || !renameDriveName.trim()) return;
+    setRenamingDriveEntry(true);
+    setError('');
+    setNotice('');
+    try {
+      const token =
+        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
+      if (!token) {
+        throw new Error(`Refresh your ${cloudLabel} session to rename items.`);
+      }
+      const renamed = await renameDriveEntry({
+        accessToken: token,
+        itemId: pendingRenameDriveEntry.item.id,
+        name: renameDriveName.trim(),
+        provider: workspaceProvider,
+      });
+      const oldItem = pendingRenameDriveEntry.item;
+      const oldPath = pendingRenameDriveEntry.path;
+      const renamedActiveFolder =
+        oldItem.isFolder &&
+        selectedFolder &&
+        (selectedFolder.id === oldItem.id ||
+          (oldPath && selectedFolder.path.startsWith(`${oldPath} / `)));
+      setPendingRenameDriveEntry(null);
+      setRenameDriveName('');
+      setNotice(`${oldItem.isFolder ? 'Folder' : 'File'} renamed to "${renamed.name}".`);
+      await scanDriveMap(
+        token,
+        renamedActiveFolder
+          ? oldItem.id
+          : selectedFolder?.id || effectiveRootId || undefined
+      );
+    } catch (err: any) {
+      setError(err?.message || `Could not rename ${cloudLabel} item.`);
+    } finally {
+      setRenamingDriveEntry(false);
     }
   };
 
@@ -1429,28 +1478,53 @@ export function DocumentsDriveView({
                 {selectedFolder && !searchResults && (
                   <>
                     {effectiveRootId && selectedFolder.id !== effectiveRootId && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPendingDeleteDriveEntry({
-                            path: selectedFolder.path,
-                            item: {
-                              id: selectedFolder.id,
-                              name: selectedFolder.name,
-                              mimeType: 'application/vnd.google-apps.folder',
-                              isFolder: true,
-                              sizeBytes: 0,
-                              modifiedTime: '',
-                              webViewLink: selectedFolder.webViewLink,
-                              parentId: selectedFolder.parentId,
-                            },
-                          })
-                        }
-                        title={`Delete folder ${selectedFolder.name}`}
-                        className="px-2.5 py-1.5 text-xs font-medium text-red-300 bg-[#1c1f24] border border-gray-700 hover:border-red-500/70 hover:text-red-200 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" /> Delete Folder
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenameDriveName(selectedFolder.name);
+                            setPendingRenameDriveEntry({
+                              path: selectedFolder.path,
+                              item: {
+                                id: selectedFolder.id,
+                                name: selectedFolder.name,
+                                mimeType: 'application/vnd.google-apps.folder',
+                                isFolder: true,
+                                sizeBytes: 0,
+                                modifiedTime: '',
+                                webViewLink: selectedFolder.webViewLink,
+                                parentId: selectedFolder.parentId,
+                              },
+                            });
+                          }}
+                          title={`Rename folder ${selectedFolder.name}`}
+                          className="px-2.5 py-1.5 text-xs font-medium text-gray-200 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[#f5a623]" /> Rename Folder
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingDeleteDriveEntry({
+                              path: selectedFolder.path,
+                              item: {
+                                id: selectedFolder.id,
+                                name: selectedFolder.name,
+                                mimeType: 'application/vnd.google-apps.folder',
+                                isFolder: true,
+                                sizeBytes: 0,
+                                modifiedTime: '',
+                                webViewLink: selectedFolder.webViewLink,
+                                parentId: selectedFolder.parentId,
+                              },
+                            })
+                          }
+                          title={`Delete folder ${selectedFolder.name}`}
+                          className="px-2.5 py-1.5 text-xs font-medium text-red-300 bg-[#1c1f24] border border-gray-700 hover:border-red-500/70 hover:text-red-200 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete Folder
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -1584,22 +1658,43 @@ export function DocumentsDriveView({
                               Open <ExternalLink className="w-3 h-3" />
                             </a>
                             {item.id !== effectiveRootId && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPendingDeleteDriveEntry({
-                                    item,
-                                    path:
-                                      nodesById[item.id]?.path ||
-                                      (selectedFolder ? `${selectedFolder.path} / ${item.name}` : item.name),
-                                  })
-                                }
-                                title={`Delete ${item.isFolder ? 'folder' : 'file'} ${item.name}`}
-                                aria-label={`Delete ${item.name}`}
-                                className="p-1 rounded text-gray-400 hover:text-red-400 hover:bg-red-950/40 transition"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <>
+                                {item.isFolder && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRenameDriveName(item.name);
+                                      setPendingRenameDriveEntry({
+                                        item,
+                                        path:
+                                          nodesById[item.id]?.path ||
+                                          (selectedFolder ? `${selectedFolder.path} / ${item.name}` : item.name),
+                                      });
+                                    }}
+                                    title={`Rename folder ${item.name}`}
+                                    aria-label={`Rename ${item.name}`}
+                                    className="p-1 rounded text-gray-400 hover:text-[#f5a623] hover:bg-[#f5a623]/10 transition"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingDeleteDriveEntry({
+                                      item,
+                                      path:
+                                        nodesById[item.id]?.path ||
+                                        (selectedFolder ? `${selectedFolder.path} / ${item.name}` : item.name),
+                                    })
+                                  }
+                                  title={`Delete ${item.isFolder ? 'folder' : 'file'} ${item.name}`}
+                                  aria-label={`Delete ${item.name}`}
+                                  className="p-1 rounded text-gray-400 hover:text-red-400 hover:bg-red-950/40 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -1948,6 +2043,60 @@ export function DocumentsDriveView({
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(pendingRenameDriveEntry)}
+        onClose={() => !renamingDriveEntry && setPendingRenameDriveEntry(null)}
+        title={`Rename ${cloudLabel} Folder`}
+        size="md"
+      >
+        <form onSubmit={handleConfirmRenameDriveEntry} className="space-y-4 text-xs">
+          {pendingRenameDriveEntry?.path && (
+            <div className="text-gray-400">
+              Current location: <span className="text-white font-medium">{pendingRenameDriveEntry.path}</span>
+            </div>
+          )}
+          <div>
+            <label className="block font-medium text-gray-300 mb-1">New Folder Name</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              maxLength={120}
+              value={renameDriveName}
+              onChange={(e) => setRenameDriveName(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+            />
+          </div>
+          {error && (
+            <div className="bg-red-950/60 border border-red-800/80 text-red-300 rounded-xl p-2.5 font-medium">
+              {error}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button
+              type="button"
+              disabled={renamingDriveEntry}
+              onClick={() => setPendingRenameDriveEntry(null)}
+              className="px-3.5 py-2 text-gray-300 bg-[#1c1f24] border border-gray-700 rounded-xl hover:bg-gray-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={
+                renamingDriveEntry ||
+                !renameDriveName.trim() ||
+                renameDriveName.trim() === pendingRenameDriveEntry?.item.name
+              }
+              className="px-4 py-2 font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl disabled:opacity-50"
+            >
+              {renamingDriveEntry ? 'Renaming...' : 'Rename Folder'}
+            </button>
+          </div>
+        </form>
       </Modal>
 
       <ConfirmActionModal

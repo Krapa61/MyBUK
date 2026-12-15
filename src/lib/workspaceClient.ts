@@ -1897,6 +1897,64 @@ export async function createDriveSubfolder(params: {
   };
 }
 
+export async function renameDriveEntry(params: {
+  accessToken: string;
+  itemId: string;
+  name: string;
+  provider?: WorkspaceProvider;
+}): Promise<DriveEntryItem> {
+  const activeProvider = resolveProvider(params.provider);
+  const cleanId = String(params.itemId || '').trim();
+  const cleanName = String(params.name || '').trim();
+  if (!cleanId) throw new Error('Missing folder or file ID.');
+  if (!cleanName) throw new Error('Name is required.');
+  if (cleanName.length > 120) throw new Error('Name must be 120 characters or fewer.');
+
+  if (activeProvider === 'microsoft') {
+    const renamed = await graphJson(
+      `${GRAPH_BASE}/me/drive/items/${encodeURIComponent(cleanId)}`,
+      params.accessToken,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: cleanName }),
+      }
+    );
+    clearDriveFolderCache();
+    return {
+      id: String(renamed.id || cleanId),
+      name: String(renamed.name || cleanName),
+      mimeType: Boolean(renamed.folder) ? FOLDER_MIME : String(renamed.file?.mimeType || 'application/octet-stream'),
+      isFolder: Boolean(renamed.folder),
+      sizeBytes: Number(renamed.size || 0),
+      modifiedTime: String(renamed.lastModifiedDateTime || ''),
+      webViewLink: String(renamed.webUrl || getDriveFolderUrl(cleanId, 'microsoft')),
+      parentId: String(renamed.parentReference?.id || ''),
+    };
+  }
+
+  const renamed = await driveJson(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cleanId)}?fields=id,name,mimeType,size,modifiedTime,webViewLink,parents`,
+    params.accessToken,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: cleanName }),
+    }
+  );
+  clearDriveFolderCache();
+  return {
+    id: String(renamed.id || cleanId),
+    name: String(renamed.name || cleanName),
+    mimeType: String(renamed.mimeType || 'application/octet-stream'),
+    isFolder: String(renamed.mimeType || '') === FOLDER_MIME,
+    sizeBytes: Number(renamed.size || 0),
+    modifiedTime: String(renamed.modifiedTime || ''),
+    webViewLink: String(renamed.webViewLink || getDriveFolderUrl(cleanId, 'google')),
+    parentId: Array.isArray(renamed.parents) && renamed.parents[0] ? String(renamed.parents[0]) : undefined,
+  };
+}
+
 export async function deleteDriveEntry(params: {
   accessToken: string;
   itemId: string;
