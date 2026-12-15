@@ -1499,6 +1499,14 @@ export function AiAccountantView({
           </div>
         )}
 
+        {layout === 'popup' && messages.length === 0 && !optimisticUserMsg && (
+          <div className="shrink-0 border-b border-gray-800/70 px-3 py-2.5 text-center">
+            <p className="text-xs font-medium leading-snug text-gray-200">
+              {`How can I help you with ${contextualPageLabel}?`}
+            </p>
+          </div>
+        )}
+
         <div
           className={`flex-1 ${
             layout === 'popup' && messages.length === 0 && !optimisticUserMsg
@@ -1959,7 +1967,7 @@ export function AiAccountantView({
                   }}
                   placeholder={
                     layout === 'popup' && messages.length === 0 && !optimisticUserMsg
-                      ? `How can I help you with ${contextualPageLabel}?`
+                      ? 'Ask a question...'
                       : 'Ask a question...'
                   }
                   aria-label="Message Jasper, MyBUK's Business Manager"
