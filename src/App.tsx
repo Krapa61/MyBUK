@@ -180,6 +180,7 @@ export default function App() {
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const inboxMenuRef = useRef<HTMLDivElement | null>(null);
+  const desktopSidebarRef = useRef<HTMLElement | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [inboxPopoverOpen, setInboxPopoverOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -359,9 +360,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!accountMenuOpen && !inboxPopoverOpen) return;
-
     const handlePointerDown = (event: PointerEvent) => {
+      if (
+        !desktopMenuCollapsed &&
+        event.target instanceof Node &&
+        desktopSidebarRef.current &&
+        !desktopSidebarRef.current.contains(event.target)
+      ) {
+        setDesktopMenuCollapsed(true);
+      }
+      if (
+        mobileMenuOpen &&
+        event.target instanceof Node &&
+        desktopSidebarRef.current &&
+        !desktopSidebarRef.current.contains(event.target)
+      ) {
+        setMobileMenuOpen(false);
+      }
       if (
         accountMenuOpen &&
         event.target instanceof Node &&
@@ -381,6 +396,8 @@ export default function App() {
       if (event.key === 'Escape') {
         setAccountMenuOpen(false);
         setInboxPopoverOpen(false);
+        setMobileMenuOpen(false);
+        setDesktopMenuCollapsed(true);
       }
     };
 
@@ -390,7 +407,7 @@ export default function App() {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [accountMenuOpen, inboxPopoverOpen]);
+  }, [accountMenuOpen, inboxPopoverOpen, mobileMenuOpen, desktopMenuCollapsed]);
 
   useEffect(() => {
     if (!newEmailToast) return;
@@ -911,6 +928,7 @@ export default function App() {
 
   const navigateTo = (tab: NavSection) => {
     setAccountMenuOpen(false);
+    setDesktopMenuCollapsed(true);
     if (tab === 'ai') {
       closeContextualAi();
     } else if (!contextualAiOpen) {
@@ -1155,6 +1173,7 @@ export default function App() {
       <div className="flex flex-1 min-h-0 min-w-0">
         {/* Sidebar Navigation */}
         <aside
+          ref={desktopSidebarRef}
           className={`${
             mobileMenuOpen ? 'fixed inset-y-16 left-0 z-40 block' : 'hidden'
           } ${desktopMenuCollapsed ? 'lg:hidden' : 'lg:block'} w-64 shrink-0 bg-[#2b2f36] border-r border-gray-800 overflow-y-auto p-4 space-y-4 no-print`}
