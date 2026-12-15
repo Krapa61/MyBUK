@@ -1486,6 +1486,14 @@ export function AiAccountantView({
           </div>
         )}
 
+        {layout === 'popup' && messages.length === 0 && !optimisticUserMsg && (
+          <div className="shrink-0 border-b border-gray-700/70 px-3 py-2.5 text-center">
+            <h2 className="text-xs font-medium leading-snug text-gray-200">
+              {`How can I help you with ${contextualPageLabel}?`}
+            </h2>
+          </div>
+        )}
+
         <div
           className={`flex-1 ${
             layout === 'popup' && messages.length === 0 && !optimisticUserMsg
@@ -1494,18 +1502,6 @@ export function AiAccountantView({
           } ${layout === 'popup' ? 'px-3 py-4' : 'px-4 py-6 sm:px-7 sm:py-8'}`}
         >
           <div className={`mx-auto max-w-4xl ${layout === 'popup' ? 'space-y-4' : 'space-y-7'}`}>
-            {messages.length === 0 && !optimisticUserMsg && (
-              <div className={`flex flex-col items-center text-center ${
-                layout === 'popup'
-                  ? 'justify-start px-2 pt-2'
-                  : 'min-h-full justify-center px-4 pb-8'
-              }`}>
-                <h2 className="text-sm font-medium text-gray-200">
-                  {`How can I help you with ${contextualPageLabel}?`}
-                </h2>
-              </div>
-            )}
-
             {messages.map((m, idx) => (
               <div key={idx}>
                 {m.role === 'user' ? (
