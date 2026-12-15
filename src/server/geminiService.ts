@@ -8,9 +8,9 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import { classifyEmailForReply } from '../lib/inboxFilter';
 
-const PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || 'gemini-4-hydrogen';
+const PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || 'gemini-flash-lite-latest';
 const FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-3.5-flash-lite';
-const RESILIENT_TEXT_FALLBACKS = ['gemini-3.5-flash-lite'] as const;
+const RESILIENT_TEXT_FALLBACKS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'] as const;
 
 export class GeminiServiceError extends Error {
   statusCode: number;

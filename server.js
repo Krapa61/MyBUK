@@ -220,9 +220,9 @@ ${input.snippet || ""}`.trim();
 }
 
 // src/server/geminiService.ts
-var PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || "gemini-4-hydrogen";
+var PRIMARY_TEXT_MODEL = process.env.GEMINI_PRIMARY_MODEL?.trim() || "gemini-flash-lite-latest";
 var FALLBACK_TEXT_MODEL = process.env.GEMINI_FALLBACK_MODEL?.trim() || "gemini-3.5-flash-lite";
-var RESILIENT_TEXT_FALLBACKS = ["gemini-3.5-flash-lite"];
+var RESILIENT_TEXT_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
 var GeminiServiceError = class extends Error {
   constructor(statusCode, message) {
     super(message);
