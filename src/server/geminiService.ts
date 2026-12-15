@@ -151,6 +151,11 @@ function getAiClients(): {
     console.warn('Unrecognized GEMINI_PROVIDER value; defaulting to Gemini API mode.');
   }
 
+  if (apiKey) {
+    const primary = createGeminiApiClient(apiKey);
+    return { primary };
+  }
+
   if (parsed.embeddedApiKey) {
     const fallbackApi = apiKey && apiKey !== parsed.embeddedApiKey ? createGeminiApiClient(apiKey) : undefined;
     return {
