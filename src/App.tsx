@@ -701,9 +701,19 @@ export default function App() {
     try {
       const me = await mybukApi.getMe();
       if (targetUid && currentUidRef.current !== targetUid) return [];
-      const nextOrgs = Array.isArray(me?.organizations) ? me.organizations : [];
+      const registeredEmail = String(me?.user?.email || '').trim().toLowerCase();
+      const nextOrgs = (Array.isArray(me?.organizations) ? me.organizations : []).map((org) =>
+        org.driveConnectedEmail
+          ? org
+          : registeredEmail
+            ? { ...org, driveConnectedEmail: registeredEmail }
+            : org
+      );
       setProfileLoadFailed(false);
       setDbUser(me?.user || null);
+      if (registeredEmail) {
+        setAutoDriveEmail((current) => current || registeredEmail);
+      }
       setOrganizations(nextOrgs);
       setActiveOrgId((prev) =>
         prev && nextOrgs.some((o) => o.id === prev)

@@ -851,8 +851,30 @@ export const firestoreDbApi = {
         const orgSnap = await getDoc(doc(db, 'organizations', orgDocId));
         if (orgSnap.exists()) {
           const orgData = serializeSnap<any>(orgSnap);
+          let normalizedOrgData = orgData;
+          if (!String(orgData.driveConnectedEmail || '').trim() && dbUser.email) {
+            const registeredEmail = dbUser.email.trim().toLowerCase();
+            try {
+              await wrapFs(OperationType.UPDATE, `organizations/${orgDocId}`, () =>
+                updateDoc(doc(db, 'organizations', orgDocId), {
+                  driveConnectedEmail: registeredEmail,
+                  updatedAt: serverTimestamp(),
+                })
+              );
+              normalizedOrgData = {
+                ...orgData,
+                driveConnectedEmail: registeredEmail,
+              };
+            } catch {
+              // Keep the signed-in email available to Jasper even if the org backfill write is denied.
+              normalizedOrgData = {
+                ...orgData,
+                driveConnectedEmail: registeredEmail,
+              };
+            }
+          }
           orgList.push({
-            ...orgData,
+            ...normalizedOrgData,
             memberRole: m.role as OrgRole,
           });
         }
@@ -926,7 +948,7 @@ export const firestoreDbApi = {
       subscriptionStatus: 'active',
       driveRootFolderId: '',
       driveAiFolderId: '',
-      driveConnectedEmail: '',
+      driveConnectedEmail: dbUser.email.trim().toLowerCase(),
       ownerUid: uid,
       createdByUserId: Math.trunc(dbUser.id),
       createdAt: serverTimestamp(),
@@ -1029,7 +1051,7 @@ export const firestoreDbApi = {
         subscriptionStatus: 'active',
         driveRootFolderId: '',
         driveAiFolderId: '',
-        driveConnectedEmail: '',
+        driveConnectedEmail: dbUser.email.trim().toLowerCase(),
         memberRole: 'owner',
       },
     };
