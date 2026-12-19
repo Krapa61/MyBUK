@@ -188,7 +188,9 @@ service cloud.firestore {
           'id', 'name', 'legalName', 'tinNumber', 'gstRegistered', 'country', 'currency', 'industry', 'industries',
           'businessTypes', 'industrySummary',
           'accountingBasis', 'fiscalYearStartMonth', 'subscriptionPlan', 'subscriptionStatus',
-          'driveRootFolderId', 'driveAiFolderId', 'driveConnectedEmail', 'ownerUid', 'createdByUserId',
+          'driveRootFolderId', 'driveAiFolderId', 'driveConnectedEmail',
+          'incorporationDate', 'renewalDate',
+          'incorporationDate', 'renewalDate', 'ownerUid', 'createdByUserId',
           'createdAt', 'updatedAt'
         ])
         && data.id is int && data.id > 0
@@ -208,6 +210,8 @@ service cloud.firestore {
         && isOptString(data, 'driveRootFolderId', 256)
         && isOptString(data, 'driveAiFolderId', 256)
         && isOptString(data, 'driveConnectedEmail', 320)
+         && isOptString(data, 'incorporationDate', 10)
+         && isOptString(data, 'renewalDate', 10)
         && data.ownerUid is string && data.ownerUid.size() > 0
         && isOptInt(data, 'createdByUserId')
         && data.createdAt is timestamp
@@ -626,7 +630,7 @@ service cloud.firestore {
 
     function isValidComplianceItem(data) {
       return data.keys().hasAll(['id', 'organizationId', 'title', 'authority', 'category', 'frequency', 'dueDate', 'status', 'createdByUserId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'organizationId', 'title', 'authority', 'category', 'frequency', 'dueDate', 'status', 'referenceNumber', 'notes', 'createdByUserId', 'completedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'title', 'authority', 'category', 'frequency', 'dueDate', 'status', 'referenceNumber', 'notes', 'reminderEmail', 'reminderDays', 'reminderSentAt', 'createdByUserId', 'completedAt', 'createdAt', 'updatedAt'])
         && data.id is int && data.id > 0
         && data.organizationId is int && data.organizationId > 0
         && data.title is string && data.title.size() > 0 && data.title.size() <= 200
@@ -637,6 +641,9 @@ service cloud.firestore {
         && data.status in ['upcoming', 'due_soon', 'overdue', 'completed']
         && isOptString(data, 'referenceNumber', 120)
         && isOptString(data, 'notes', 2000)
+        && isOptString(data, 'reminderEmail', 320)
+        && (!('reminderDays' in data) || (data.reminderDays is int && data.reminderDays >= 7 && data.reminderDays <= 90))
+        && isOptTimestamp(data, 'reminderSentAt')
         && data.createdByUserId is int && data.createdByUserId > 0
         && isOptTimestamp(data, 'completedAt')
         && data.createdAt is timestamp
@@ -1242,11 +1249,11 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time
           && (
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status', 'completedAt', 'referenceNumber', 'dueDate', 'updatedAt'
+              'status', 'completedAt', 'referenceNumber', 'dueDate', 'reminderEmail', 'reminderDays', 'reminderSentAt', 'updatedAt'
             ])
             || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'title', 'authority', 'category', 'frequency', 'dueDate',
-              'status', 'referenceNumber', 'notes', 'completedAt', 'updatedAt'
+              'status', 'referenceNumber', 'notes', 'reminderEmail', 'reminderDays', 'reminderSentAt', 'completedAt', 'updatedAt'
             ])
           );
         allow delete: if isOrgAdmin(orgDocId) && isValidId(itemId);
