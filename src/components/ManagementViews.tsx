@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer, Download, Search } from 'lucide-react';
 import { mybukApi, type Organization } from '../services/mybukApi';
-import { syncDriveFolderInteraction } from '../lib/workspaceClient';
+import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
+import { sendWorkspaceEmail, syncDriveFolderInteraction } from '../lib/workspaceClient';
 import { Modal } from './Modal';
-import { StatusDotLabel, downloadCsv, formatMoney, triggerPrint } from './Formatters';
+import { StatusDotLabel, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
 
 const darkInput = 'px-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg focus:outline-none focus:border-[#f5a623]';
 
@@ -1439,7 +1440,7 @@ export function TaxationView({
   org: Organization;
   configs: any[];
   filings: any[];
-  liveEstimates: { gstOutputCents: number; gstInputCents: number; netGstEstimatedCents: number; payePayableCents: number } | null;
+  liveEstimates: { gstOutputCents: number; gstInputCents: number; netGstEstimatedCents: number; payePayableCents: number; superLiabilityCents?: number } | null;
   onRefresh: () => void;
   onOrgUpdated?: (org: Organization) => void;
 }) {
@@ -1448,6 +1449,34 @@ export function TaxationView({
   const [periodLabel, setPeriodLabel] = useState(`GST Return ${new Date().toISOString().slice(0, 7)}`);
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'income_tax' | 'super' | 'ipa'>('gst');
+  const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
+  const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
+  const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
+  const [filingMessage, setFilingMessage] = useState('');
+
+  const getSubmissionRecipient = (taxType: string) => {
+    if (taxType === 'ipa') return 'ipaonline@ipa.gov.pg';
+    if (taxType === 'super') return 'help@nasfund.com.pg';
+    if (taxType === 'paye') return 'lodgements@irc.gov.pg';
+    return 'lodgements@irc.gov.pg';
+  };
+
+  const handleFilingTypeChange = (taxType: typeof filingType) => {
+    setFilingType(taxType);
+    setSubmissionEmail(getSubmissionRecipient(taxType));
+    setPeriodLabel(
+      taxType === 'gst'
+        ? `GST Return ${new Date().toISOString().slice(0, 7)}`
+        : taxType === 'paye'
+          ? `PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
+          : taxType === 'income_tax'
+            ? `Income Tax Return ${new Date().getUTCFullYear()}`
+            : taxType === 'super'
+              ? `Superannuation Return ${new Date().toISOString().slice(0, 7)}`
+              : `IPA Annual Return ${new Date().getUTCFullYear()}`
+    );
+  };
 
   const handleToggleRule = async (cfg: any) => {
     await mybukApi.saveTaxConfig(org.id, {
@@ -1464,11 +1493,13 @@ export function TaxationView({
     setBusy(true);
     try {
       await mybukApi.createTaxFiling(org.id, {
-        taxType: 'gst',
+        taxType: filingType,
         periodLabel,
         startDate,
         endDate,
         approveReturn,
+        submissionEmail: submissionEmail.trim(),
+        remittanceFileName: remittanceFile?.name || '',
       });
       void syncDriveFolderInteraction({
         org,
@@ -1483,6 +1514,90 @@ export function TaxationView({
     }
   };
 
+  const handleSubmitFiling = async (filing: any) => {
+    if (filing.status !== 'approved_for_filing') {
+      setFilingMessage('Approve and calculate the return before submission.');
+      return;
+    }
+    const taxType = String(filing.taxType || 'gst');
+    if (taxType !== 'ipa' && !remittanceFile && !filing.remittanceFileName) {
+      setFilingMessage('Upload the payment or remittance proof before submitting this return.');
+      return;
+    }
+    setSubmissionBusyId(Number(filing.id));
+    setFilingMessage('');
+    try {
+      let token = getWorkspaceAccessToken();
+      if (!token) token = await ensureWorkspaceAccessToken(true);
+      if (!token) throw new Error('Connect Gmail or Outlook before submitting a return.');
+
+      const toEmail = String(filing.submissionEmail || getSubmissionRecipient(taxType)).trim();
+      const recipientLabel =
+        taxType === 'ipa'
+          ? 'Investment Promotion Authority (IPA)'
+          : taxType === 'super'
+            ? 'Superannuation Fund'
+            : 'Internal Revenue Commission (IRC)';
+      const liability = Number(filing.estimatedLiabilityCents || 0) / 100;
+      const attachments: Array<{ fileName: string; mimeType?: string; base64: string }> = [];
+
+      if (remittanceFile) {
+        attachments.push({
+          fileName: remittanceFile.name,
+          mimeType: remittanceFile.type || 'application/octet-stream',
+          base64: await fileToBase64(remittanceFile),
+        });
+      }
+
+      const csv = [
+        ['Field', 'Value'],
+        ['Organisation', org.name],
+        ['TIN', org.tinNumber || ''],
+        ['Return type', taxType],
+        ['Period', filing.periodLabel],
+        ['Start date', filing.startDate],
+        ['End date', filing.endDate],
+        ['Output tax', ((Number(filing.outputTaxCents) || 0) / 100).toFixed(2)],
+        ['Input tax / credits', ((Number(filing.inputTaxCents) || 0) / 100).toFixed(2)],
+        ['Assessed liability', liability.toFixed(2)],
+      ].map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+      attachments.push({
+        fileName: `MyBUK-${taxType}-return-${filing.endDate}.csv`,
+        mimeType: 'text/csv',
+        base64: `data:text/csv;base64,${(() => {
+          const bytes = new TextEncoder().encode(csv);
+          let binary = '';
+          for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+          return btoa(binary);
+        })()}`,
+      });
+
+      await sendWorkspaceEmail({
+        accessToken: token,
+        toEmail,
+        subject: `${filing.periodLabel} - ${org.name}`,
+        bodyText:
+          `Dear ${recipientLabel},\n\n` +
+          `Please find the ${filing.periodLabel} filing prepared through MyBUK for ${org.name}.` +
+          (liability > 0 ? `\nCalculated liability/remittance: ${org.currency} ${liability.toFixed(2)}.` : '') +
+          `\nTIN: ${org.tinNumber || 'Not provided'}\n\n` +
+          `This submission should be reviewed against the official authority portal and lodged only after approval.`,
+        attachments,
+        provider: getWorkspaceProvider(),
+      });
+      await mybukApi.markTaxFilingSubmitted(org.id, Number(filing.id), {
+        submittedToEmail: toEmail,
+        remittanceFileName: remittanceFile?.name || filing.remittanceFileName || '',
+      });
+      setFilingMessage(`Return submitted to ${toEmail}.`);
+      onRefresh();
+    } catch (err: any) {
+      setFilingMessage(err?.message || 'Could not submit the return.');
+    } finally {
+      setSubmissionBusyId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -1492,7 +1607,7 @@ export function TaxationView({
         </p>
       </div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
           <div className="text-xs text-gray-400">Output GST Collected (2100)</div>
           <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
@@ -1520,6 +1635,13 @@ export function TaxationView({
             {formatMoney(liveEstimates?.payePayableCents || 0, org.currency)}
           </div>
           <div className="text-[11px] text-gray-500 mt-0.5">Withheld from payroll runs</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
+          <div className="text-xs text-gray-400">Superannuation Liability</div>
+          <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
+            {formatMoney(liveEstimates?.superLiabilityCents || 0, org.currency)}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-0.5">Employer contributions from payroll</div>
         </div>
       </div>
 
@@ -1569,6 +1691,48 @@ export function TaxationView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Return / Remittance Type</label>
+              <select
+                value={filingType}
+                onChange={(e) => handleFilingTypeChange(e.target.value as typeof filingType)}
+                className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+              >
+                <option value="gst">IRC GST Return</option>
+                <option value="paye">IRC PAYE / SWT Remittance</option>
+                <option value="income_tax">IRC Income Tax Return</option>
+                <option value="super">Superannuation Return</option>
+                <option value="ipa">IPA Annual Return</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">Official Submission Email</label>
+              <input
+                type="email"
+                required
+                value={submissionEmail}
+                onChange={(e) => setSubmissionEmail(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+              />
+            </div>
+          </div>
+          {(filingType === 'gst' || filingType === 'paye' || filingType === 'income_tax' || filingType === 'super') && (
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">
+                {filingType === 'super' ? 'Super Remittance / Contribution Proof' : 'Tax Payment Remittance'}
+              </label>
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.csv,.xlsx"
+                onChange={(e) => setRemittanceFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
+              />
+              {remittanceFile && (
+                <div className="mt-1 text-[11px] text-emerald-300">Attached: {remittanceFile.name}</div>
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">Start Date</label>
               <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
             </div>
@@ -1589,6 +1753,9 @@ export function TaxationView({
 
       {filings.length > 0 && (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+          {filingMessage && (
+            <div className="px-4 py-2 text-[11px] text-emerald-300 border-b border-gray-700">{filingMessage}</div>
+          )}
           <div className="px-4 py-3 border-b border-gray-700 flex items-center justify-between gap-2">
             <div className="font-display text-sm font-semibold text-white">
               Prepared Tax Returns
@@ -1620,25 +1787,52 @@ export function TaxationView({
               <thead className="bg-[#1c1f24] border-b border-gray-700 text-gray-400">
                 <tr>
                   <th className="text-left px-4 py-2.5">Period Label</th>
+                  <th className="text-left px-4 py-2.5">Return Type</th>
                   <th className="text-left px-4 py-2.5">Dates</th>
                   <th className="text-right px-4 py-2.5">Output Tax</th>
                   <th className="text-right px-4 py-2.5">Input Tax</th>
                   <th className="text-right px-4 py-2.5">Net Liability</th>
                   <th className="text-left px-4 py-2.5">Status</th>
+                  <th className="text-right px-4 py-2.5">Submission</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
                 {filings.map((f) => (
                   <tr key={f.id} className="hover:bg-[#1c1f24]/60 transition">
                     <td className="px-4 py-2.5 font-medium text-white">{f.periodLabel}</td>
+                    <td className="px-4 py-2.5 text-gray-300">
+                      {String(f.taxType || 'gst').toUpperCase()}
+                    </td>
                     <td className="px-4 py-2.5 font-ledger text-gray-300 tabular-nums">{f.startDate} to {f.endDate}</td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(f.outputTaxCents, org.currency)}</td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(f.inputTaxCents, org.currency)}</td>
                     <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(f.estimatedLiabilityCents, org.currency)}</td>
                     <td className="px-4 py-2.5">
-                      <StatusDotLabel tone={f.status === 'approved_for_filing' ? 'emerald' : 'amber'}>
-                        {f.status === 'approved_for_filing' ? 'Approved for Filing' : 'Estimated'}
+                      <StatusDotLabel tone={f.status === 'submitted' ? 'emerald' : f.status === 'approved_for_filing' ? 'emerald' : 'amber'}>
+                        {f.status === 'submitted'
+                          ? 'Submitted'
+                          : f.status === 'approved_for_filing'
+                            ? 'Approved for Filing'
+                            : 'Estimated'}
                       </StatusDotLabel>
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {f.status === 'submitted' ? (
+                        <span className="text-[11px] text-emerald-300">
+                          Sent to {f.submittedToEmail || f.submissionEmail || 'authority'}
+                        </span>
+                      ) : f.status === 'approved_for_filing' ? (
+                        <button
+                          type="button"
+                          disabled={submissionBusyId === Number(f.id)}
+                          onClick={() => void handleSubmitFiling(f)}
+                          className="px-2.5 py-1.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-lg disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {submissionBusyId === Number(f.id) ? 'Submitting...' : 'Submit Return'}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-gray-500">Approval required</span>
+                      )}
                     </td>
                   </tr>
                 ))}

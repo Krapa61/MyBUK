@@ -3907,10 +3907,11 @@ export const firestoreDbApi = {
 
   getTaxation: async (orgId: number) => {
     const { orgDocId } = await getOrgAccess(orgId);
-    const [configs, filings, tb] = await Promise.all([
+    const [configs, filings, tb, payrollRuns] = await Promise.all([
       fetchOrgSubcollection<any>(orgDocId, 'taxConfigs'),
       fetchOrgSubcollection<any>(orgDocId, 'taxFilings'),
       computeTrialBalanceForOrg(orgDocId),
+      fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]),
     ]);
     configs.sort((a, b) => a.id - b.id);
     filings.sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)));
@@ -3920,6 +3921,10 @@ export const firestoreDbApi = {
     const gstInputCents = byCode.get('1300')?.closingDebitCents || 0;
     const payePayableCents = byCode.get('2200')?.closingCreditCents || 0;
     const netGstEstimatedCents = gstOutputCents - gstInputCents;
+    const superLiabilityCents = payrollRuns.reduce(
+      (sum, run) => sum + Math.trunc(Number(run.totalEmployerSuperCents || 0)),
+      0
+    );
 
     return {
       configs,
@@ -3929,6 +3934,7 @@ export const firestoreDbApi = {
         gstInputCents,
         netGstEstimatedCents,
         payePayableCents,
+        superLiabilityCents,
       },
     };
   },
@@ -3976,9 +3982,46 @@ export const firestoreDbApi = {
     const endDate = normalizeDateStr(body?.endDate);
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
-    const outputTaxCents = byCode.get('2100')?.periodCreditCents || 0;
-    const inputTaxCents = byCode.get('1300')?.periodDebitCents || 0;
-    const estimatedLiabilityCents = outputTaxCents - inputTaxCents;
+    const taxType = ['gst', 'paye', 'income_tax', 'super', 'ipa'].includes(String(body?.taxType))
+      ? String(body.taxType)
+      : 'gst';
+    let outputTaxCents = 0;
+    let inputTaxCents = 0;
+    let estimatedLiabilityCents = 0;
+
+    if (taxType === 'gst') {
+      outputTaxCents = byCode.get('2100')?.periodCreditCents || 0;
+      inputTaxCents = byCode.get('1300')?.periodDebitCents || 0;
+      estimatedLiabilityCents = outputTaxCents - inputTaxCents;
+    } else if (taxType === 'paye') {
+      outputTaxCents = byCode.get('2200')?.periodCreditCents || 0;
+      inputTaxCents = 0;
+      estimatedLiabilityCents = outputTaxCents;
+    } else if (taxType === 'income_tax') {
+      const revenueCents = tb.rows
+        .filter((row) => row.accountType === 'revenue')
+        .reduce((sum, row) => sum + Math.max(0, row.periodCreditCents - row.periodDebitCents), 0);
+      const expenseCents = tb.rows
+        .filter((row) => row.accountType === 'expense' || row.accountType === 'cogs')
+        .reduce((sum, row) => sum + Math.max(0, row.periodDebitCents - row.periodCreditCents), 0);
+      const taxableProfitCents = Math.max(0, revenueCents - expenseCents);
+      outputTaxCents = revenueCents;
+      inputTaxCents = expenseCents;
+      estimatedLiabilityCents = Math.round(taxableProfitCents * 0.30);
+    } else if (taxType === 'super') {
+      const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns');
+      const matchingRuns = payrollRuns.filter((run) =>
+        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
+        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
+      );
+      const superLiabilityCents = matchingRuns.reduce(
+        (sum, run) => sum + Math.trunc(Number(run.totalEmployerSuperCents || 0)),
+        0
+      );
+      outputTaxCents = superLiabilityCents;
+      inputTaxCents = 0;
+      estimatedLiabilityCents = superLiabilityCents;
+    }
     const approved = Boolean(body?.approveReturn);
 
     const filingId = nextNumericId();
@@ -3986,7 +4029,7 @@ export const firestoreDbApi = {
     const filingData = {
       id: filingId,
       organizationId: Math.trunc(orgId),
-      taxType: String(body?.taxType || 'gst'),
+      taxType,
       periodLabel: String(body?.periodLabel || `${startDate} to ${endDate}`),
       startDate,
       endDate,
@@ -3994,6 +4037,8 @@ export const firestoreDbApi = {
       inputTaxCents: Math.trunc(inputTaxCents),
       estimatedLiabilityCents: Math.trunc(estimatedLiabilityCents),
       assessedLiabilityCents: approved ? Math.trunc(estimatedLiabilityCents) : 0,
+      submissionEmail: String(body?.submissionEmail || '').trim().toLowerCase(),
+      remittanceFileName: String(body?.remittanceFileName || '').trim(),
       status,
       approvedByUserId: approved ? Math.trunc(dbUser.id) : null,
       createdAt: serverTimestamp(),
@@ -4014,6 +4059,35 @@ export const firestoreDbApi = {
 
     await wrapFs(OperationType.CREATE, `organizations/${orgDocId}/taxFilings/${filingId}`, () => batch.commit());
     return { filing: { ...filingData, createdAt: new Date().toISOString() } };
+  },
+
+  markTaxFilingSubmitted: async (orgId: number, filingId: number, body: any) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const filingPath = `organizations/${orgDocId}/taxFilings/${filingId}`;
+    const filingRef = doc(db, 'organizations', orgDocId, 'taxFilings', String(filingId));
+    const snap = await wrapFs(OperationType.GET, filingPath, () => getDoc(filingRef));
+    if (!snap.exists()) throw new Error('Tax filing not found.');
+    const existing = serializeSnap<any>(snap);
+    if (existing.status !== 'approved_for_filing') {
+      throw new Error('Tax filing must be approved before submission.');
+    }
+    const patch = {
+      status: 'submitted',
+      submittedAt: serverTimestamp(),
+      submittedByUserId: Math.trunc(dbUser.id),
+      submittedToEmail: String(body?.submittedToEmail || existing.submissionEmail || '').trim().toLowerCase(),
+      remittanceFileName: String(body?.remittanceFileName || existing.remittanceFileName || '').trim(),
+      updatedAt: serverTimestamp(),
+    };
+    await wrapFs(OperationType.UPDATE, filingPath, () => updateDoc(filingRef, patch));
+    return {
+      filing: {
+        ...existing,
+        ...patch,
+        submittedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    };
   },
 
   getBudgets: async (orgId: number, fiscalYearInput?: number) => {

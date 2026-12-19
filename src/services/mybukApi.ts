@@ -369,6 +369,8 @@ export const mybukApi = {
   getTaxation: (orgId: number) => firestoreDbApi.getTaxation(orgId),
   saveTaxConfig: (orgId: number, body: any) => firestoreDbApi.saveTaxConfig(orgId, body),
   createTaxFiling: (orgId: number, body: any) => firestoreDbApi.createTaxFiling(orgId, body),
+  markTaxFilingSubmitted: (orgId: number, filingId: number, body: any) =>
+    firestoreDbApi.markTaxFilingSubmitted(orgId, filingId, body),
 
   getBudgets: (orgId: number, fiscalYear?: number) =>
     firestoreDbApi.getBudgets(orgId, fiscalYear),

@@ -1431,6 +1431,11 @@ export async function sendWorkspaceEmail(params: {
   toEmail: string;
   subject: string;
   bodyText: string;
+  attachments?: Array<{
+    fileName: string;
+    mimeType?: string;
+    base64: string;
+  }>;
   threadId?: string;
   inReplyToMessageId?: string;
   references?: string;
@@ -1492,6 +1497,16 @@ export async function sendWorkspaceEmail(params: {
               },
             },
           ],
+          ...(params.attachments?.length
+            ? {
+                attachments: params.attachments.map((attachment) => ({
+                  '@odata.type': '#microsoft.graph.fileAttachment',
+                  name: attachment.fileName,
+                  contentType: attachment.mimeType || 'application/octet-stream',
+                  contentBytes: String(attachment.base64).replace(/^data:[^;]+;base64,/i, ''),
+                })),
+              }
+            : {}),
         },
         saveToSentItems: true,
       }),
@@ -1513,15 +1528,45 @@ export async function sendWorkspaceEmail(params: {
     .filter(Boolean)
     .join(' ');
 
+  const attachmentBlocks = (params.attachments || []).map((attachment) => {
+    const fileName = attachment.fileName.replace(/[\r\n"]/g, '_');
+    const mimeType = attachment.mimeType || 'application/octet-stream';
+    const base64 = String(attachment.base64).replace(/^data:[^;]+;base64,/i, '');
+    return [
+      `--mybuk_boundary`,
+      `Content-Type: ${mimeType}; name="${fileName}"`,
+      'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="${fileName}"`,
+      '',
+      base64,
+      '',
+    ].join('\r\n');
+  });
+
   const rawHeaders = [
     `To: ${params.toEmail}`,
     `Subject: ${encodeRfc2047Subject(normalizedSubject)}`,
     ...(params.inReplyToMessageId ? [`In-Reply-To: ${params.inReplyToMessageId}`] : []),
     ...(referenceChain ? [`References: ${referenceChain}`] : []),
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
-    '',
-    params.bodyText,
+    ...(attachmentBlocks.length
+      ? [
+          'Content-Type: multipart/mixed; boundary="mybuk_boundary"',
+          '',
+          '--mybuk_boundary',
+          'Content-Type: text/plain; charset="UTF-8"',
+          'Content-Transfer-Encoding: 8bit',
+          '',
+          params.bodyText,
+          '',
+          ...attachmentBlocks,
+          '--mybuk_boundary--',
+        ]
+      : [
+          'Content-Type: text/plain; charset="UTF-8"',
+          '',
+          params.bodyText,
+        ]),
   ].join('\r\n');
 
   const bytes = new TextEncoder().encode(rawHeaders);
