@@ -899,6 +899,8 @@ export const firestoreDbApi = {
     accountingBasis?: 'accrual' | 'cash';
     fiscalYearStartMonth?: number;
     subscriptionPlan?: string;
+    incorporationDate?: string;
+    renewalDate?: string;
   }): Promise<{ organization: Organization }> => {
     const { uid, dbUser } = await ensureSyncedUser();
     const name = String(body?.name || '').trim();
@@ -927,6 +929,12 @@ export const firestoreDbApi = {
     const fiscalYearStartMonth = Math.min(12, Math.max(1, Math.trunc(Number(body?.fiscalYearStartMonth) || 1)));
     const planKey = String(body?.subscriptionPlan || 'starter');
     const subscriptionPlan = SUBSCRIPTION_PLANS[planKey] ? planKey : 'starter';
+    const incorporationDate = /^\d{4}-\d{2}-\d{2}/.test(String(body?.incorporationDate || ''))
+      ? String(body.incorporationDate).slice(0, 10)
+      : '';
+    const renewalDate = /^\d{4}-\d{2}-\d{2}/.test(String(body?.renewalDate || ''))
+      ? String(body.renewalDate).slice(0, 10)
+      : '';
 
     const orgId = nextNumericId();
     const orgDocId = String(orgId);
@@ -946,6 +954,8 @@ export const firestoreDbApi = {
       fiscalYearStartMonth,
       subscriptionPlan,
       subscriptionStatus: 'active',
+      incorporationDate,
+      renewalDate,
       driveRootFolderId: '',
       driveAiFolderId: '',
       driveConnectedEmail: dbUser.email.trim().toLowerCase(),
@@ -957,6 +967,29 @@ export const firestoreDbApi = {
     };
 
     batch.set(doc(db, 'organizations', orgDocId), orgData);
+
+    if (renewalDate) {
+      const renewalItemId = nextNumericId();
+      batch.set(doc(db, 'organizations', orgDocId, 'complianceItems', String(renewalItemId)), {
+        id: renewalItemId,
+        organizationId: orgId,
+        title: 'Company / Business Registration Renewal',
+        authority: country === 'Papua New Guinea' ? 'Investment Promotion Authority (IPA)' : 'Corporate Registry',
+        category: 'corporate',
+        frequency: 'annual',
+        dueDate: renewalDate,
+        status: 'upcoming',
+        referenceNumber: '',
+        notes: 'Renewal date captured during business registration. Prepare renewal documents at least 30 days before expiry.',
+        reminderEmail: dbUser.email.trim().toLowerCase(),
+        reminderDays: 30,
+        reminderSentAt: null,
+        createdByUserId: Math.trunc(dbUser.id),
+        completedAt: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     batch.set(doc(db, 'organizations', orgDocId, 'members', uid), {
       id: nextNumericId(),
@@ -1049,6 +1082,8 @@ export const firestoreDbApi = {
         fiscalYearStartMonth,
         subscriptionPlan,
         subscriptionStatus: 'active',
+        incorporationDate,
+        renewalDate,
         driveRootFolderId: '',
         driveAiFolderId: '',
         driveConnectedEmail: dbUser.email.trim().toLowerCase(),
@@ -1120,6 +1155,18 @@ export const firestoreDbApi = {
     if (typeof body?.subscriptionPlan === 'string' && SUBSCRIPTION_PLANS[body.subscriptionPlan]) {
       patch.subscriptionPlan = body.subscriptionPlan;
       auditPatch.subscriptionPlan = patch.subscriptionPlan;
+    }
+    if (typeof body?.incorporationDate === 'string') {
+      patch.incorporationDate = /^\d{4}-\d{2}-\d{2}/.test(body.incorporationDate)
+        ? body.incorporationDate.slice(0, 10)
+        : '';
+      auditPatch.incorporationDate = patch.incorporationDate;
+    }
+    if (typeof body?.renewalDate === 'string') {
+      patch.renewalDate = /^\d{4}-\d{2}-\d{2}/.test(body.renewalDate)
+        ? body.renewalDate.slice(0, 10)
+        : '';
+      auditPatch.renewalDate = patch.renewalDate;
     }
     if (typeof body?.driveRootFolderId === 'string') {
       patch.driveRootFolderId = body.driveRootFolderId.trim();
@@ -1849,7 +1896,7 @@ export const firestoreDbApi = {
   },
 
   createContact: async (orgId: number, body: any) => {
-    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const { dbUser, orgDocId, org } = await getOrgAccess(orgId, WRITE_ROLES);
     const name = String(body?.name || '').trim().slice(0, 200);
     const contactType = ['customer', 'supplier', 'both'].includes(body?.contactType)
       ? body.contactType
@@ -1897,7 +1944,7 @@ export const firestoreDbApi = {
   },
 
   updateContact: async (orgId: number, contactId: number, body: any) => {
-    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const { dbUser, orgDocId, org } = await getOrgAccess(orgId, WRITE_ROLES);
     const cleanId = Math.trunc(Number(contactId));
     if (!Number.isFinite(cleanId) || cleanId <= 0) {
       throw new Error('Valid contact ID is required.');
@@ -4292,7 +4339,6 @@ export const firestoreDbApi = {
     if (typeof body.notes === 'string') {
       patch.notes = body.notes.trim().slice(0, 2000);
     }
-
     const batch = writeBatch(db);
     batch.update(taskRef, patch);
     addAuditLogToBatch(batch, orgDocId, {
@@ -4352,9 +4398,11 @@ export const firestoreDbApi = {
       status?: ComplianceStatus;
       referenceNumber?: string;
       notes?: string;
+      reminderEmail?: string;
+      reminderDays?: number;
     }
   ): Promise<{ item: ComplianceItem }> => {
-    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const { dbUser, orgDocId, org } = await getOrgAccess(orgId, WRITE_ROLES);
     const title = String(body?.title || '').trim().slice(0, 200);
     const authority = String(body?.authority || '').trim().slice(0, 160);
     const dueDate = normalizeDateStr(body?.dueDate);
@@ -4376,6 +4424,10 @@ export const firestoreDbApi = {
         : computeEffectiveComplianceStatus({ status: 'upcoming', dueDate });
     const referenceNumber = String(body?.referenceNumber || '').trim().slice(0, 120);
     const notes = String(body?.notes || '').trim().slice(0, 2000);
+    const reminderEmail = String(body?.reminderEmail || org.driveConnectedEmail || dbUser.email || '')
+      .trim()
+      .toLowerCase();
+    const reminderDays = Math.min(90, Math.max(7, Math.trunc(Number(body?.reminderDays) || 30)));
 
     const itemId = nextNumericId();
     const nowIso = new Date().toISOString();
@@ -4390,6 +4442,9 @@ export const firestoreDbApi = {
       status,
       referenceNumber,
       notes,
+      reminderEmail,
+      reminderDays,
+      reminderSentAt: null,
       createdByUserId: Math.trunc(dbUser.id),
       completedAt: status === 'completed' ? serverTimestamp() : null,
       createdAt: serverTimestamp(),
@@ -4450,6 +4505,9 @@ export const firestoreDbApi = {
         status,
         referenceNumber: '',
         notes: tpl.notes,
+        reminderEmail: org.driveConnectedEmail || dbUser.email,
+        reminderDays: 30,
+        reminderSentAt: null,
         createdByUserId: Math.trunc(dbUser.id),
         completedAt: null,
         createdAt: serverTimestamp(),
@@ -4470,6 +4528,22 @@ export const firestoreDbApi = {
     return { addedCount: toInsert.length };
   },
 
+  markComplianceReminderSent: async (
+    orgId: number,
+    itemId: number
+  ): Promise<{ item: ComplianceItem }> => {
+    const { orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
+    const itemRef = doc(db, 'organizations', orgDocId, 'complianceItems', String(itemId));
+    const itemPath = `organizations/${orgDocId}/complianceItems/${itemId}`;
+    const snap = await wrapFs(OperationType.GET, itemPath, () => getDoc(itemRef));
+    if (!snap.exists()) throw new Error('Compliance item not found.');
+    await wrapFs(OperationType.UPDATE, itemPath, () =>
+      updateDoc(itemRef, { reminderSentAt: serverTimestamp(), updatedAt: serverTimestamp() })
+    );
+    const updated = await wrapFs(OperationType.GET, itemPath, () => getDoc(itemRef));
+    return { item: serializeSnap<ComplianceItem>(updated) };
+  },
+
   updateComplianceItem: async (
     orgId: number,
     itemId: number,
@@ -4482,6 +4556,8 @@ export const firestoreDbApi = {
       status: ComplianceStatus;
       referenceNumber: string;
       notes: string;
+      reminderEmail: string;
+      reminderDays: number;
     }>
   ): Promise<{ item: ComplianceItem }> => {
     const { dbUser, orgDocId, role } = await getOrgAccess(orgId, WRITE_ROLES);
@@ -4528,6 +4604,12 @@ export const firestoreDbApi = {
     }
     if (typeof body.notes === 'string') {
       patch.notes = body.notes.trim().slice(0, 2000);
+    }
+    if (typeof body.reminderEmail === 'string') {
+      patch.reminderEmail = body.reminderEmail.trim().toLowerCase();
+    }
+    if (typeof body.reminderDays === 'number') {
+      patch.reminderDays = Math.min(90, Math.max(7, Math.trunc(body.reminderDays)));
     }
 
     const batch = writeBatch(db);

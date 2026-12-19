@@ -36,6 +36,8 @@ export const organizations = pgTable('organizations', {
   subscriptionStatus: text('subscription_status').notNull().default('active'),
   driveRootFolderId: text('drive_root_folder_id').notNull().default(''),
   driveConnectedEmail: text('drive_connected_email').notNull().default(''),
+  incorporationDate: text('incorporation_date').notNull().default(''),
+  renewalDate: text('renewal_date').notNull().default(''),
   createdByUserId: integer('created_by_user_id').references(() => users.id),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),

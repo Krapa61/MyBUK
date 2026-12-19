@@ -46,6 +46,9 @@ export interface ComplianceItem {
   status: ComplianceStatus;
   referenceNumber: string;
   notes: string;
+  reminderEmail?: string;
+  reminderDays?: number;
+  reminderSentAt?: string | null;
   createdByUserId: number;
   completedAt: string | null;
   createdAt: string;

@@ -63,6 +63,8 @@ export interface Organization {
   driveAiFolderId?: string;
   driveConnectedEmail: string;
   memberRole: OrgRole;
+  incorporationDate?: string;
+  renewalDate?: string;
 }
 
 export interface SubscriptionPlan {
@@ -226,6 +228,8 @@ export const mybukApi = {
     accountingBasis?: 'accrual' | 'cash';
     fiscalYearStartMonth?: number;
     subscriptionPlan?: string;
+    incorporationDate?: string;
+    renewalDate?: string;
   }) => firestoreDbApi.createOrg(body),
   updateOrgSettings: (orgId: number, body: Partial<Organization>) =>
     firestoreDbApi.updateOrgSettings(orgId, body),
@@ -419,6 +423,8 @@ export const mybukApi = {
       status?: ComplianceStatus;
       referenceNumber?: string;
       notes?: string;
+      reminderEmail?: string;
+      reminderDays?: number;
     }
   ) => firestoreDbApi.createComplianceItem(orgId, body),
   seedDefaultComplianceItems: (orgId: number) =>
@@ -435,8 +441,12 @@ export const mybukApi = {
       status: ComplianceStatus;
       referenceNumber: string;
       notes: string;
+      reminderEmail: string;
+      reminderDays: number;
     }>
   ) => firestoreDbApi.updateComplianceItem(orgId, itemId, body),
+  markComplianceReminderSent: (orgId: number, itemId: number) =>
+    firestoreDbApi.markComplianceReminderSent(orgId, itemId),
   deleteComplianceItem: (orgId: number, itemId: number) =>
     firestoreDbApi.deleteComplianceItem(orgId, itemId),
 

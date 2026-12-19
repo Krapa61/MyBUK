@@ -372,6 +372,8 @@ export function BusinessOnboardingForm({
   const [gstRegistered, setGstRegistered] = useState(true);
   const [fiscalYearStartMonth, setFiscalYearStartMonth] = useState(1);
   const [subscriptionPlan, setSubscriptionPlan] = useState('business');
+  const [incorporationDate, setIncorporationDate] = useState('');
+  const [renewalDate, setRenewalDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const selectedIndustryIds = getIndustryIds(industrySelections);
@@ -405,6 +407,8 @@ export function BusinessOnboardingForm({
         accountingBasis,
         fiscalYearStartMonth,
         subscriptionPlan,
+        incorporationDate,
+        renewalDate,
       });
       onCreated(res.organization);
     } catch (err: any) {
@@ -462,6 +466,30 @@ export function BusinessOnboardingForm({
             value={legalName}
             onChange={(e) => setLegalName(e.target.value)}
             placeholder="Optional if same as trading name"
+            className={inputCls}
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-300 mb-1">
+            Company / Business Incorporation Date *
+          </label>
+          <input
+            type="date"
+            required
+            value={incorporationDate}
+            onChange={(e) => setIncorporationDate(e.target.value)}
+            className={inputCls}
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-300 mb-1">
+            Next Registration / Renewal Date *
+          </label>
+          <input
+            type="date"
+            required
+            value={renewalDate}
+            onChange={(e) => setRenewalDate(e.target.value)}
             className={inputCls}
           />
         </div>

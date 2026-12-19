@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -31,6 +31,8 @@ import {
 import { Modal } from './Modal';
 import { ConfirmActionModal, formatMoney } from './Formatters';
 import type { NavSection } from './DashboardAndAiView';
+import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
+import { sendWorkspaceEmail } from '../lib/workspaceClient';
 
 type ManagerTab = 'tasks' | 'compliance' | 'operations';
 
@@ -116,6 +118,7 @@ export function BusinessManagerView({
   onAskJasper?: () => void;
 }) {
   const [tab, setTab] = useState<ManagerTab>('tasks');
+  const autoReminderAttemptedRef = useRef(false);
   const [taskStatusFilter, setTaskStatusFilter] = useState<'open' | 'all' | 'urgent' | 'done'>('open');
   const [taskCategoryFilter, setTaskCategoryFilter] = useState<string>('all');
   const [busyId, setBusyId] = useState<string>('');
@@ -142,6 +145,8 @@ export function BusinessManagerView({
   const [compDueDate, setCompDueDate] = useState(new Date().toISOString().slice(0, 10));
   const [compRef, setCompRef] = useState('');
   const [compNotes, setCompNotes] = useState('');
+  const [compReminderEmail, setCompReminderEmail] = useState(org.driveConnectedEmail || '');
+  const [compReminderDays, setCompReminderDays] = useState(30);
   const [savingComp, setSavingComp] = useState(false);
 
   // Admin delete confirmation
@@ -189,6 +194,53 @@ export function BusinessManagerView({
       today,
     ]
   );
+
+  useEffect(() => {
+    if (autoReminderAttemptedRef.current) return;
+    autoReminderAttemptedRef.current = true;
+
+    const todayDate = new Date(`${today}T00:00:00.000Z`);
+    const dueReminders = complianceItems.filter((item) => {
+      if (item.status === 'completed') return false;
+      if (item.reminderSentAt) return false;
+      const dueDate = new Date(`${String(item.dueDate).slice(0, 10)}T00:00:00.000Z`);
+      if (Number.isNaN(dueDate.valueOf())) return false;
+      const daysUntilDue = Math.ceil((dueDate.valueOf() - todayDate.valueOf()) / 86400000);
+      const reminderDays = Math.min(90, Math.max(7, Number(item.reminderDays || 30)));
+      return daysUntilDue >= 0 && daysUntilDue <= reminderDays;
+    });
+
+    if (!dueReminders.length) return;
+    let token = getWorkspaceAccessToken();
+    if (!token) return;
+
+    void (async () => {
+      for (const item of dueReminders) {
+        const recipient =
+          String(item.reminderEmail || org.driveConnectedEmail || '').trim();
+        if (!recipient) continue;
+        try {
+          const due = String(item.dueDate).slice(0, 10);
+          await sendWorkspaceEmail({
+            accessToken: token as string,
+            toEmail: recipient,
+            subject: `MyBUK reminder: ${item.title} due ${due}`,
+            bodyText:
+              `Dear ${org.name} owner,\n\n` +
+              `This is a reminder that "${item.title}" is due on ${due}.\n` +
+              `${item.authority ? `Authority / issuer: ${item.authority}\n` : ''}` +
+              `${item.referenceNumber ? `Reference: ${item.referenceNumber}\n` : ''}` +
+              `${item.notes ? `Notes: ${item.notes}\n` : ''}` +
+              `\nPlease prepare and file or renew this document before its expiry date.\n\nMyBUK`,
+            provider: getWorkspaceProvider(),
+          });
+          await mybukApi.markComplianceReminderSent(org.id, item.id);
+        } catch {
+          // Reminder delivery is non-blocking; the item remains visible in the compliance calendar.
+        }
+      }
+    })();
+  }, [complianceItems, org.id, org.name, org.driveConnectedEmail, today]);
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -293,11 +345,15 @@ export function BusinessManagerView({
         dueDate: compDueDate,
         referenceNumber: compRef,
         notes: compNotes,
+        reminderEmail: compReminderEmail,
+        reminderDays: compReminderDays,
       });
       setShowComplianceModal(false);
       setCompTitle('');
       setCompRef('');
       setCompNotes('');
+      setCompReminderEmail(org.driveConnectedEmail || '');
+      setCompReminderDays(30);
       setNotice('Statutory compliance obligation added.');
       onRefresh();
     } catch (err: any) {
@@ -1104,6 +1160,32 @@ export function BusinessManagerView({
                 </option>
               ))}
             </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium text-gray-300 mb-1">Email Reminder Recipient</label>
+              <input
+                type="email"
+                value={compReminderEmail}
+                onChange={(e) => setCompReminderEmail(e.target.value)}
+                placeholder={org.driveConnectedEmail || 'owner@business.com'}
+                className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-gray-300 mb-1">Remind Before</label>
+              <select
+                value={compReminderDays}
+                onChange={(e) => setCompReminderDays(Number(e.target.value))}
+                className="w-full px-3 py-2 bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+              >
+                <option value={7}>7 days</option>
+                <option value={14}>14 days</option>
+                <option value={30}>30 days</option>
+                <option value={60}>60 days</option>
+                <option value={90}>90 days</option>
+              </select>
+            </div>
           </div>
           <div>
             <label className="block font-medium text-gray-300 mb-1">Notes</label>
