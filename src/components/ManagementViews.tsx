@@ -1942,7 +1942,7 @@ export function TaxationView({
               />
             </div>
           </div>
-          {(filingType === 'gst' || filingType === 'paye' || filingType === 'income_tax') && (
+          {(filingType === 'gst' || filingType === 'paye' || filingType === 'paye_s6' || filingType === 'income_tax') && (
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">
                 Tax Payment Remittance

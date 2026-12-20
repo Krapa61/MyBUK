@@ -4504,8 +4504,8 @@ export const firestoreDbApi = {
     } else if (taxType === 'paye_s6') {
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]);
       const matchingRuns = payrollRuns.filter((run) =>
-        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
-        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
+        String(run.payPeriodStart || '').slice(0, 10) <= endDate &&
+        String(run.payPeriodEnd || run.payDate || '').slice(0, 10) >= startDate
       );
       const monthly: Array<{ month: string; year: string; amountCents: number }> = [];
       for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
@@ -4545,12 +4545,21 @@ export const firestoreDbApi = {
         String(run.payPeriodEnd || '').slice(0, 10) <= endDate
       );
       const superLiabilityCents = matchingRuns.reduce(
-        (sum, run) => sum + Math.trunc(Number(run.totalEmployerSuperCents || 0)),
+        (sum, run) => sum + Math.trunc(Number(
+          run.totalEmployerSuperCents ?? run.totalSuperEmployerCents ?? 0
+        )),
         0
       );
       outputTaxCents = superLiabilityCents;
       inputTaxCents = 0;
       estimatedLiabilityCents = superLiabilityCents;
+    } else if (taxType === 'ipa') {
+      previewData = {
+        incorporationDate: org.incorporationDate || '',
+        renewalDate: org.renewalDate || '',
+        legalName: org.legalName || org.name,
+        tinNumber: org.tinNumber || '',
+      };
     }
     const approved = Boolean(body?.approveReturn);
 
