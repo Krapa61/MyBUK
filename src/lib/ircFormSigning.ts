@@ -329,25 +329,25 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
   };
 
   if (params.taxType === 'gst') {
-    drawFit(first, name, 212, 657, 390, 9);
+    clearAndDrawFit(first, name, 212, 657, 390, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.gst, font);
-    drawFit(first, params.phoneNumber || '', 212, 601, 390, 8);
-    drawFit(first, params.emailAddress || '', 212, 579, 390, 8);
-    drawFit(first, params.streetAddress || params.mailingAddress || '', 212, 544, 390, 8);
-    drawFit(first, params.poBox || '', 212, 526, 390, 8);
-    drawFit(first, params.country || 'Papua New Guinea', 212, 488, 190, 8);
-    drawFit(first, params.province || previewData.province || '', 400, 488, 155, 8);
-    drawFit(first, params.city || '', 212, 451, 180, 8);
-    drawFit(first, params.postalCode || '', 440, 451, 115, 8);
-    drawFit(first, periodStart.slice(5, 7), 205, 447, 42, 9);
-    drawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 9);
-    drawFit(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 108, 8);
-    drawFit(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 108, 8);
-    drawFit(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 108, 8);
-    drawFit(first, pgk(previewData.taxableSalesCents || 0), 445, 323, 108, 8);
-    drawFit(first, pgk(params.filing.outputTaxCents || 0), 445, 303, 108, 8);
-    drawFit(first, pgk(previewData.deferredImportLiabilitiesCents || 0), 445, 283, 108, 8);
-    drawFit(first, pgk(previewData.gstPaidOnInputsCents || params.filing.inputTaxCents || 0), 445, 249, 108, 8);
+    clearAndDrawFit(first, params.phoneNumber || '', 212, 601, 390, 18, 8);
+    clearAndDrawFit(first, params.emailAddress || '', 212, 579, 390, 18, 8);
+    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 212, 544, 390, 18, 8);
+    clearAndDrawFit(first, params.poBox || '', 212, 526, 390, 18, 8);
+    clearAndDrawFit(first, params.country || 'Papua New Guinea', 212, 488, 190, 18, 8);
+    clearAndDrawFit(first, params.province || previewData.province || '', 400, 488, 155, 18, 8);
+    clearAndDrawFit(first, params.city || '', 212, 451, 180, 18, 8);
+    clearAndDrawFit(first, params.postalCode || '', 440, 451, 115, 18, 8);
+    clearAndDrawFit(first, periodStart.slice(5, 7), 205, 447, 42, 18, 9);
+    clearAndDrawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 18, 9);
+    clearAndDrawFit(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 108, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 108, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 108, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.taxableSalesCents || 0), 445, 323, 108, 18, 8);
+    clearAndDrawFit(first, pgk(params.filing.outputTaxCents || 0), 445, 303, 108, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.deferredImportLiabilitiesCents || 0), 445, 283, 108, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.gstPaidOnInputsCents || params.filing.inputTaxCents || 0), 445, 249, 108, 18, 8);
     const gstPaidExemptCents = Number(previewData.gstPaidExemptSalesCents || 0);
     const gstPaidPrivateCents = Number(previewData.gstPaidPrivatePurposesCents || 0);
     clearAndDrawFit(first, pgk(gstPaidExemptCents), 445, 229, 108, 20, 8);
@@ -357,106 +357,106 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
       Number(params.filing.inputTaxCents || 0) - gstPaidExemptCents - gstPaidPrivateCents
     );
     clearAndDrawFit(first, pgk(gstInputCreditsCents), 445, 169, 108, 20, 8);
-    drawFit(first, pgk(params.filing.outputTaxCents || 0), 445, 138, 108, 8);
-    drawFit(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 8);
-    drawFit(first, liability, 445, 94, 108, 9);
-    drawFit(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 8);
+    clearAndDrawFit(first, pgk(params.filing.outputTaxCents || 0), 445, 138, 108, 18, 8);
+    clearAndDrawFit(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 18, 8);
+    clearAndDrawFit(first, liability, 445, 94, 108, 18, 9);
+    clearAndDrawFit(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 18, 8);
     if (pages[1]) {
-      draw(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 8);
-      draw(pages[1], liability, 445, 394, 9);
+      clearAndDrawFit(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18, 8);
+      clearAndDrawFit(pages[1], liability, 445, 394, 108, 18, 9);
     }
-    if (pages[2]) draw(pages[2], name, 180, 657, 9);
+    if (pages[2]) clearAndDrawFit(pages[2], name, 180, 657, 300, 18, 9);
   } else if (params.taxType === 'paye') {
-    drawFit(first, name, 212, 638, 390, 9);
+    clearAndDrawFit(first, name, 212, 638, 390, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye, font);
-    drawFit(first, params.phoneNumber || '', 212, 601, 390, 8);
-    drawFit(first, params.emailAddress || '', 212, 579, 390, 8);
-    drawFit(first, params.streetAddress || params.mailingAddress || '', 212, 544, 390, 8);
-    drawFit(first, params.poBox || '', 212, 526, 390, 8);
-    drawFit(first, params.country || 'Papua New Guinea', 212, 488, 190, 8);
-    drawFit(first, params.province || previewData.province || '', 400, 488, 155, 8);
-    drawFit(first, params.city || '', 212, 451, 180, 8);
-    drawFit(first, previewData.establishment || 'Head Office', 315, 452, 180, 8);
-    drawFit(first, periodEnd.slice(5, 7), 350, 427, 42, 9);
-    drawFit(first, periodEnd.slice(0, 4), 470, 427, 80, 9);
-    drawFit(first, String(previewData.employeeCount || 0), 365, 393, 55, 9);
-    drawFit(first, pgk(previewData.totalGrossCents || 0), 390, 375, 150, 9);
-    drawFit(first, String(previewData.employeesWithPayeCount || 0), 365, 353, 55, 9);
-    drawFit(first, pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 150, 9);
-    drawFit(first, pgk(previewData.payeDeductionsCents || params.filing.estimatedLiabilityCents || 0), 390, 282, 150, 9);
+    clearAndDrawFit(first, params.phoneNumber || '', 212, 601, 390, 18, 8);
+    clearAndDrawFit(first, params.emailAddress || '', 212, 579, 390, 18, 8);
+    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 212, 544, 390, 18, 8);
+    clearAndDrawFit(first, params.poBox || '', 212, 526, 390, 18, 8);
+    clearAndDrawFit(first, params.country || 'Papua New Guinea', 212, 488, 190, 18, 8);
+    clearAndDrawFit(first, params.province || previewData.province || '', 400, 488, 155, 18, 8);
+    clearAndDrawFit(first, params.city || '', 212, 451, 180, 18, 8);
+    clearAndDrawFit(first, previewData.establishment || 'Head Office', 315, 452, 180, 18, 8);
+    clearAndDrawFit(first, periodEnd.slice(5, 7), 350, 427, 42, 18, 9);
+    clearAndDrawFit(first, periodEnd.slice(0, 4), 470, 427, 80, 18, 9);
+    clearAndDrawFit(first, String(previewData.employeeCount || 0), 365, 393, 55, 18, 9);
+    clearAndDrawFit(first, pgk(previewData.totalGrossCents || 0), 390, 375, 150, 18, 9);
+    clearAndDrawFit(first, String(previewData.employeesWithPayeCount || 0), 365, 353, 55, 18, 9);
+    clearAndDrawFit(first, pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 150, 18, 9);
+    clearAndDrawFit(first, pgk(previewData.payeDeductionsCents || params.filing.estimatedLiabilityCents || 0), 390, 282, 150, 18, 9);
     if (pages[1]) {
-      drawFit(pages[1], name, 212, 638, 390, 9);
+      clearAndDrawFit(pages[1], name, 212, 638, 390, 18, 9);
       drawTinDigitsInBoxes(pages[1], tin, IRC_TIN_BOX_SPECS.paye, font);
-      drawFit(pages[1], periodEnd.slice(5, 7), 350, 427, 42, 9);
-      drawFit(pages[1], periodEnd.slice(0, 4), 470, 427, 80, 9);
-      drawFit(pages[1], String(previewData.employeeCount || 0), 365, 393, 55, 9);
-      drawFit(pages[1], pgk(previewData.totalGrossCents || 0), 390, 375, 150, 9);
-      drawFit(pages[1], String(previewData.employeesWithPayeCount || 0), 365, 353, 55, 9);
-      drawFit(pages[1], pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 150, 9);
-      drawFit(pages[1], pgk(previewData.payeDeductionsCents || params.filing.estimatedLiabilityCents || 0), 390, 282, 150, 9);
+      clearAndDrawFit(pages[1], periodEnd.slice(5, 7), 350, 427, 42, 18, 9);
+      clearAndDrawFit(pages[1], periodEnd.slice(0, 4), 470, 427, 80, 18, 9);
+      clearAndDrawFit(pages[1], String(previewData.employeeCount || 0), 365, 393, 55, 18, 9);
+      clearAndDrawFit(pages[1], pgk(previewData.totalGrossCents || 0), 390, 375, 150, 18, 9);
+      clearAndDrawFit(pages[1], String(previewData.employeesWithPayeCount || 0), 365, 353, 55, 18, 9);
+      clearAndDrawFit(pages[1], pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 150, 18, 9);
+      clearAndDrawFit(pages[1], pgk(previewData.payeDeductionsCents || params.filing.estimatedLiabilityCents || 0), 390, 282, 150, 18, 9);
     }
   } else if (params.taxType === 'paye_s1') {
-    drawFit(first, params.orgName, 180, 610, 300, 9);
-    drawFit(first, params.employeeName || 'Employee', 180, 575, 300, 9);
+    clearAndDrawFit(first, params.orgName, 180, 610, 300, 18, 9);
+    clearAndDrawFit(first, params.employeeName || 'Employee', 180, 575, 300, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye_s1, font);
-    drawFit(first, params.employeeTin || '', 180, 540, 180, 8);
-    drawFit(first, params.phoneNumber || '', 180, 520, 300, 8);
-    drawFit(first, params.emailAddress || '', 180, 502, 300, 8);
-    drawFit(first, params.streetAddress || params.mailingAddress || '', 180, 484, 300, 8);
-    drawFit(first, params.poBox || '', 180, 466, 300, 8);
-    drawFit(first, params.city || '', 180, 448, 180, 8);
-    drawFit(first, params.province || previewData.province || '', 410, 448, 150, 8);
-    drawFit(first, periodStart, 180, 430, 100, 8);
-    drawFit(first, periodEnd, 410, 430, 100, 8);
-    drawFit(first, pgk(Number(params.grossCents || previewData.grossCents || 0)), 440, 382, 120, 9);
-    drawFit(first, pgk(Number(params.allowancesCents || previewData.allowancesCents || 0)), 440, 348, 120, 8);
-    drawFit(first, pgk(Number(params.benefitsCents || previewData.benefitsCents || 0)), 440, 314, 120, 8);
-    drawFit(first, pgk(Number(params.terminationCents || previewData.terminationCents || 0)), 440, 280, 120, 8);
-    drawFit(first, pgk(Number(params.payeCents || previewData.payeCents || 0)), 440, 246, 120, 9);
+    clearAndDrawFit(first, params.employeeTin || '', 180, 540, 180, 18, 8);
+    clearAndDrawFit(first, params.phoneNumber || '', 180, 520, 300, 18, 8);
+    clearAndDrawFit(first, params.emailAddress || '', 180, 502, 300, 18, 8);
+    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 180, 484, 300, 18, 8);
+    clearAndDrawFit(first, params.poBox || '', 180, 466, 300, 18, 8);
+    clearAndDrawFit(first, params.city || '', 180, 448, 180, 18, 8);
+    clearAndDrawFit(first, params.province || previewData.province || '', 410, 448, 150, 18, 8);
+    clearAndDrawFit(first, periodStart, 180, 430, 100, 18, 8);
+    clearAndDrawFit(first, periodEnd, 410, 430, 100, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.grossCents || previewData.grossCents || 0)), 440, 382, 120, 18, 9);
+    clearAndDrawFit(first, pgk(Number(params.allowancesCents || previewData.allowancesCents || 0)), 440, 348, 120, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.benefitsCents || previewData.benefitsCents || 0)), 440, 314, 120, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.terminationCents || previewData.terminationCents || 0)), 440, 280, 120, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.payeCents || previewData.payeCents || 0)), 440, 246, 120, 18, 9);
   } else if (params.taxType === 'paye_s6') {
-    drawFit(first, name, 180, 610, 300, 9);
+    clearAndDrawFit(first, name, 180, 610, 300, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye_s6, font);
-    drawFit(first, params.phoneNumber || '', 180, 590, 300, 8);
-    drawFit(first, params.emailAddress || '', 180, 572, 300, 8);
-    drawFit(first, params.streetAddress || params.mailingAddress || '', 180, 554, 300, 8);
-    drawFit(first, params.poBox || '', 180, 536, 300, 8);
-    drawFit(first, params.city || '', 180, 518, 180, 8);
-    drawFit(first, params.province || previewData.province || '', 410, 518, 150, 8);
-    draw(first, '1 January', 245, 430, 8);
-    draw(first, `31 December ${periodEnd.slice(0, 4)}`, 400, 430, 8);
-    draw(first, periodEnd.slice(0, 4), 500, 430, 8);
+    clearAndDrawFit(first, params.phoneNumber || '', 180, 590, 300, 18, 8);
+    clearAndDrawFit(first, params.emailAddress || '', 180, 572, 300, 18, 8);
+    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 180, 554, 300, 18, 8);
+    clearAndDrawFit(first, params.poBox || '', 180, 536, 300, 18, 8);
+    clearAndDrawFit(first, params.city || '', 180, 518, 180, 18, 8);
+    clearAndDrawFit(first, params.province || previewData.province || '', 410, 518, 150, 18, 8);
+    clearAndDrawFit(first, '1 January', 245, 430, 100, 18, 8);
+    clearAndDrawFit(first, `31 December ${periodEnd.slice(0, 4)}`, 400, 430, 150, 18, 8);
+    clearAndDrawFit(first, periodEnd.slice(0, 4), 500, 430, 60, 18, 8);
     const monthly = Array.isArray(previewData.monthly) ? previewData.monthly : [];
     const amountByMonth = new Map<number, number>(
       monthly.map((row: any) => [Number(row.month), Number(row.amountCents || 0)])
     );
     for (let month = 1; month <= 6; month += 1) {
-      drawFit(first, pgk(amountByMonth.get(month) || 0), 125, 352 - (month - 1) * 18, 115, 8);
+      clearAndDrawFit(first, pgk(amountByMonth.get(month) || 0), 125, 352 - (month - 1) * 18, 115, 18, 8);
     }
     for (let month = 7; month <= 12; month += 1) {
-      drawFit(first, pgk(amountByMonth.get(month) || 0), 445, 352 - (month - 7) * 18, 115, 8);
+      clearAndDrawFit(first, pgk(amountByMonth.get(month) || 0), 445, 352 - (month - 7) * 18, 115, 18, 8);
     }
-    drawFit(first, pgk(previewData.totalDeductionsCents || params.filing.estimatedLiabilityCents || 0), 445, 214, 115, 9);
+    clearAndDrawFit(first, pgk(previewData.totalDeductionsCents || params.filing.estimatedLiabilityCents || 0), 445, 214, 115, 18, 9);
   } else if (params.taxType === 'income_tax') {
     const isFormI = resolveIndividualFormI(pdf, params.entityType);
-    drawFit(first, name, 172, isFormI ? 614 : 606, 260, 9);
-    drawFit(first, params.phoneNumber || '', 172, isFormI ? 596 : 588, 260, 8);
-    drawFit(first, params.emailAddress || '', 172, isFormI ? 578 : 570, 260, 8);
-    drawFit(first, params.streetAddress || params.mailingAddress || '', 172, isFormI ? 560 : 552, 260, 8);
-    drawFit(first, params.poBox || '', 172, isFormI ? 542 : 534, 260, 8);
-    drawFit(first, params.city || '', 172, isFormI ? 524 : 516, 180, 8);
-    drawFit(first, params.province || previewData.province || '', 410, isFormI ? 524 : 516, 150, 8);
+    clearAndDrawFit(first, name, 172, isFormI ? 614 : 606, 260, 18, 9);
+    clearAndDrawFit(first, params.phoneNumber || '', 172, isFormI ? 596 : 588, 260, 18, 8);
+    clearAndDrawFit(first, params.emailAddress || '', 172, isFormI ? 578 : 570, 260, 18, 8);
+    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 172, isFormI ? 560 : 552, 260, 18, 8);
+    clearAndDrawFit(first, params.poBox || '', 172, isFormI ? 542 : 534, 260, 18, 8);
+    clearAndDrawFit(first, params.city || '', 172, isFormI ? 524 : 516, 180, 18, 8);
+    clearAndDrawFit(first, params.province || previewData.province || '', 410, isFormI ? 524 : 516, 150, 18, 8);
     drawTinDigitsInBoxes(
       first,
       tin,
       isFormI ? IRC_TIN_BOX_SPECS.income_tax_business : IRC_TIN_BOX_SPECS.income_tax_company,
       font
     );
-    drawFit(first, periodStart, 175, isFormI ? 376 : 381, 100, 8);
-    drawFit(first, periodEnd, 428, isFormI ? 376 : 381, 100, 8);
-    drawFit(first, pgk(previewData.assessableIncomeCents || params.filing.outputTaxCents || 0), 470, isFormI ? 650 : 630, 110, 8);
-    drawFit(first, pgk(previewData.allowableDeductionsCents || params.filing.inputTaxCents || 0), 470, isFormI ? 625 : 605, 110, 8);
-    drawFit(first, pgk(previewData.taxableProfitCents || 0), 470, isFormI ? 600 : 580, 110, 8);
-    drawFit(first, liability, 470, isFormI ? 575 : 555, 110, 9);
+    clearAndDrawFit(first, periodStart, 175, isFormI ? 376 : 381, 100, 18, 8);
+    clearAndDrawFit(first, periodEnd, 428, isFormI ? 376 : 381, 100, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.assessableIncomeCents || params.filing.outputTaxCents || 0), 470, isFormI ? 650 : 630, 110, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.allowableDeductionsCents || params.filing.inputTaxCents || 0), 470, isFormI ? 625 : 605, 110, 18, 8);
+    clearAndDrawFit(first, pgk(previewData.taxableProfitCents || 0), 470, isFormI ? 600 : 580, 110, 18, 8);
+    clearAndDrawFit(first, liability, 470, isFormI ? 575 : 555, 110, 18, 9);
   }
 
   await stampComputationDateOnPdf({
