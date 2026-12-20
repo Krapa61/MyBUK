@@ -52,7 +52,12 @@ export async function syncMyBukGoogleTasks(params: {
   );
   if (!listResponse.ok) {
     if (listResponse.status === 401 || listResponse.status === 403) {
-      throw new Error('Google Tasks permission was denied or is missing. Reconnect Google and grant Tasks access.');
+      let detail = '';
+      try {
+        const errorBody = await listResponse.json() as { error?: { message?: string } };
+        detail = errorBody?.error?.message ? ` ${errorBody.error.message}` : '';
+      } catch {}
+      throw new Error(`Google Tasks permission was denied or is missing. Reconnect Google and grant Tasks access.${detail}`);
     }
     throw new Error(`Could not access Google Tasks (HTTP ${listResponse.status}).`);
   }
