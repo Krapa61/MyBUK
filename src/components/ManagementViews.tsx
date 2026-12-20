@@ -1467,7 +1467,7 @@ export function TaxationView({
   const [periodLabel, setPeriodLabel] = useState(`GST Return ${new Date().toISOString().slice(0, 7)}`);
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'income_tax' | 'ipa'>('gst');
+  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s3' | 'paye_s6' | 'income_tax' | 'ipa'>('gst');
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1488,9 +1488,13 @@ export function TaxationView({
         ? `GST Return ${new Date().toISOString().slice(0, 7)}`
         : taxType === 'paye'
           ? `PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
-          : taxType === 'income_tax'
-            ? `Income Tax Return ${new Date().getUTCFullYear()}`
-            : `IPA Annual Return ${new Date().getUTCFullYear()}`
+          : taxType === 'paye_s3'
+            ? `S3 Salary or Wages Declaration ${new Date().getUTCFullYear()}`
+            : taxType === 'paye_s6'
+              ? `S6 Annual Salary and Wages Reconciliation ${new Date().getUTCFullYear()}`
+              : taxType === 'income_tax'
+                ? `Income Tax Return ${new Date().getUTCFullYear()}`
+                : `IPA Annual Return ${new Date().getUTCFullYear()}`
     );
   };
 
@@ -1524,6 +1528,20 @@ export function TaxationView({
         ...common,
         { fieldName: 'FORM S2 - SWT / PAYE Remittance Amount', value: (liability / 100).toFixed(2), confidence: 'calculated' },
         { fieldName: 'FORM S2 - Remittance Period Month', value: endDate.slice(0, 7), confidence: 'mapped' },
+      ];
+    }
+    if (taxType === 'paye_s3') {
+      return [
+        ...common,
+        { fieldName: 'FORM S3 - Employee Salary or Wages Declaration', value: 'Prepared from payroll employee records', confidence: 'mapped' },
+        { fieldName: 'FORM S3 - Employment Period', value: `${startDate} to ${endDate}`, confidence: 'mapped' },
+      ];
+    }
+    if (taxType === 'paye_s6') {
+      return [
+        ...common,
+        { fieldName: 'FORM S6 - Annual SWT Reconciliation', value: (liability / 100).toFixed(2), confidence: 'calculated' },
+        { fieldName: 'FORM S6 - Deduction Period', value: `1 January to 31 December ${endDate.slice(0, 4)}`, confidence: 'mapped' },
       ];
     }
     if (taxType === 'ipa') {
@@ -1775,6 +1793,8 @@ export function TaxationView({
               >
                 <option value="gst">IRC GST Return</option>
                 <option value="paye">IRC PAYE / SWT Remittance</option>
+                <option value="paye_s3">IRC S3 Salary or Wages Declaration</option>
+                <option value="paye_s6">IRC S6 Annual Reconciliation</option>
                 <option value="income_tax">IRC Income Tax Return</option>
                 <option value="ipa">IPA Annual Return</option>
               </select>
@@ -1956,6 +1976,10 @@ export function TaxationView({
                     <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
                     <div className="p-2"><b>TAX PERIOD:</b> {previewFiling.startDate.slice(0, 7)} to {previewFiling.endDate.slice(0, 7)}</div>
                   </div>
+                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2"><b>TIN:</b> {org.tinNumber || '—'}</div>
+                    <div className="p-2"><b>E-MAIL / CONTACT:</b> {org.driveConnectedEmail || '—'} · {(org as any).phone || '—'}</div>
+                  </div>
                   <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">BLOCK 1 — CALCULATION OF OUTPUT DEBITS</div>
                   <table className="w-full border-collapse text-xs">
                     <tbody>
@@ -2003,6 +2027,23 @@ export function TaxationView({
                       <tr><td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">16</td><td>GST Section 65A Credit Allowable</td><td className="w-36 border-l border-gray-400 px-2 py-2 text-right font-ledger">K {money(previewData.section65aCreditCents)}</td></tr>
                     </tbody>
                   </table>
+                  <div className="border-y border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">SALES BY PROVINCE</div>
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-gray-700">
+                        <th className="px-2 py-1.5 text-left">PROVINCE OF SALE</th>
+                        <th className="w-44 border-l border-gray-400 px-2 py-1.5 text-right">GST TAXABLE SALES</th>
+                        <th className="w-36 border-l border-gray-400 px-2 py-1.5 text-right">GST IN THE PROVINCE</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-b border-gray-400">
+                        <td className="px-2 py-1.5">{previewData.province || 'National Capital District'}</td>
+                        <td className="border-l border-gray-400 px-2 py-1.5 text-right font-ledger">K {money(previewData.provinceSalesCents || previewData.taxableSalesCents)}</td>
+                        <td className="border-l border-gray-400 px-2 py-1.5 text-right font-ledger">K {money(previewData.provinceGstCents || previewFiling.outputTaxCents)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               ) : previewFiling.taxType === 'paye' ? (
                 <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
@@ -2043,6 +2084,88 @@ export function TaxationView({
                   </table>
                   <div className="px-3 py-3 text-xs">
                     <b>DECLARATION:</b> I declare that the information provided is true and complete. The remittance must be forwarded to the Commissioner General in accordance with IRC requirements.
+                  </div>
+                </div>
+              ) : previewFiling.taxType === 'paye_s3' ? (
+                <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
+                  <div className="grid grid-cols-[1fr_220px] border-b-2 border-gray-700">
+                    <div className="p-4">
+                      <div className="text-2xl font-bold">FORM S3</div>
+                      <div className="mt-1 text-sm font-semibold">PAPUA NEW GUINEA INTERNAL REVENUE COMMISSION</div>
+                      <div className="mt-1 text-sm">SALARY OR WAGES DECLARATION</div>
+                    </div>
+                    <div className="border-l border-gray-500 p-3 text-xs">
+                      <div className="font-semibold">TAX IDENTIFICATION NO. (TIN) OF EMPLOYER</div>
+                      <div className="mt-2 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
+                    </div>
+                  </div>
+                  <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">NAME AND ADDRESS OF TAXPAYER (EMPLOYEE)</div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      {(previewData.declarations || []).length > 0
+                        ? (previewData.declarations || []).slice(0, 12).map((employee: any, index: number) => (
+                            <tr key={`${employee.name}-${index}`} className="border-b border-gray-400">
+                              <td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">{index + 1}</td>
+                              <td className="px-2 py-2">
+                                <div><b>NAME:</b> {employee.name || '—'}</div>
+                                <div><b>ADDRESS:</b> {employee.address || '—'}</div>
+                                <div><b>PHONE / EMAIL:</b> {employee.phone || '—'} / {employee.email || '—'}</div>
+                              </td>
+                              <td className="w-52 border-l border-gray-400 px-2 py-2">
+                                <div><b>RESIDENT:</b> {employee.resident ? 'Yes' : 'No'}</div>
+                                <div><b>DEPENDANTS:</b> {employee.dependantCount || 0}</div>
+                                <div><b>EMPLOYMENT PERIOD:</b> {employee.employmentPeriodFrom} to {employee.employmentPeriodTo}</div>
+                              </td>
+                            </tr>
+                          ))
+                        : (
+                            <tr className="border-b border-gray-400">
+                              <td className="px-3 py-4 text-center text-gray-500">No employee declaration records are available for the selected period.</td>
+                            </tr>
+                          )}
+                    </tbody>
+                  </table>
+                  <div className="px-3 py-3 text-xs">
+                    <b>NAME OF EMPLOYER:</b> {org.legalName || org.name}<br />
+                    <b>DECLARATION:</b> Employee declarations must be signed and lodged under IRC requirements.
+                  </div>
+                </div>
+              ) : previewFiling.taxType === 'paye_s6' ? (
+                <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
+                  <div className="grid grid-cols-[1fr_220px] border-b-2 border-gray-700">
+                    <div className="p-4">
+                      <div className="text-2xl font-bold">FORM S6</div>
+                      <div className="mt-1 text-sm font-semibold">PAPUA NEW GUINEA INTERNAL REVENUE COMMISSION</div>
+                      <div className="mt-1 text-sm">GROUP EMPLOYER RECONCILIATION STATEMENT</div>
+                    </div>
+                    <div className="border-l border-gray-500 p-3 text-xs">
+                      <div className="font-semibold">TAXPAYER IDENTIFICATION NUMBER (TIN)</div>
+                      <div className="mt-2 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="p-2"><b>DEDUCTION PERIOD:</b> 1 January to 31 December {previewFiling.endDate.slice(0, 4)}</div>
+                  </div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      {(previewData.monthly || []).map((row: any) => (
+                        <tr key={row.month} className="border-b border-gray-400">
+                          <td className="w-32 border-r border-gray-400 px-2 py-1.5 font-semibold">
+                            {new Date(2000, Number(row.month) - 1, 1).toLocaleString('en', { month: 'long' })}
+                          </td>
+                          <td className="px-2 py-1.5">Amount Paid</td>
+                          <td className="w-44 border-l border-gray-400 px-2 py-1.5 text-right font-ledger">K {money(row.amountCents)}</td>
+                        </tr>
+                      ))}
+                      <tr className="border-t-2 border-gray-700">
+                        <td className="border-r border-gray-400 px-2 py-2 font-bold" colSpan={2}>TOTAL (1)</td>
+                        <td className="w-44 border-l border-gray-400 px-2 py-2 text-right font-ledger font-bold">K {money(previewData.totalDeductionsCents)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <div className="px-3 py-3 text-xs">
+                    <b>DECLARATION:</b> I declare that the information provided is true and complete and discloses a full statement of the facts.
                   </div>
                 </div>
               ) : (

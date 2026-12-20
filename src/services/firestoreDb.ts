@@ -3964,9 +3964,9 @@ export const firestoreDbApi = {
     filings.sort((a, b) => String(b.endDate).localeCompare(String(a.endDate)));
 
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
-    const gstOutputCents = byCode.get('2100')?.closingCreditCents || 0;
-    const gstInputCents = byCode.get('1300')?.closingDebitCents || 0;
-    const payePayableCents = byCode.get('2200')?.closingCreditCents || 0;
+    const gstOutputCents = byCode.get('2100')?.periodCreditCents || 0;
+    const gstInputCents = byCode.get('1300')?.periodDebitCents || 0;
+    const payePayableCents = byCode.get('2200')?.periodCreditCents || 0;
     const netGstEstimatedCents = gstOutputCents - gstInputCents;
     const superLiabilityCents = payrollRuns.reduce(
       (sum, run) => sum + Math.trunc(Number(run.totalEmployerSuperCents || 0)),
@@ -4024,12 +4024,12 @@ export const firestoreDbApi = {
   },
 
   createTaxFiling: async (orgId: number, body: any) => {
-    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const { dbUser, orgDocId, org } = await getOrgAccess(orgId, APPROVE_ROLES);
     const startDate = normalizeDateStr(body?.startDate || `${new Date().getUTCFullYear()}-01-01`);
     const endDate = normalizeDateStr(body?.endDate);
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
-    const taxType = ['gst', 'paye', 'income_tax', 'super', 'ipa'].includes(String(body?.taxType))
+    const taxType = ['gst', 'paye', 'paye_s3', 'paye_s6', 'income_tax', 'super', 'ipa'].includes(String(body?.taxType))
       ? String(body.taxType)
       : 'gst';
     let outputTaxCents = 0;
@@ -4038,24 +4038,74 @@ export const firestoreDbApi = {
     let previewData: Record<string, any> = {};
 
     if (taxType === 'gst') {
-      outputTaxCents = byCode.get('2100')?.periodCreditCents || 0;
-      inputTaxCents = byCode.get('1300')?.periodDebitCents || 0;
+      const [salesInvoices, purchaseInvoices] = await Promise.all([
+        fetchOrgSubcollection<any>(orgDocId, 'invoices').catch(() => [] as any[]),
+        fetchOrgSubcollection<any>(orgDocId, 'invoices').catch(() => [] as any[]),
+      ]);
+      const activeStatuses = new Set(['approved', 'sent', 'partially_paid', 'paid', 'overdue']);
+      const salesInPeriod = salesInvoices.filter((invoice) =>
+        invoice.direction === 'sales' &&
+        activeStatuses.has(String(invoice.status || '')) &&
+        String(invoice.issueDate || '').slice(0, 10) >= startDate &&
+        String(invoice.issueDate || '').slice(0, 10) <= endDate
+      );
+      const purchasesInPeriod = purchaseInvoices.filter((invoice) =>
+        invoice.direction === 'purchase' &&
+        activeStatuses.has(String(invoice.status || '')) &&
+        String(invoice.issueDate || '').slice(0, 10) >= startDate &&
+        String(invoice.issueDate || '').slice(0, 10) <= endDate
+      );
+      let totalSalesCents = 0;
+      let exemptSalesCents = 0;
+      let zeroRatedSalesCents = 0;
+      let taxableSalesCents = 0;
+      let section65aCreditCents = 0;
+      for (const invoice of salesInPeriod) {
+        const sign = String(invoice.docKind || '') === 'credit_note' ? -1 : 1;
+        const total = sign * Math.trunc(Number(invoice.totalCents || 0));
+        const taxable = sign * Math.trunc(Number(invoice.subtotalCents || 0));
+        const tax = sign * Math.trunc(Number(invoice.taxCents || 0));
+        const text = `${invoice.notes || ''} ${invoice.reference || ''}`.toLowerCase();
+        totalSalesCents += total;
+        if (String(invoice.taxMode || '') === 'no_tax') {
+          if (text.includes('zero rated') || text.includes('zero-rated') || text.includes('export')) {
+            zeroRatedSalesCents += taxable;
+          } else {
+            exemptSalesCents += taxable;
+          }
+        } else {
+          taxableSalesCents += taxable;
+          section65aCreditCents += tax > 0 && text.includes('65a') ? tax : 0;
+        }
+        // Credit-output tax is represented by a negative credit note.
+        outputTaxCents += tax;
+      }
+      inputTaxCents = purchasesInPeriod.reduce(
+        (sum, invoice) => sum + (String(invoice.docKind || '') === 'credit_note' ? -1 : 1) * Math.trunc(Number(invoice.taxCents || 0)),
+        0
+      );
+      if (taxableSalesCents === 0) {
+        taxableSalesCents = Math.max(0, totalSalesCents - exemptSalesCents - zeroRatedSalesCents);
+      }
+      // Fall back to the posted GL only when invoice detail is unavailable.
+      if (outputTaxCents === 0) outputTaxCents = byCode.get('2100')?.periodCreditCents || 0;
+      if (inputTaxCents === 0) inputTaxCents = byCode.get('1300')?.periodDebitCents || 0;
       estimatedLiabilityCents = outputTaxCents - inputTaxCents;
-      const taxableSalesCents = outputTaxCents > 0
-        ? Math.round(outputTaxCents * 11)
-        : 0;
       previewData = {
         taxableSalesCents,
-        totalSalesCents: taxableSalesCents,
-        exemptSalesCents: 0,
-        zeroRatedSalesCents: 0,
+        totalSalesCents,
+        exemptSalesCents,
+        zeroRatedSalesCents,
         deferredImportLiabilitiesCents: 0,
         gstPaidOnInputsCents: inputTaxCents,
         gstPaidExemptSalesCents: 0,
         gstPaidPrivatePurposesCents: 0,
-        section65aCreditCents: 0,
+        section65aCreditCents,
+        province: String((org as any)?.province || (org as any)?.state || '').trim(),
+        provinceSalesCents: taxableSalesCents,
+        provinceGstCents: outputTaxCents,
       };
-    } else if (taxType === 'paye') {
+    } else if (taxType === 'paye' || taxType === 'paye_s2') {
       outputTaxCents = byCode.get('2200')?.periodCreditCents || 0;
       inputTaxCents = 0;
       estimatedLiabilityCents = outputTaxCents;
@@ -4066,12 +4116,28 @@ export const firestoreDbApi = {
       );
       const totalGrossCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalGrossCents || 0)), 0);
       const totalPayeCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)), 0);
-      const employeeCount = matchingRuns.reduce((sum, run) =>
+      const employeeIds = new Set<string>();
+      const payeEmployeeIds = new Set<string>();
+      let totalSalaryWithPayeCents = 0;
+      for (const run of matchingRuns) {
+        if (!Array.isArray(run.payslipsJson)) continue;
+        for (const payslip of run.payslipsJson) {
+          const employeeId = String(payslip.employeeId || payslip.id || '').trim();
+          if (employeeId) employeeIds.add(employeeId);
+          const payeCents = Math.trunc(Number(payslip.payeCents || 0));
+          const grossCents = Math.trunc(Number(payslip.grossCents || payslip.grossPayCents || 0));
+          if (payeCents > 0) {
+            if (employeeId) payeEmployeeIds.add(employeeId);
+            totalSalaryWithPayeCents += grossCents;
+          }
+        }
+      }
+      const employeeCount = employeeIds.size || matchingRuns.reduce((sum, run) =>
         sum + (Array.isArray(run.payslipsJson) ? run.payslipsJson.length : 0), 0);
-      const employeesWithPayeCount = matchingRuns.reduce((sum, run) => {
-        if (!Array.isArray(run.payslipsJson)) return sum;
-        return sum + run.payslipsJson.filter((payslip: any) => Number(payslip.payeCents || 0) > 0).length;
-      }, 0);
+      const employeesWithPayeCount = payeEmployeeIds.size;
+      if (totalSalaryWithPayeCents === 0 && employeesWithPayeCount === 0) {
+        totalSalaryWithPayeCents = totalPayeCents > 0 ? totalGrossCents : 0;
+      }
       previewData = {
         establishment: '',
         month: endDate.slice(5, 7),
@@ -4079,9 +4145,62 @@ export const firestoreDbApi = {
         employeeCount,
         totalGrossCents,
         employeesWithPayeCount,
-        totalSalaryWithPayeCents: totalGrossCents,
+        totalSalaryWithPayeCents,
         payeDeductionsCents: totalPayeCents || outputTaxCents,
       };
+    } else if (taxType === 'paye_s3') {
+      const [employees, payrollRuns] = await Promise.all([
+        fetchOrgSubcollection<any>(orgDocId, 'employees').catch(() => [] as any[]),
+        fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]),
+      ]);
+      const matchingRuns = payrollRuns.filter((run) =>
+        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
+        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
+      );
+      const employeeIds = new Set<string>();
+      for (const run of matchingRuns) {
+        if (!Array.isArray(run.payslipsJson)) continue;
+        for (const payslip of run.payslipsJson) {
+          const employeeId = String(payslip.employeeId || '').trim();
+          if (employeeId) employeeIds.add(employeeId);
+        }
+      }
+      const declarations = employees
+        .filter((employee) => employeeIds.size === 0 || employeeIds.has(String(employee.id)))
+        .map((employee) => ({
+          name: String(employee.name || employee.fullName || '').trim(),
+          address: String(employee.address || employee.homeAddress || '').trim(),
+          phone: String(employee.phone || '').trim(),
+          email: String(employee.email || '').trim(),
+          resident: employee.taxResidency !== 'non_resident',
+          employmentPeriodFrom: startDate,
+          employmentPeriodTo: endDate,
+          dependantCount: Math.trunc(Number(employee.dependantCount || 0)),
+          allowances: String(employee.allowancesDescription || '').trim(),
+        }));
+      previewData = { declarations, declarationCount: declarations.length };
+      outputTaxCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)), 0);
+      estimatedLiabilityCents = outputTaxCents;
+    } else if (taxType === 'paye_s6') {
+      const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]);
+      const matchingRuns = payrollRuns.filter((run) =>
+        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
+        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
+      );
+      const monthly: Array<{ month: string; year: string; amountCents: number }> = [];
+      for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
+        const month = String(monthIndex + 1).padStart(2, '0');
+        const runs = matchingRuns.filter((run) => String(run.payPeriodEnd || '').slice(5, 7) === month);
+        monthly.push({
+          month,
+          year: endDate.slice(0, 4),
+          amountCents: runs.reduce((sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)), 0),
+        });
+      }
+      const totalDeductionsCents = monthly.reduce((sum, row) => sum + row.amountCents, 0);
+      previewData = { monthly, totalDeductionsCents };
+      outputTaxCents = totalDeductionsCents;
+      estimatedLiabilityCents = totalDeductionsCents;
     } else if (taxType === 'income_tax') {
       const revenueCents = tb.rows
         .filter((row) => row.accountType === 'revenue')

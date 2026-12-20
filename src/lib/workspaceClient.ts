@@ -51,7 +51,10 @@ export async function syncMyBukGoogleTasks(params: {
     { headers }
   );
   if (!listResponse.ok) {
-    throw new Error('Could not access Google Tasks. Reconnect Google Workspace and grant Tasks permission.');
+    if (listResponse.status === 401 || listResponse.status === 403) {
+      throw new Error('Google Tasks permission was denied or is missing. Reconnect Google and grant Tasks access.');
+    }
+    throw new Error(`Could not access Google Tasks (HTTP ${listResponse.status}).`);
   }
   const lists = await listResponse.json() as { items?: Array<{ id: string; title: string }> };
   let mybukList = (lists.items || []).find((item) => item.title === 'MyBUK Reminders');

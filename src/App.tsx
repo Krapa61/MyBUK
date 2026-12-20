@@ -1054,15 +1054,37 @@ export default function App() {
       let token = getWorkspaceAccessToken();
       if (!token) token = await ensureWorkspaceAccessToken(true);
       if (!token) throw new Error('Google Workspace permission is required.');
-      const result = await syncMyBukGoogleTasks({
-        accessToken: token,
-        reminders: notificationItems.map((item) => ({
-          id: item.id,
-          title: item.title,
-          notes: item.detail,
-          dueDate: item.dueDate,
-        })),
-      });
+      let result;
+      try {
+        result = await syncMyBukGoogleTasks({
+          accessToken: token,
+          reminders: notificationItems.map((item) => ({
+            id: item.id,
+            title: item.title,
+            notes: item.detail,
+            dueDate: item.dueDate,
+          })),
+        });
+      } catch (syncError) {
+        const message = syncError instanceof Error ? syncError.message : '';
+        if (/permission|scope|access|403|401/i.test(message)) {
+          const reauth = await signInWithWorkspaceProvider('google', true);
+          token = reauth?.workspaceAccessToken || getWorkspaceAccessToken();
+          if (!token) throw new Error('Google Tasks permission was not granted. Reconnect Google and approve Tasks access.');
+          setNotificationSyncMessage('Google Tasks permission updated. Retrying...');
+          result = await syncMyBukGoogleTasks({
+            accessToken: token,
+            reminders: notificationItems.map((item) => ({
+              id: item.id,
+              title: item.title,
+              notes: item.detail,
+              dueDate: item.dueDate,
+            })),
+          });
+        } else {
+          throw syncError;
+        }
+      }
       const dueReminders = complianceItems.filter((item) => {
         if (item.status === 'completed' || item.reminderSentAt) return false;
         const due = String(item.dueDate).slice(0, 10);
