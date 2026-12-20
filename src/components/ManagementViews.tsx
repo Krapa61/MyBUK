@@ -1469,13 +1469,11 @@ export function TaxationView({
   const [busy, setBusy] = useState(false);
   const [filingType, setFilingType] = useState<'gst' | 'paye' | 'income_tax' | 'super' | 'ipa'>('gst');
   const [preparationMode, setPreparationMode] = useState<'tax_return' | 'super_fund'>('tax_return');
-  const [uploadedTaxForm, setUploadedTaxForm] = useState<File | null>(null);
-  const [mappedFormFields, setMappedFormFields] = useState<Array<{ fieldName: string; value: string; confidence: string }>>([]);
-  const [mappingForm, setMappingForm] = useState(false);
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
   const [filingMessage, setFilingMessage] = useState('');
+  const [previewFiling, setPreviewFiling] = useState<any | null>(null);
 
   const getSubmissionRecipient = (taxType: string) => {
     if (taxType === 'ipa') return 'ipaonline@ipa.gov.pg';
@@ -1513,6 +1511,60 @@ export function TaxationView({
     }
   };
 
+  const buildMappedFormFields = (taxType: typeof filingType) => {
+    const liability = taxType === 'gst'
+      ? liveEstimates?.netGstEstimatedCents || 0
+      : taxType === 'paye'
+        ? liveEstimates?.payePayableCents || 0
+        : taxType === 'super'
+          ? liveEstimates?.superLiabilityCents || 0
+          : 0;
+    const common = [
+      { fieldName: 'Name of Taxpayer', value: org.legalName || org.name, confidence: 'mapped' },
+      { fieldName: 'Taxpayer Identification Number (TIN)', value: org.tinNumber || '', confidence: org.tinNumber ? 'mapped' : 'review' },
+      { fieldName: 'Period / Return Label', value: periodLabel, confidence: 'mapped' },
+      { fieldName: 'Period Start Date', value: startDate, confidence: 'mapped' },
+      { fieldName: 'Period End Date', value: endDate, confidence: 'mapped' },
+      { fieldName: 'Official Submission Email', value: submissionEmail, confidence: 'mapped' },
+      { fieldName: 'Payment / Remittance Proof', value: remittanceFile?.name || '', confidence: remittanceFile ? 'mapped' : 'review' },
+    ];
+
+    if (taxType === 'gst') {
+      return [
+        ...common,
+        { fieldName: 'FORM G1 - Line 10 Total Sales', value: ((liveEstimates?.gstOutputCents || 0) / 100).toFixed(2), confidence: 'calculated' },
+        { fieldName: 'FORM G1 - Line 80 GST Paid on Business Inputs', value: ((liveEstimates?.gstInputCents || 0) / 100).toFixed(2), confidence: 'calculated' },
+        { fieldName: 'FORM G1 - Line 120 Input Credits', value: ((liveEstimates?.gstInputCents || 0) / 100).toFixed(2), confidence: 'calculated' },
+        { fieldName: 'FORM G1 - Line 150/160 GST Payable or Refundable', value: (liability / 100).toFixed(2), confidence: 'calculated' },
+      ];
+    }
+    if (taxType === 'paye') {
+      return [
+        ...common,
+        { fieldName: 'FORM S2 - SWT / PAYE Remittance Amount', value: (liability / 100).toFixed(2), confidence: 'calculated' },
+        { fieldName: 'FORM S2 - Remittance Period Month', value: endDate.slice(0, 7), confidence: 'mapped' },
+      ];
+    }
+    if (taxType === 'super') {
+      return [
+        ...common,
+        { fieldName: 'Super Fund', value: preparationMode === 'super_fund' ? 'Selected in MyBUK payroll / fund settings' : '', confidence: 'review' },
+        { fieldName: 'Employer Super Liability', value: (liability / 100).toFixed(2), confidence: 'calculated' },
+      ];
+    }
+    if (taxType === 'ipa') {
+      return [
+        ...common,
+        { fieldName: 'IPA Annual Return - Incorporation Date', value: org.incorporationDate || '', confidence: org.incorporationDate ? 'mapped' : 'review' },
+        { fieldName: 'IPA Annual Return - Renewal Date', value: org.renewalDate || '', confidence: org.renewalDate ? 'mapped' : 'review' },
+      ];
+    }
+    return [
+      ...common,
+      { fieldName: 'Income Tax Liability', value: (liability / 100).toFixed(2), confidence: 'calculated' },
+    ];
+  };
+
   const handleToggleRule = async (cfg: any) => {
     await mybukApi.saveTaxConfig(org.id, {
       id: cfg.id,
@@ -1525,14 +1577,6 @@ export function TaxationView({
 
   const handleCreateFiling = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadedTaxForm) {
-      setFilingMessage(
-        preparationMode === 'super_fund'
-          ? 'Upload the super fund form before preparing this return.'
-          : 'Upload the tax or IPA form before preparing this return.'
-      );
-      return;
-    }
     setBusy(true);
     try {
       await mybukApi.createTaxFiling(org.id, {
@@ -1543,9 +1587,9 @@ export function TaxationView({
         approveReturn,
         submissionEmail: submissionEmail.trim(),
         remittanceFileName: remittanceFile?.name || '',
-        uploadedFormFileName: uploadedTaxForm.name,
+        uploadedFormFileName: '',
         preparationMode,
-        mappedFormFields,
+        mappedFormFields: buildMappedFormFields(filingType),
       });
       void syncDriveFolderInteraction({
         org,
@@ -1570,10 +1614,6 @@ export function TaxationView({
       setFilingMessage('Upload the payment or remittance proof before submitting this return.');
       return;
     }
-    if (!uploadedTaxForm && !filing.uploadedFormFileName) {
-      setFilingMessage('Upload the tax or super fund form before submitting.');
-      return;
-    }
     setSubmissionBusyId(Number(filing.id));
     setFilingMessage('');
     try {
@@ -1590,17 +1630,9 @@ export function TaxationView({
             : 'Internal Revenue Commission (IRC)';
       const liability = Number(filing.estimatedLiabilityCents || 0) / 100;
       const attachments: Array<{ fileName: string; mimeType?: string; base64: string }> = [];
-      const submittedMappedFields = mappedFormFields.length > 0
-        ? mappedFormFields
-        : (Array.isArray(filing.mappedFormFields) ? filing.mappedFormFields : []);
-
-      if (uploadedTaxForm) {
-        attachments.push({
-          fileName: uploadedTaxForm.name,
-          mimeType: uploadedTaxForm.type || 'application/octet-stream',
-          base64: await fileToBase64(uploadedTaxForm),
-        });
-      }
+      const submittedMappedFields = Array.isArray(filing.mappedFormFields)
+        ? filing.mappedFormFields
+        : [];
 
       if (remittanceFile) {
         attachments.push({
@@ -1655,10 +1687,11 @@ export function TaxationView({
       await mybukApi.markTaxFilingSubmitted(org.id, Number(filing.id), {
         submittedToEmail: toEmail,
         remittanceFileName: remittanceFile?.name || filing.remittanceFileName || '',
-        uploadedFormFileName: uploadedTaxForm?.name || filing.uploadedFormFileName || '',
+        uploadedFormFileName: '',
         mappedFormFields: submittedMappedFields,
       });
       setFilingMessage(`Return submitted to ${toEmail}.`);
+      setPreviewFiling(null);
       onRefresh();
     } catch (err: any) {
       setFilingMessage(err?.message || 'Could not submit the return.');
@@ -1813,89 +1846,6 @@ export function TaxationView({
               />
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">
-              {preparationMode === 'super_fund'
-                ? 'Uploaded Super Fund Form'
-                : 'Uploaded Tax / IPA Form'}
-            </label>
-            <input
-              type="file"
-              required
-              accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx"
-              onChange={(e) => {
-                const file = e.target.files?.[0] || null;
-                setUploadedTaxForm(file);
-                setMappedFormFields([]);
-                if (!file) return;
-                void (async () => {
-                  setMappingForm(true);
-                  try {
-                    const base64 = await fileToBase64(file);
-                    const result = await mybukApi.extractDocumentFields(org.id, {
-                      fileName: file.name,
-                      mimeType: file.type || 'application/pdf',
-                      fileBase64: base64,
-                    });
-                    const fields = Array.isArray(result.extractedDataJson?.formFields)
-                      ? result.extractedDataJson.formFields
-                          .filter((field: any) => String(field?.fieldName || '').trim())
-                          .map((field: any) => ({
-                            fieldName: String(field.fieldName).trim().slice(0, 160),
-                            value: String(field.value ?? '').trim().slice(0, 1000),
-                            confidence: String(field.confidence || 'review').trim().slice(0, 40),
-                          }))
-                      : [];
-                    setMappedFormFields(fields);
-                  } catch (err: any) {
-                    setFilingMessage(err?.message || 'Could not map fields from the uploaded form.');
-                  } finally {
-                    setMappingForm(false);
-                  }
-                })();
-              }}
-              className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
-            />
-            {uploadedTaxForm && (
-              <div className="mt-1 text-[11px] text-emerald-300">Form loaded: {uploadedTaxForm.name}</div>
-            )}
-            {mappingForm && (
-              <div className="mt-2 text-[11px] text-[#f5a623]">Mapping uploaded form fields...</div>
-            )}
-            {mappedFormFields.length > 0 && (
-              <div className="mt-3 space-y-2 rounded-xl border border-gray-700 bg-[#1c1f24] p-3">
-                <div className="text-[11px] font-semibold text-gray-300">Mapped fields - review before filing</div>
-                {mappedFormFields.map((field, index) => (
-                  <div key={`${field.fieldName}-${index}`} className="grid grid-cols-[1fr_1fr] gap-2">
-                    <input
-                      value={field.fieldName}
-                      onChange={(e) =>
-                        setMappedFormFields((fields) =>
-                          fields.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, fieldName: e.target.value } : item
-                          )
-                        )
-                      }
-                      aria-label="Mapped field name"
-                      className="min-w-0 px-2 py-1.5 text-[11px] bg-[#17191d] border border-gray-700 text-gray-300 rounded-lg"
-                    />
-                    <input
-                      value={field.value}
-                      onChange={(e) =>
-                        setMappedFormFields((fields) =>
-                          fields.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, value: e.target.value } : item
-                          )
-                        )
-                      }
-                      aria-label={`Mapped value for ${field.fieldName}`}
-                      className="min-w-0 px-2 py-1.5 text-[11px] bg-[#17191d] border border-gray-700 text-white rounded-lg font-ledger"
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
           {(filingType === 'gst' || filingType === 'paye' || filingType === 'income_tax' || filingType === 'super') && (
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">
@@ -2006,13 +1956,19 @@ export function TaxationView({
                         <button
                           type="button"
                           disabled={submissionBusyId === Number(f.id)}
-                          onClick={() => void handleSubmitFiling(f)}
+                          onClick={() => setPreviewFiling(f)}
                           className="px-2.5 py-1.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-lg disabled:opacity-50 whitespace-nowrap"
                         >
-                          {submissionBusyId === Number(f.id) ? 'Submitting...' : 'Submit Return'}
+                          Preview & Submit
                         </button>
                       ) : (
-                        <span className="text-[11px] text-gray-500">Approval required</span>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFiling(f)}
+                          className="px-2.5 py-1.5 text-xs font-semibold text-gray-300 bg-[#1c1f24] border border-gray-700 rounded-lg hover:border-[#f5a623] whitespace-nowrap"
+                        >
+                          Preview
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -2022,6 +1978,78 @@ export function TaxationView({
           </div>
         </div>
       )}
+      <Modal
+        isOpen={Boolean(previewFiling)}
+        onClose={() => setPreviewFiling(null)}
+        title={previewFiling ? `${String(previewFiling.taxType || 'Tax').toUpperCase()} Form Preview - ${previewFiling.periodLabel}` : 'Tax Form Preview'}
+        size="xl"
+        printable
+      >
+        {previewFiling && (() => {
+          const previewFields = Array.isArray(previewFiling.mappedFormFields) ? previewFiling.mappedFormFields : [];
+          const formName =
+            previewFiling.taxType === 'gst'
+              ? 'IRC FORM G1 - GOODS AND SERVICES TAX RETURN'
+              : previewFiling.taxType === 'paye'
+                ? 'IRC FORM S2 - REMITTANCE BY GROUP EMPLOYER'
+                : previewFiling.taxType === 'income_tax'
+                  ? 'IRC INCOME TAX RETURN'
+                  : previewFiling.taxType === 'super'
+                    ? 'SUPERANNUATION RETURN'
+                    : 'IPA ANNUAL RETURN';
+          return (
+            <div className="space-y-4 printable-modal-content">
+              <div className="rounded-xl border border-gray-700 bg-[#1c1f24] p-4">
+                <div className="text-sm font-bold text-white">{formName}</div>
+                <div className="mt-1 text-xs text-gray-400">
+                  {org.legalName || org.name} · TIN: {org.tinNumber || 'Not provided'} · {previewFiling.startDate} to {previewFiling.endDate}
+                </div>
+              </div>
+              <div className="overflow-hidden rounded-xl border border-gray-700">
+                <table className="w-full text-xs">
+                  <thead className="bg-[#1c1f24] text-gray-400">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Mapped Form Field</th>
+                      <th className="px-3 py-2 text-left">Value</th>
+                      <th className="px-3 py-2 text-left">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-700">
+                    {previewFields.length > 0 ? previewFields.map((field: any, index: number) => (
+                      <tr key={`${field.fieldName}-${index}`}>
+                        <td className="px-3 py-2 text-gray-300">{String(field.fieldName || '')}</td>
+                        <td className="px-3 py-2 font-ledger text-white">{String(field.value || '—')}</td>
+                        <td className="px-3 py-2 text-gray-400">{String(field.confidence || 'review')}</td>
+                      </tr>
+                    )) : (
+                      <>
+                        <tr><td className="px-3 py-2 text-gray-300">Name of Taxpayer</td><td className="px-3 py-2 text-white">{org.legalName || org.name}</td><td className="px-3 py-2 text-gray-400">mapped</td></tr>
+                        <tr><td className="px-3 py-2 text-gray-300">TIN</td><td className="px-3 py-2 text-white">{org.tinNumber || '—'}</td><td className="px-3 py-2 text-gray-400">{org.tinNumber ? 'mapped' : 'review'}</td></tr>
+                        <tr><td className="px-3 py-2 text-gray-300">Calculated Liability</td><td className="px-3 py-2 text-white">{formatMoney(previewFiling.estimatedLiabilityCents, org.currency)}</td><td className="px-3 py-2 text-gray-400">calculated</td></tr>
+                      </>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-end gap-2 no-print">
+                <button type="button" onClick={() => triggerPrint({ modalOnly: true })} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-xs font-semibold text-gray-200 hover:border-[#f5a623]">
+                  <Printer className="h-3.5 w-3.5" /> Print / Save Preview
+                </button>
+                {previewFiling.status === 'approved_for_filing' && (
+                  <button
+                    type="button"
+                    disabled={submissionBusyId === Number(previewFiling.id)}
+                    onClick={() => void handleSubmitFiling(previewFiling)}
+                    className="rounded-lg bg-[#f5a623] px-3 py-2 text-xs font-bold text-gray-950 hover:bg-[#e0951f] disabled:opacity-50"
+                  >
+                    {submissionBusyId === Number(previewFiling.id) ? 'Submitting...' : 'Confirm & Submit'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 }
