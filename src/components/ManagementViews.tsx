@@ -1923,8 +1923,7 @@ export function TaxationView({
         </form>
       </div>
 
-      {preparedFilings.length > 0 && (
-        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
+      <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
           {filingMessage && (
             <div className="px-4 py-2 text-[11px] text-emerald-300 border-b border-gray-700">{filingMessage}</div>
           )}
@@ -1969,7 +1968,13 @@ export function TaxationView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
-                {preparedFilings.map((f) => (
+                {preparedFilings.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-8 text-center text-gray-400">
+                      No tax returns prepared yet. Select a tax type, enter the filing period, and click Compute &amp; Save Tax Return.
+                    </td>
+                  </tr>
+                ) : preparedFilings.map((f) => (
                   <tr key={f.id} className="hover:bg-[#1c1f24]/60 transition">
                     <td className="px-4 py-2.5 font-medium text-white">{f.periodLabel}</td>
                     <td className="px-4 py-2.5 text-gray-300">
@@ -2020,7 +2025,6 @@ export function TaxationView({
             </table>
           </div>
         </div>
-      )}
       <Modal
         isOpen={Boolean(previewFiling)}
         onClose={() => setPreviewFiling(null)}
