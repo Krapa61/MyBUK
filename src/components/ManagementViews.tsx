@@ -30,9 +30,6 @@ export function PayrollView({
   const [payFrequency, setPayFrequency] = useState<'fortnightly' | 'monthly' | 'weekly'>('fortnightly');
   const [employmentType, setEmploymentType] = useState<'full_time' | 'part_time' | 'casual' | 'trainee' | 'contractor'>('full_time');
   const [tinNumber, setTinNumber] = useState('');
-  const [superFundName, setSuperFundName] = useState('NASFUND');
-  const [superFundChoice, setSuperFundChoice] = useState('NASFUND');
-  const [superContributing, setSuperContributing] = useState(true);
   const [taxResidency, setTaxResidency] = useState<'resident' | 'non_resident'>('resident');
   const [dependantCount, setDependantCount] = useState('0');
   const [s3FormFile, setS3FormFile] = useState<File | null>(null);
@@ -52,7 +49,7 @@ export function PayrollView({
   const filteredEmployees = employees.filter((emp) => {
     if (!empSearch.trim()) return true;
     const q = empSearch.trim().toLowerCase();
-    return [emp.employeeCode, emp.fullName, emp.position, emp.department, emp.superFundName].some((v) =>
+    return [emp.employeeCode, emp.fullName, emp.position, emp.department].some((v) =>
       String(v || '').toLowerCase().includes(q)
     );
   });
@@ -63,7 +60,7 @@ export function PayrollView({
   const handleExportPayrollCsv = () => {
     downloadCsv(
       `MyBUK_Payroll_Runs_${new Date().toISOString().slice(0, 10)}.csv`,
-      ['Pay Date', 'Period Start', 'Period End', 'Status', 'Gross', 'PAYE Tax', 'Total Super', 'Net Pay'],
+      ['Pay Date', 'Period Start', 'Period End', 'Status', 'Gross', 'PAYE Tax', 'Net Pay'],
       runs.map((r) => [
         r.payDate,
         r.payPeriodStart,
@@ -71,7 +68,6 @@ export function PayrollView({
         r.status,
         ((Number(r.totalGrossCents) || 0) / 100).toFixed(2),
         ((Number(r.totalPayeCents) || 0) / 100).toFixed(2),
-        (((Number(r.totalSuperEmployerCents) || 0) + (Number(r.totalSuperEmployeeCents) || 0)) / 100).toFixed(2),
         ((Number(r.totalNetCents) || 0) / 100).toFixed(2),
       ])
     );
@@ -91,12 +87,8 @@ export function PayrollView({
         payFrequency,
         employmentType,
         tinNumber,
-        superFundName,
-        superContributing,
         taxResidency,
         dependantCount: Number(dependantCount) || 0,
-        employerSuperRateBps: 840,
-        employeeSuperRateBps: 600,
         s3DeclarationFileName: s3FormFile?.name || '',
       });
       if (s3FormFile) {
@@ -119,7 +111,6 @@ export function PayrollView({
       setAllowances('0');
       setTinNumber('');
       setEmploymentType('full_time');
-      setSuperContributing(true);
       setTaxResidency('resident');
       setDependantCount('0');
       setS3FormFile(null);
@@ -204,7 +195,7 @@ export function PayrollView({
         <div>
           <h1 className="font-display text-2xl font-bold text-white">Payroll Management</h1>
           <p className="text-sm text-gray-400 mt-0.5">
-            PNG IRC PAYE salary &amp; wages tax, Nasfund/Nambawan Super (8.4% employer / 6% employee) &amp; GL posting
+            PNG IRC PAYE salary &amp; wages tax and general ledger posting
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -245,7 +236,6 @@ export function PayrollView({
         <div className="mt-1 leading-relaxed">
           Income Tax Act 2025 effective 1 January 2026: resident salary/wages are tax-free through PGK 20,000, then 30%, 35%, 40% and 42%.
           Non-residents pay 30%, 35%, 40% and 42% from the first kina. Resident dependant rebates apply.
-          Superannuation is optional per employee: 8.4% employer and 6.0% employee where eligible/contributing. Casual, trainee and contractor status defaults to not contributing; confirm eligibility under the Superannuation Act and relevant contract/employment terms.
           Income Tax (Amendment) Act 2026 (No. 9 of 2026), certified 10 September 2026, raised infrastructure tax credits from 2% to 3% of assessable income and introduced separate project-area allocations; it does not replace the SWT resident/non-resident bands.
           Confirm exceptional cases, employee declarations and current IRC guidance before filing or remitting.
           {' '}
@@ -309,7 +299,6 @@ export function PayrollView({
                 <th className="text-left px-4 py-2.5">Full Name</th>
                 <th className="text-left px-4 py-2.5">Position / Dept</th>
                 <th className="text-left px-4 py-2.5">Frequency</th>
-                <th className="text-left px-4 py-2.5">Super Fund</th>
                 <th className="text-left px-4 py-2.5">Tax Status</th>
                 <th className="text-right px-4 py-2.5">Gross Pay / Period</th>
               </tr>
@@ -330,11 +319,6 @@ export function PayrollView({
                       {emp.position || 'Staff'} · {emp.department}
                     </td>
                     <td className="px-4 py-2.5 capitalize text-gray-300">{emp.payFrequency}</td>
-                    <td className="px-4 py-2.5 text-gray-300">
-                      {emp.superContributing === false
-                        ? 'Not contributing'
-                        : `${emp.superFundName || 'Super Fund'} (${(emp.employerSuperRateBps / 100).toFixed(1)}% / ${(emp.employeeSuperRateBps / 100).toFixed(1)}%)`}
-                    </td>
                     <td className="px-4 py-2.5 text-gray-300">
                       {emp.taxResidency === 'non_resident' ? 'Non-resident' : 'Resident'}
                     </td>
@@ -362,7 +346,6 @@ export function PayrollView({
                 <th className="text-left px-4 py-2.5">Status</th>
                 <th className="text-right px-4 py-2.5">Gross</th>
                 <th className="text-right px-4 py-2.5">PAYE Tax</th>
-                <th className="text-right px-4 py-2.5">Super (Total)</th>
                 <th className="text-right px-4 py-2.5">Net Pay</th>
                 <th className="text-right px-4 py-2.5">Payslips</th>
               </tr>
@@ -388,9 +371,6 @@ export function PayrollView({
                     </td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(r.totalGrossCents, org.currency)}</td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(r.totalPayeCents, org.currency)}</td>
-                    <td className="px-4 py-2.5 text-right font-ledger text-gray-300 tabular-nums">
-                      {formatMoney(Number(r.totalSuperEmployerCents) + Number(r.totalSuperEmployeeCents), org.currency)}
-                    </td>
                     <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">{formatMoney(r.totalNetCents, org.currency)}</td>
                     <td className="px-4 py-2.5 text-right">
                       <button
@@ -489,7 +469,6 @@ export function PayrollView({
                 onChange={(e) => {
                   const next = e.target.value as typeof employmentType;
                   setEmploymentType(next);
-                  setSuperContributing(next !== 'casual' && next !== 'trainee');
                 }}
                 className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
               >
@@ -499,44 +478,6 @@ export function PayrollView({
                 <option value="trainee">Trainee</option>
                 <option value="contractor">Contractor</option>
               </select>
-            </div>
-            <label className="flex items-end gap-2 pb-2 text-xs text-gray-300">
-              <input
-                type="checkbox"
-                checked={superContributing}
-                onChange={(e) => setSuperContributing(e.target.checked)}
-                className="rounded border-gray-600 accent-[#f5a623]"
-              />
-              Employee contributes to super
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-300 mb-1">Superannuation Fund</label>
-              <select
-                value={superFundChoice}
-                disabled={!superContributing}
-                onChange={(e) => {
-                  const nextChoice = e.target.value;
-                  setSuperFundChoice(nextChoice);
-                  setSuperFundName(nextChoice === 'Other' ? '' : nextChoice);
-                }}
-                className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <option value="NASFUND">NASFUND</option>
-                <option value="Nambawan Super">Nambawan Super</option>
-                <option value="Other">Other PNG Super Fund</option>
-              </select>
-              {superFundChoice === 'Other' && (
-                <input
-                  type="text"
-                  required
-                  value={superFundName}
-                  onChange={(e) => setSuperFundName(e.target.value)}
-                  placeholder="Enter super fund name"
-                  className="mt-2 w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
-                />
-              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">Employee TIN</label>
@@ -568,9 +509,6 @@ export function PayrollView({
               <div className="mt-1 text-[11px] text-emerald-300">Uploaded: {s3FormFile.name}</div>
             )}
           </div>
-          <div className="rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-[11px] leading-relaxed text-gray-400">
-            IRC policy: employer super 8.4% · employee super 6.0%. Dependant declarations should be supported by the employee's SWT declaration.
-          </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
             <button type="button" onClick={() => setShowAddEmp(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
             <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">Save Employee</button>
@@ -596,7 +534,7 @@ export function PayrollView({
           </div>
           <label className="flex items-center gap-2 text-xs text-gray-300">
             <input type="checkbox" checked={approveAndPost} onChange={(e) => setApproveAndPost(e.target.checked)} className="rounded border-gray-600 accent-[#f5a623]" />
-            Approve & post Wages, Employer Super, PAYE & Super Payables to General Ledger
+            Approve & post Wages and PAYE payable to the General Ledger
           </label>
           <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
             <button type="button" onClick={() => setShowRun(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
@@ -617,8 +555,6 @@ export function PayrollView({
                     <th className="text-left px-3 py-2">Employee</th>
                     <th className="text-right px-3 py-2">Gross</th>
                     <th className="text-right px-3 py-2">PAYE Tax</th>
-                    <th className="text-right px-3 py-2">Emp Super</th>
-                    <th className="text-right px-3 py-2">Er Super</th>
                     <th className="text-right px-3 py-2">Net Pay</th>
                   </tr>
                 </thead>
@@ -628,8 +564,6 @@ export function PayrollView({
                       <td className="px-3 py-2 font-medium text-white">{p.fullName}</td>
                       <td className="px-3 py-2 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(p.grossCents, org.currency)}</td>
                       <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(p.payeCents, org.currency)}</td>
-                      <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(p.superEmployeeCents, org.currency)}</td>
-                      <td className="px-3 py-2 text-right font-ledger text-gray-300 tabular-nums">{formatMoney(p.superEmployerCents, org.currency)}</td>
                       <td className="px-3 py-2 text-right font-ledger font-semibold text-[#f5a623] tabular-nums">{formatMoney(p.netCents, org.currency)}</td>
                     </tr>
                   ))}
@@ -1578,7 +1512,6 @@ export function TaxationView({
     gstInputCents: number;
     netGstEstimatedCents: number;
     payePayableCents: number;
-    superLiabilityCents?: number;
     incomeTaxEstimatedCents?: number;
     taxableProfitCents?: number;
   } | null;
@@ -1825,7 +1758,7 @@ export function TaxationView({
         </p>
       </div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
           <div className="text-xs text-gray-400">Output GST Collected (2100)</div>
           <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
@@ -1853,13 +1786,6 @@ export function TaxationView({
             {formatMoney(liveEstimates?.payePayableCents || 0, org.currency)}
           </div>
           <div className="text-[11px] text-gray-500 mt-0.5">Withheld from payroll runs</div>
-        </div>
-        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
-          <div className="text-xs text-gray-400">Superannuation Liability</div>
-          <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
-            {formatMoney(liveEstimates?.superLiabilityCents || 0, org.currency)}
-          </div>
-          <div className="text-[11px] text-gray-500 mt-0.5">Employer contributions from payroll</div>
         </div>
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
           <div className="text-xs text-gray-400">Estimated Corporate Income Tax</div>

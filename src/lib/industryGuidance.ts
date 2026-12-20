@@ -81,7 +81,7 @@ export const INDUSTRY_AI_GUIDANCE: Record<IndustryId, IndustryAiGuidance> = {
   administration_support: {
     focusAreas: ['Contract and retainer income', 'Staff and contractor costs', 'Recurring client services and expenses', 'Client receivables'],
     terminology: ['retainer', 'labour hire', 'service contract', 'placement', 'outsourced services'],
-    complianceTopics: ['Employment and labour-hire obligations', 'PAYE and superannuation for placed staff', 'Business licences'],
+    complianceTopics: ['Employment and labour-hire obligations', 'PAYE for placed staff', 'Business licences'],
     exampleQuestions: ['What do our staff and contractor costs total?', 'Which clients are overdue?'],
   },
   utilities: {
@@ -111,7 +111,7 @@ export const INDUSTRY_AI_GUIDANCE: Record<IndustryId, IndustryAiGuidance> = {
   security_facilities: {
     focusAreas: ['Service contract income by client', 'Guard, staffing and contractor costs', 'Uniforms, equipment and fleet costs', 'Roster and contract profitability'],
     terminology: ['guard', 'roster', 'site contract', 'patrol', 'facilities management', 'uniform'],
-    complianceTopics: ['Security operator licensing', 'Employment, PAYE and superannuation for staff', 'Contract and insurance requirements'],
+    complianceTopics: ['Security operator licensing', 'Employment and PAYE for staff', 'Contract and insurance requirements'],
     exampleQuestions: ['Which contracts are most profitable?', 'What do we spend on staffing per site?'],
   },
   other: {

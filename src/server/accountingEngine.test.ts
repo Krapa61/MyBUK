@@ -5,7 +5,6 @@ import {
   buildLoanSchedule,
   calculateAnnualDepreciationCents,
   calculatePngPayeForPeriodCents,
-  calculatePngSuperContributionsCents,
   validateJournalLines,
 } from './accountingEngine.ts';
 
@@ -70,16 +69,6 @@ test('calculatePngPayeForPeriodCents applies resident dependant rebates', () => 
   assert.equal(paye, 36538);
 });
 
-test('superannuation is optional and omitted for casual or trainee employees', () => {
-  assert.deepEqual(calculatePngSuperContributionsCents(100000, false), {
-    employerCents: 0,
-    employeeCents: 0,
-  });
-  assert.deepEqual(calculatePngSuperContributionsCents(100000, true), {
-    employerCents: 8400,
-    employeeCents: 6000,
-  });
-});
 
 test('calculateAnnualDepreciationCents calculates straight-line and diminishing value capped at depreciable base', () => {
   const slMonthly = calculateAnnualDepreciationCents({

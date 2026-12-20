@@ -127,7 +127,7 @@ export function SignInScreen({
                 PNG IRC, IPA &amp; Multi-Entity
               </div>
               <p className="text-xs text-gray-400 leading-relaxed">
-                Pre-configured PGK Chart of Accounts, 10% GST, PAYE payroll, Superannuation, statutory deadlines, and team RBAC.
+                Pre-configured PGK Chart of Accounts, 10% GST, PAYE payroll, statutory deadlines, and team RBAC.
               </p>
             </div>
           </div>

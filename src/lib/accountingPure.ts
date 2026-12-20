@@ -169,19 +169,6 @@ export function calculatePngPayeForPeriodCents(
   return Math.max(0, Math.round((annualTaxPgk / periodsPerYear) * 100));
 }
 
-export function calculatePngSuperContributionsCents(
-  grossPeriodCents: number,
-  contributing: boolean
-): { employerCents: number; employeeCents: number } {
-  if (!contributing) {
-    return { employerCents: 0, employeeCents: 0 };
-  }
-
-  return {
-    employerCents: Math.round((grossPeriodCents * 840) / 10000),
-    employeeCents: Math.round((grossPeriodCents * 600) / 10000),
-  };
-}
 
 export function calculateAnnualDepreciationCents(params: {
   purchaseCostCents: number;
@@ -279,7 +266,6 @@ export const DEFAULT_COA_TEMPLATE = [
   { code: '2000', name: 'Accounts Payable', accountType: 'liability', subType: 'accounts_payable', normalBalance: 'credit', taxCode: 'NONE', isSystem: true },
   { code: '2100', name: 'GST Output Tax Payable', accountType: 'liability', subType: 'tax_liability', normalBalance: 'credit', taxCode: 'NONE', isSystem: true },
   { code: '2200', name: 'PAYE Salary & Wages Tax Payable', accountType: 'liability', subType: 'payroll_liability', normalBalance: 'credit', taxCode: 'NONE', isSystem: true },
-  { code: '2210', name: 'Superannuation Payable (NASFUND)', accountType: 'liability', subType: 'payroll_liability', normalBalance: 'credit', taxCode: 'NONE', isSystem: true },
   { code: '2300', name: 'Loans & Borrowings', accountType: 'liability', subType: 'loan', normalBalance: 'credit', taxCode: 'NONE', isSystem: true },
   { code: '2400', name: 'Accrued Expenses & Clearing', accountType: 'liability', subType: 'suspense', normalBalance: 'credit', taxCode: 'NONE', isSystem: true },
   { code: '2500', name: 'Corporate Income Tax Payable', accountType: 'liability', subType: 'tax_liability', normalBalance: 'credit', taxCode: 'NONE', isSystem: true },
@@ -292,7 +278,6 @@ export const DEFAULT_COA_TEMPLATE = [
   { code: '4200', name: 'Commission, Interest & Other Income', accountType: 'revenue', subType: 'other_income', normalBalance: 'credit', taxCode: 'NONE', isSystem: false },
   { code: '5000', name: 'Cost of Goods Sold', accountType: 'cogs', subType: 'cogs', normalBalance: 'debit', taxCode: 'GST_10', isSystem: true },
   { code: '6000', name: 'Salaries & Wages', accountType: 'expense', subType: 'payroll_expense', normalBalance: 'debit', taxCode: 'NONE', isSystem: true },
-  { code: '6010', name: 'Employer Superannuation', accountType: 'expense', subType: 'payroll_expense', normalBalance: 'debit', taxCode: 'NONE', isSystem: true },
   { code: '6100', name: 'Rent & Premises Expenses', accountType: 'expense', subType: 'operating_expense', normalBalance: 'debit', taxCode: 'GST_10', isSystem: false },
   { code: '6200', name: 'Utilities, Power & Water', accountType: 'expense', subType: 'operating_expense', normalBalance: 'debit', taxCode: 'GST_10', isSystem: false },
   { code: '6300', name: 'Telephone & Internet', accountType: 'expense', subType: 'operating_expense', normalBalance: 'debit', taxCode: 'GST_10', isSystem: false },

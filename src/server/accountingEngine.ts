@@ -4,7 +4,6 @@ export {
   buildLoanSchedule,
   calculateAnnualDepreciationCents,
   calculatePngPayeForPeriodCents,
-  calculatePngSuperContributionsCents,
   centsToAmount,
   computeAgeingReportFromInvoices,
   computeFinancialStatementsFromTb,

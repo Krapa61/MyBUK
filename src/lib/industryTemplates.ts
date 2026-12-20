@@ -404,7 +404,6 @@ export const BUSINESS_INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     setupChecklist: [
       'Save engagement scopes or timesheet summaries in MyBUK AI',
       'Track client retainers and overdue receivables in Sales & Invoicing',
-      'Configure staff salaries & NASFUND in Payroll (PNG)',
     ],
   },
   {

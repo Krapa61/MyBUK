@@ -32,7 +32,6 @@ export type ComplianceCategory =
   | 'tax'
   | 'corporate'
   | 'payroll'
-  | 'superannuation'
   | 'licensing';
 
 export interface ComplianceItem {
@@ -178,16 +177,6 @@ export function buildDefaultComplianceTemplates(params: {
       frequency: 'monthly',
       dueDate: nextMonthDayIso(today, 7),
       notes: 'Confirm posted payroll runs and remit employee PAYE deductions on time.',
-    },
-    {
-      title: isPng
-        ? 'Superannuation Contribution (NASFUND / Nambawan Super)'
-        : 'Monthly Superannuation / Pension Contribution',
-      authority: isPng ? 'Authorized Superannuation Fund' : 'Pension Fund',
-      category: 'superannuation',
-      frequency: 'monthly',
-      dueDate: nextMonthDayIso(today, 14),
-      notes: 'Reconcile employer and employee superannuation from posted Payroll Runs.',
     },
     {
       title: isPng
@@ -410,7 +399,7 @@ export function computeBusinessManagerPulse(input: {
       pillar: 'people',
       severity: 'info',
       title: `${draftPayrollCount} draft payroll run${draftPayrollCount === 1 ? '' : 's'} awaiting approval`,
-      detail: 'Review payslips, PAYE, and superannuation before posting.',
+      detail: 'Review payslips and PAYE before posting.',
       targetModule: 'payroll',
     });
   }

@@ -56,7 +56,6 @@ const COMPLIANCE_CATEGORIES: Array<{ value: ComplianceCategory; label: string }>
   { value: 'tax', label: 'Taxation (IRC)' },
   { value: 'corporate', label: 'Corporate (IPA)' },
   { value: 'payroll', label: 'Payroll & PAYE' },
-  { value: 'superannuation', label: 'Superannuation' },
   { value: 'licensing', label: 'Internal Control & Licensing' },
 ];
 
@@ -825,7 +824,7 @@ export function BusinessManagerView({
                   Statutory & Regulatory Compliance Calendar
                 </div>
                 <div className="text-xs text-gray-400 mt-0.5">
-                  Track IRC GST, PAYE Salary & Wages Tax, Superannuation, and IPA filings. Verify final due dates with official authority notices.
+                  Track IRC GST, PAYE Salary &amp; Wages Tax, and IPA filings. Verify final due dates with official authority notices.
                 </div>
               </div>
             </div>
@@ -995,7 +994,7 @@ export function BusinessManagerView({
                     <div>
                       <div className="font-medium text-white">{emp.fullName}</div>
                       <div className="text-gray-400">
-                        {emp.position || emp.employmentType} · {emp.payFrequency} · {emp.superFundName}
+                        {emp.position || emp.employmentType} · {emp.payFrequency}
                       </div>
                     </div>
                     <div className="font-ledger text-gray-200 tabular-nums">

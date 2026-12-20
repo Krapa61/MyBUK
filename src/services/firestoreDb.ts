@@ -30,7 +30,6 @@ import {
   buildLoanSchedule,
   calculateAnnualDepreciationCents,
   calculatePngPayeForPeriodCents,
-  calculatePngSuperContributionsCents,
   computeAgeingReportFromInvoices,
   computeFinancialStatementsFromTb,
   computeTrialBalanceFromRecords,
@@ -3288,20 +3287,9 @@ export const firestoreDbApi = {
         ? body.payFrequency
         : 'fortnightly',
       tinNumber: String(body?.tinNumber || '').trim(),
-      superFundName: String(body?.superFundName || 'NASFUND').trim(),
-      superContributing:
-        typeof body?.superContributing === 'boolean'
-          ? body.superContributing
-          : !['casual', 'trainee', 'contractor'].includes(
-              ['full_time', 'part_time', 'casual', 'trainee', 'contractor'].includes(body?.employmentType)
-                ? body.employmentType
-                : 'full_time'
-            ),
       taxResidency: body?.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
       dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(body?.dependantCount ?? 0)))),
       s3DeclarationFileName: String(body?.s3DeclarationFileName || '').trim(),
-      employerSuperRateBps: 840,
-      employeeSuperRateBps: 600,
       status: 'active',
       createdAt: serverTimestamp(),
     };
@@ -3336,8 +3324,6 @@ export const firestoreDbApi = {
 
     let totalGrossCents = 0;
     let totalPayeCents = 0;
-    let totalSuperEmployerCents = 0;
-    let totalSuperEmployeeCents = 0;
     let totalNetCents = 0;
 
     const payslips = activeEmps.map((emp) => {
@@ -3350,19 +3336,10 @@ export const firestoreDbApi = {
           dependantCount: Math.max(0, Math.min(3, Math.trunc(Number(emp.dependantCount ?? 0)))),
         }
       );
-      const superContributing =
-        emp.superContributing === false
-          ? false
-          : emp.employmentType !== 'casual' && emp.employmentType !== 'trainee';
-      const superAmounts = calculatePngSuperContributionsCents(grossCents, superContributing);
-      const superEmployerCents = superAmounts.employerCents;
-      const superEmployeeCents = superAmounts.employeeCents;
-      const netCents = Math.max(0, grossCents - payeCents - superEmployeeCents);
+      const netCents = Math.max(0, grossCents - payeCents);
 
       totalGrossCents += grossCents;
       totalPayeCents += payeCents;
-      totalSuperEmployerCents += superEmployerCents;
-      totalSuperEmployeeCents += superEmployeeCents;
       totalNetCents += netCents;
 
       return {
@@ -3375,9 +3352,6 @@ export const firestoreDbApi = {
         taxResidency: emp.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
         dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(emp.dependantCount ?? 0)))),
         payePolicyEffectiveDate: '2024-01-01',
-        superContributing,
-        superEmployerCents,
-        superEmployeeCents,
         netCents,
       };
     });
@@ -3388,41 +3362,22 @@ export const firestoreDbApi = {
     if (approveAndPost) {
       const byCode = new Map(accounts.map((a) => [a.code, a]));
       const wagesAcc = byCode.get('6000');
-      const superExpAcc = byCode.get('6010');
       const payePayableAcc = byCode.get('2200');
-      const superPayableAcc = byCode.get('2210');
       const cashAcc = byCode.get('1010') || byCode.get('1000');
 
-      if (!wagesAcc || !superExpAcc || !payePayableAcc || !superPayableAcc || !cashAcc) {
-        throw new Error('Required payroll Chart of Accounts entries (6000, 6010, 2200, 2210, 1010) are missing.');
+      if (!wagesAcc || !payePayableAcc || !cashAcc) {
+        throw new Error('Required payroll Chart of Accounts entries (6000, 2200, 1010) are missing.');
       }
 
       const lines: JournalLineInput[] = [
         { accountId: wagesAcc.id, description: `Gross Salaries & Wages (${payDate})`, debitCents: totalGrossCents, creditCents: 0 },
       ];
-      if (totalSuperEmployerCents > 0) {
-        lines.push({
-          accountId: superExpAcc.id,
-          description: `Employer Superannuation (${payDate})`,
-          debitCents: totalSuperEmployerCents,
-          creditCents: 0,
-        });
-      }
       if (totalPayeCents > 0) {
         lines.push({
           accountId: payePayableAcc.id,
           description: `PAYE Tax Payable (${payDate})`,
           debitCents: 0,
           creditCents: totalPayeCents,
-        });
-      }
-      const totalSuperLiability = totalSuperEmployerCents + totalSuperEmployeeCents;
-      if (totalSuperLiability > 0) {
-        lines.push({
-          accountId: superPayableAcc.id,
-          description: `Superannuation Payable (${payDate})`,
-          debitCents: 0,
-          creditCents: totalSuperLiability,
         });
       }
       if (totalNetCents > 0) {
@@ -3464,8 +3419,6 @@ export const firestoreDbApi = {
       status: approveAndPost ? 'posted' : 'draft',
       totalGrossCents: Math.trunc(totalGrossCents),
       totalPayeCents: Math.trunc(totalPayeCents),
-      totalSuperEmployerCents: Math.trunc(totalSuperEmployerCents),
-      totalSuperEmployeeCents: Math.trunc(totalSuperEmployeeCents),
       totalNetCents: Math.trunc(totalNetCents),
       payslipsJson: payslips,
       payePolicy: {
@@ -3482,12 +3435,6 @@ export const firestoreDbApi = {
         certifiedDate: '2026-09-10',
         infrastructureTaxCredit: 'Spending cap increased from 2% to 3% of assessable income',
         sourceUrl: 'https://www.pwc.com/pg/en/publications/png-pulse-keeping-you-informed/png-pulse-november-2026.html',
-      },
-      superannuationPolicy: {
-        effectiveDate: '2002',
-        employerRateBps: 840,
-        employeeRateBps: 600,
-        remittanceDeadline: 'Within 14 days after the end of the calendar month',
       },
       journalId,
       approvedByUserId: approveAndPost ? Math.trunc(dbUser.id) : null,
@@ -3975,12 +3922,6 @@ export const firestoreDbApi = {
       Math.trunc(Number(byCode.get('2200')?.periodCreditCents || 0)) ||
       payrollPayeCents;
     const netGstEstimatedCents = gstOutputCents - gstInputCents;
-    const superLiabilityCents = payrollRuns.reduce(
-      (sum, run) => sum + Math.trunc(Number(
-        run.totalEmployerSuperCents ?? run.totalSuperEmployerCents ?? 0
-      )),
-      0
-    );
     const revenueCents = tb.rows
       .filter((row) => row.accountType === 'revenue')
       .reduce((sum, row) => sum + Math.max(0, row.periodCreditCents - row.periodDebitCents), 0);
@@ -3998,7 +3939,6 @@ export const firestoreDbApi = {
         gstInputCents,
         netGstEstimatedCents,
         payePayableCents,
-        superLiabilityCents,
         incomeTaxEstimatedCents,
         taxableProfitCents,
       },
@@ -4192,9 +4132,7 @@ export const firestoreDbApi = {
           email: `${String(name).toLowerCase().replace(/[^a-z]/g, '.')}@demo.pg`,
           employmentType: 'full_time', position, department: 'Operations',
           baseSalaryCents: salary, allowancesCents: allowance, payFrequency: 'fortnightly',
-          tinNumber: `DEMO-${code}`, superFundName: 'NASFUND', superContributing: true,
-          taxResidency: 'resident', dependantCount: dependants, employerSuperRateBps: 840,
-          employeeSuperRateBps: 600, status: 'active', createdAt: serverTimestamp(),
+          taxResidency: 'resident', dependantCount: dependants, status: 'active', createdAt: serverTimestamp(),
         });
         seededCount += 1;
       }
@@ -4204,15 +4142,12 @@ export const firestoreDbApi = {
       for (let index = 0; index < 3; index += 1) {
         const gross = 1700000 + index * 50000;
         const paye = 240000 + index * 12000;
-        const employerSuper = Math.round(gross * 0.084);
-        const employeeSuper = Math.round(gross * 0.06);
         const id = nextNumericId();
         batch.set(doc(db, 'organizations', orgDocId, 'payrollRuns', String(id)), {
           id, organizationId: orgId, payPeriodStart: date(-index - 1, 1),
           payPeriodEnd: date(-index, 0), payDate: date(-index, 0),
           status: 'approved', totalGrossCents: gross, totalPayeCents: paye,
-          totalSuperEmployerCents: employerSuper, totalSuperEmployeeCents: employeeSuper,
-          totalNetCents: gross - paye - employeeSuper,
+          totalNetCents: gross - paye,
           payslipsJson: [
             { employeeId: 9001, employeeCode: 'EMP-DEMO-001', fullName: 'Demo Anna Kora', grossCents: gross / 4, payeCents: paye / 4 },
             { employeeId: 9002, employeeCode: 'EMP-DEMO-002', fullName: 'Demo Peter Wane', grossCents: gross / 4, payeCents: paye / 4 },
@@ -4368,7 +4303,7 @@ export const firestoreDbApi = {
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
     const requestedTaxType = String(body?.taxType || 'gst');
-    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s6', 'income_tax', 'super', 'ipa'].includes(requestedTaxType)
+    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s6', 'income_tax', 'ipa'].includes(requestedTaxType)
       ? (requestedTaxType === 'paye_s2' || requestedTaxType === 'swt' ? 'paye' : requestedTaxType)
       : 'gst';
     let outputTaxCents = 0;
@@ -4538,21 +4473,6 @@ export const firestoreDbApi = {
         taxableProfitCents,
         incomeTaxPayableCents: estimatedLiabilityCents,
       };
-    } else if (taxType === 'super') {
-      const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns');
-      const matchingRuns = payrollRuns.filter((run) =>
-        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
-        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
-      );
-      const superLiabilityCents = matchingRuns.reduce(
-        (sum, run) => sum + Math.trunc(Number(
-          run.totalEmployerSuperCents ?? run.totalSuperEmployerCents ?? 0
-        )),
-        0
-      );
-      outputTaxCents = superLiabilityCents;
-      inputTaxCents = 0;
-      estimatedLiabilityCents = superLiabilityCents;
     } else if (taxType === 'ipa') {
       previewData = {
         incorporationDate: org.incorporationDate || '',
@@ -4579,7 +4499,7 @@ export const firestoreDbApi = {
       submissionEmail: String(body?.submissionEmail || '').trim().toLowerCase(),
       remittanceFileName: String(body?.remittanceFileName || '').trim(),
       uploadedFormFileName: String(body?.uploadedFormFileName || '').trim(),
-      preparationMode: body?.preparationMode === 'super_fund' ? 'super_fund' : 'tax_return',
+      preparationMode: 'tax_return',
       previewData,
       mappedFormFields: Array.isArray(body?.mappedFormFields)
         ? body.mappedFormFields
@@ -4928,7 +4848,7 @@ export const firestoreDbApi = {
       throw new Error('Obligation title and regulatory authority are required.');
     }
 
-    const validCategories: ComplianceCategory[] = ['tax', 'corporate', 'payroll', 'superannuation', 'licensing'];
+    const validCategories: ComplianceCategory[] = ['tax', 'corporate', 'payroll', 'licensing'];
     const validFrequencies: ComplianceFrequency[] = ['monthly', 'quarterly', 'annual', 'one_time'];
     const category = validCategories.includes(body?.category as ComplianceCategory)
       ? (body.category as ComplianceCategory)
@@ -5091,7 +5011,7 @@ export const firestoreDbApi = {
     }
 
     const patch: Record<string, any> = { updatedAt: serverTimestamp() };
-    const validCategories: ComplianceCategory[] = ['tax', 'corporate', 'payroll', 'superannuation', 'licensing'];
+    const validCategories: ComplianceCategory[] = ['tax', 'corporate', 'payroll', 'licensing'];
     const validFrequencies: ComplianceFrequency[] = ['monthly', 'quarterly', 'annual', 'one_time'];
 
     if (typeof body.title === 'string' && body.title.trim()) {
@@ -5530,10 +5450,7 @@ export const firestoreDbApi = {
             employeeCount: Array.isArray(run.payslipsJson) ? run.payslipsJson.length : undefined,
             totalGrossCents: Number(run.totalGrossCents) || 0,
             totalPayeCents: Number(run.totalPayeCents) || 0,
-            totalSuperEmployerCents: Number(run.totalSuperEmployerCents) || 0,
-            totalSuperEmployeeCents: Number(run.totalSuperEmployeeCents) || 0,
-            totalEmploymentCostCents:
-              (Number(run.totalGrossCents) || 0) + (Number(run.totalSuperEmployerCents) || 0),
+            totalEmploymentCostCents: Number(run.totalGrossCents) || 0,
             totalNetCents: Number(run.totalNetCents) || 0,
           }))
       : [];
