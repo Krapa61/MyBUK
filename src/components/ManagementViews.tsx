@@ -1531,9 +1531,14 @@ export function TaxationView({
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
   const [filingMessage, setFilingMessage] = useState('');
+  const [taxTinNumber, setTaxTinNumber] = useState(org.tinNumber || '');
   const [previewFiling, setPreviewFiling] = useState<any | null>(null);
   const [officialPdfUrl, setOfficialPdfUrl] = useState('');
   const [preparedFilings, setPreparedFilings] = useState<any[]>(filings);
+
+  useEffect(() => {
+    setTaxTinNumber(org.tinNumber || '');
+  }, [org.tinNumber]);
 
   useEffect(() => {
     setPreparedFilings((current) => {
@@ -1774,6 +1779,20 @@ export function TaxationView({
 
   const handleCreateFiling = async (e: React.FormEvent) => {
     e.preventDefault();
+    const enteredTin = taxTinNumber.trim();
+    if (!enteredTin) {
+      setFilingMessage('Enter the organization IRC TIN before preparing or submitting a tax return.');
+      return;
+    }
+    if (enteredTin !== (org.tinNumber || '').trim()) {
+      try {
+        const result = await mybukApi.updateOrgSettings(org.id, { tinNumber: enteredTin });
+        if (result?.organization && onOrgUpdated) onOrgUpdated(result.organization);
+      } catch (err: any) {
+        setFilingMessage(err?.message || 'Unable to save the IRC TIN.');
+        return;
+      }
+    }
     setBusy(true);
     setFilingMessage('');
     try {
@@ -1824,6 +1843,20 @@ export function TaxationView({
     if (filing.status !== 'approved_for_filing') {
       setFilingMessage('Approve and calculate the return before submission.');
       return;
+    }
+    const enteredTin = taxTinNumber.trim();
+    if (!enteredTin) {
+      setFilingMessage('Enter the organization IRC TIN before submitting this tax return.');
+      return;
+    }
+    if (enteredTin !== (org.tinNumber || '').trim()) {
+      try {
+        const result = await mybukApi.updateOrgSettings(org.id, { tinNumber: enteredTin });
+        if (result?.organization && onOrgUpdated) onOrgUpdated(result.organization);
+      } catch (err: any) {
+        setFilingMessage(err?.message || 'Unable to save the IRC TIN.');
+        return;
+      }
     }
     const taxType = String(filing.taxType || 'gst');
     if (taxType !== 'ipa' && !remittanceFile && !filing.remittanceFileName) {
@@ -2050,6 +2083,21 @@ export function TaxationView({
                 MyBUK prepares tax calculations from verified Trial Balance figures. Returns are never auto-submitted without explicit approval.
               </p>
             </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Organization IRC TIN *</label>
+            <input
+              type="text"
+              required
+              maxLength={100}
+              value={taxTinNumber}
+              onChange={(e) => setTaxTinNumber(e.target.value)}
+              placeholder="Enter the IRC Taxpayer Identification Number"
+              className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none"
+            />
+            {!taxTinNumber.trim() && (
+              <div className="mt-1 text-[11px] text-amber-300">TIN is required before a tax return can be prepared or submitted.</div>
+            )}
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-300 mb-1">Return Period Label</label>

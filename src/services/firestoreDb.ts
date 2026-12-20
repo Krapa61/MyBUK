@@ -4314,6 +4314,9 @@ export const firestoreDbApi = {
 
   createTaxFiling: async (orgId: number, body: any) => {
     const { dbUser, orgDocId, org } = await getOrgAccess(orgId, APPROVE_ROLES);
+    if (!String((org as any)?.tinNumber || body?.taxpayerTinNumber || '').trim()) {
+      throw new Error('Organization IRC TIN is required before preparing or submitting a tax return.');
+    }
     const startDate = normalizeDateStr(body?.startDate || `${new Date().getUTCFullYear()}-01-01`);
     const endDate = normalizeDateStr(body?.endDate);
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
@@ -4609,7 +4612,10 @@ export const firestoreDbApi = {
   },
 
   markTaxFilingSubmitted: async (orgId: number, filingId: number, body: any) => {
-    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const { dbUser, orgDocId, org } = await getOrgAccess(orgId, APPROVE_ROLES);
+    if (!String((org as any)?.tinNumber || '').trim()) {
+      throw new Error('Organization IRC TIN is required before submitting a tax return.');
+    }
     const filingPath = `organizations/${orgDocId}/taxFilings/${filingId}`;
     const filingRef = doc(db, 'organizations', orgDocId, 'taxFilings', String(filingId));
     const snap = await wrapFs(OperationType.GET, filingPath, () => getDoc(filingRef));
