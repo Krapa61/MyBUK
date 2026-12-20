@@ -1579,49 +1579,79 @@ export function TaxationView({
         const periodStart = previewFiling.startDate || '';
         const periodEnd = previewFiling.endDate || '';
         const previewData = previewFiling.previewData || {};
-        const liability = formatMoney(previewFiling.estimatedLiabilityCents || 0, org.currency).replace(org.currency + ' ', '');
+        const pgk = (cents: number) => (Number(cents) / 100).toLocaleString('en-PG', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+        const liability = pgk(previewFiling.estimatedLiabilityCents || 0);
         const draw = (page: typeof first, text: string, x: number, y: number, size = 8) => {
           page.drawText(String(text || ''), { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
         };
 
         if (String(previewFiling.taxType) === 'gst') {
-          draw(first, name, 118, 702, 9);
-          draw(first, tin, 470, 766, 9);
-          draw(first, periodStart.slice(5, 7), 110, 628, 9);
-          draw(first, periodEnd.slice(0, 4), 210, 628, 9);
-          draw(first, formatMoney(previewData.totalSalesCents || previewData.taxableSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 539, 8);
-          draw(first, formatMoney(previewData.exemptSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 510, 8);
-          draw(first, formatMoney(previewData.zeroRatedSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 481, 8);
-          draw(first, formatMoney(previewData.taxableSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 423, 8);
-          draw(first, formatMoney(previewFiling.outputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 394, 8);
-          draw(first, formatMoney(previewFiling.inputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 336, 8);
-          draw(first, formatMoney(previewFiling.outputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 278, 8);
-          draw(first, formatMoney(previewFiling.inputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 249, 8);
-          draw(first, liability, 420, 220, 9);
-          if (pages[1]) draw(pages[1], name, 118, 785, 9);
-          if (pages[2]) draw(pages[2], name, 118, 785, 9);
-        } else if (String(previewFiling.taxType) === 'paye') {
-          draw(first, name, 118, 746, 9);
-          draw(first, tin, 470, 790, 9);
-          draw(first, periodEnd.slice(0, 7), 420, 746, 9);
-          draw(first, String(previewData.employeeCount || 0), 420, 632, 8);
-          draw(first, formatMoney(previewData.totalGrossCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 604, 8);
-          draw(first, String(previewData.employeesWithPayeCount || 0), 420, 576, 8);
-          draw(first, formatMoney(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 548, 8);
-          draw(first, formatMoney(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 520, 9);
+          draw(first, name, 180, 657, 9);
+          draw(first, tin, 508, 750, 9);
+          draw(first, periodStart.slice(5, 7), 205, 447, 9);
+          draw(first, periodEnd.slice(0, 4), 420, 447, 9);
+          draw(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 8);
+          draw(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 8);
+          draw(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 8);
+          draw(first, pgk(previewData.taxableSalesCents || 0), 445, 323, 8);
+          draw(first, pgk(previewFiling.outputTaxCents || 0), 445, 303, 8);
+          draw(first, pgk(previewData.deferredImportLiabilitiesCents || 0), 445, 283, 8);
+          draw(first, pgk(previewData.gstPaidOnInputsCents || previewFiling.inputTaxCents || 0), 445, 249, 8);
+          draw(first, pgk(previewData.gstPaidExemptSalesCents || 0), 445, 229, 8);
+          draw(first, pgk(previewData.gstPaidPrivatePurposesCents || 0), 445, 209, 8);
+          draw(first, pgk(previewFiling.inputTaxCents || 0), 445, 169, 8);
+          draw(first, pgk(previewFiling.outputTaxCents || 0), 445, 138, 8);
+          draw(first, pgk(previewFiling.inputTaxCents || 0), 445, 118, 8);
+          draw(first, liability, 445, 94, 9);
+          draw(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 8);
           if (pages[1]) {
-            draw(pages[1], name, 118, 785, 9);
-            draw(pages[1], liability, 420, 650, 9);
+            draw(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 8);
+            draw(pages[1], liability, 445, 394, 9);
+          }
+          if (pages[2]) draw(pages[2], name, 180, 657, 9);
+        } else if (String(previewFiling.taxType) === 'paye') {
+          draw(first, name, 175, 638, 9);
+          draw(first, tin, 508, 708, 9);
+          draw(first, previewData.establishment || 'Head Office', 175, 450, 8);
+          draw(first, periodEnd.slice(5, 7), 245, 427, 9);
+          draw(first, periodEnd.slice(0, 4), 455, 427, 9);
+          draw(first, String(previewData.employeeCount || 0), 365, 393, 9);
+          draw(first, pgk(previewData.totalGrossCents || 0), 390, 375, 9);
+          draw(first, String(previewData.employeesWithPayeCount || 0), 365, 353, 9);
+          draw(first, pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 9);
+          draw(first, pgk(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 390, 282, 9);
+          if (pages[1]) {
+            draw(pages[1], name, 175, 638, 9);
+            draw(pages[1], tin, 508, 708, 9);
+            draw(pages[1], periodEnd.slice(5, 7), 245, 427, 9);
+            draw(pages[1], periodEnd.slice(0, 4), 455, 427, 9);
+            draw(pages[1], String(previewData.employeeCount || 0), 365, 393, 9);
+            draw(pages[1], pgk(previewData.totalGrossCents || 0), 390, 375, 9);
+            draw(pages[1], String(previewData.employeesWithPayeCount || 0), 365, 353, 9);
+            draw(pages[1], pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 9);
+            draw(pages[1], pgk(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 390, 282, 9);
           }
         } else if (String(previewFiling.taxType) === 'paye_s6') {
-          draw(first, name, 118, 746, 9);
-          draw(first, tin, 470, 790, 9);
-          draw(first, `${periodStart} to ${periodEnd}`, 118, 718, 8);
+          draw(first, name, 180, 610, 9);
+          draw(first, tin, 500, 760, 9);
+          draw(first, '1 January', 245, 430, 8);
+          draw(first, `31 December ${periodEnd.slice(0, 4)}`, 400, 430, 8);
+          draw(first, periodEnd.slice(0, 4), 500, 430, 8);
           const monthly = Array.isArray(previewData.monthly) ? previewData.monthly : [];
-          monthly.forEach((row: any, index: number) => {
-            draw(first, formatMoney(row.amountCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 540 - index * 18, 8);
-          });
-          draw(first, formatMoney(previewData.totalDeductionsCents || previewFiling.estimatedLiabilityCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 252, 9);
+          const amountByMonth = new Map<number, number>(
+            monthly.map((row: any) => [Number(row.month), Number(row.amountCents || 0)])
+          );
+          for (let month = 1; month <= 6; month += 1) {
+            draw(first, pgk(amountByMonth.get(month) || 0), 125, 352 - (month - 1) * 18, 8);
+          }
+          for (let month = 7; month <= 12; month += 1) {
+            draw(first, pgk(amountByMonth.get(month) || 0), 445, 352 - (month - 7) * 18, 8);
+          }
+          draw(first, pgk(previewData.totalDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 445, 214, 9);
+          draw(first, new Date().toISOString().slice(0, 10), 400, 90, 8);
         }
 
         const bytes = await pdf.save();
