@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer, Download, Search, FileText } from 'lucide-react';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { mybukApi, type Organization } from '../services/mybukApi';
 import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
 import { sendWorkspaceEmail, syncDriveFolderInteraction } from '../lib/workspaceClient';
@@ -1531,6 +1532,7 @@ export function TaxationView({
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
   const [filingMessage, setFilingMessage] = useState('');
   const [previewFiling, setPreviewFiling] = useState<any | null>(null);
+  const [officialPdfUrl, setOfficialPdfUrl] = useState('');
   const [preparedFilings, setPreparedFilings] = useState<any[]>(filings);
 
   useEffect(() => {
@@ -1543,6 +1545,100 @@ export function TaxationView({
       );
     });
   }, [filings]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdUrl = '';
+
+    const fillOfficialForm = async () => {
+      if (!previewFiling) {
+        setOfficialPdfUrl('');
+        return;
+      }
+
+      const templateByType: Record<string, string> = {
+        gst: '/official-forms/IRC-G1-Goods-and-Services-Tax-Return.pdf',
+        paye: '/official-forms/IRC-S2-Salary-Wages-Tax-Remittance.pdf',
+        paye_s6: '/official-forms/IRC-S6-Annual-Reconciliation.pdf',
+      };
+      const templateUrl = templateByType[String(previewFiling.taxType || '')];
+      if (!templateUrl) {
+        setOfficialPdfUrl('');
+        return;
+      }
+
+      try {
+        const response = await fetch(templateUrl);
+        if (!response.ok) throw new Error(`Official form not found (${response.status})`);
+        const pdf = await PDFDocument.load(await response.arrayBuffer());
+        const font = await pdf.embedFont(StandardFonts.Helvetica);
+        const pages = pdf.getPages();
+        const first = pages[0];
+        const name = org.legalName || org.name;
+        const tin = org.tinNumber || '';
+        const periodStart = previewFiling.startDate || '';
+        const periodEnd = previewFiling.endDate || '';
+        const previewData = previewFiling.previewData || {};
+        const liability = formatMoney(previewFiling.estimatedLiabilityCents || 0, org.currency).replace(org.currency + ' ', '');
+        const draw = (page: typeof first, text: string, x: number, y: number, size = 8) => {
+          page.drawText(String(text || ''), { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
+        };
+
+        if (String(previewFiling.taxType) === 'gst') {
+          draw(first, name, 118, 702, 9);
+          draw(first, tin, 470, 766, 9);
+          draw(first, periodStart.slice(5, 7), 110, 628, 9);
+          draw(first, periodEnd.slice(0, 4), 210, 628, 9);
+          draw(first, formatMoney(previewData.totalSalesCents || previewData.taxableSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 539, 8);
+          draw(first, formatMoney(previewData.exemptSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 510, 8);
+          draw(first, formatMoney(previewData.zeroRatedSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 481, 8);
+          draw(first, formatMoney(previewData.taxableSalesCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 423, 8);
+          draw(first, formatMoney(previewFiling.outputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 394, 8);
+          draw(first, formatMoney(previewFiling.inputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 336, 8);
+          draw(first, formatMoney(previewFiling.outputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 278, 8);
+          draw(first, formatMoney(previewFiling.inputTaxCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 249, 8);
+          draw(first, liability, 420, 220, 9);
+          if (pages[1]) draw(pages[1], name, 118, 785, 9);
+          if (pages[2]) draw(pages[2], name, 118, 785, 9);
+        } else if (String(previewFiling.taxType) === 'paye') {
+          draw(first, name, 118, 746, 9);
+          draw(first, tin, 470, 790, 9);
+          draw(first, periodEnd.slice(0, 7), 420, 746, 9);
+          draw(first, String(previewData.employeeCount || 0), 420, 632, 8);
+          draw(first, formatMoney(previewData.totalGrossCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 604, 8);
+          draw(first, String(previewData.employeesWithPayeCount || 0), 420, 576, 8);
+          draw(first, formatMoney(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 548, 8);
+          draw(first, formatMoney(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 520, 9);
+          if (pages[1]) {
+            draw(pages[1], name, 118, 785, 9);
+            draw(pages[1], liability, 420, 650, 9);
+          }
+        } else if (String(previewFiling.taxType) === 'paye_s6') {
+          draw(first, name, 118, 746, 9);
+          draw(first, tin, 470, 790, 9);
+          draw(first, `${periodStart} to ${periodEnd}`, 118, 718, 8);
+          const monthly = Array.isArray(previewData.monthly) ? previewData.monthly : [];
+          monthly.forEach((row: any, index: number) => {
+            draw(first, formatMoney(row.amountCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 540 - index * 18, 8);
+          });
+          draw(first, formatMoney(previewData.totalDeductionsCents || previewFiling.estimatedLiabilityCents || 0, org.currency).replace(org.currency + ' ', ''), 420, 252, 9);
+        }
+
+        const bytes = await pdf.save();
+        const pdfBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        createdUrl = URL.createObjectURL(new Blob([pdfBuffer], { type: 'application/pdf' }));
+        if (!cancelled) setOfficialPdfUrl(createdUrl);
+      } catch {
+        if (!cancelled) setOfficialPdfUrl('');
+      }
+    };
+
+    void fillOfficialForm();
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [previewFiling, org.legalName, org.name, org.tinNumber, org.currency]);
 
   const getSubmissionRecipient = (taxType: string) => {
     if (taxType === 'ipa') return 'ipaonline@ipa.gov.pg';
@@ -2048,7 +2144,18 @@ export function TaxationView({
           )?.value || '';
           return (
             <div className="space-y-4 printable-modal-content">
-              {previewFiling.taxType === 'gst' ? (
+              {officialPdfUrl ? (
+                <div className="official-irc-preview">
+                  <iframe
+                    title={`${String(previewFiling.taxType).toUpperCase()} official IRC form`}
+                    src={`${officialPdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                    className="official-irc-pdf"
+                  />
+                  <div className="official-irc-filename no-print">
+                    Official IRC form with MyBUK-computed values
+                  </div>
+                </div>
+              ) : previewFiling.taxType === 'gst' ? (
                 <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
                   <div className="grid grid-cols-[1fr_220px] border-b-2 border-gray-700">
                     <div className="p-4">
@@ -2234,6 +2341,15 @@ export function TaxationView({
                 </div>
               )}
               <div className="flex justify-end gap-2 no-print">
+                {officialPdfUrl && (
+                  <button
+                    type="button"
+                    onClick={() => window.open(officialPdfUrl, '_blank', 'noopener,noreferrer')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#f5a623] bg-[#1c1f24] px-3 py-2 text-xs font-semibold text-gray-100 hover:bg-gray-800"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Open Official PDF
+                  </button>
+                )}
                 <button type="button" onClick={() => triggerPrint({ modalOnly: true })} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-xs font-semibold text-gray-200 hover:border-[#f5a623]">
                   <Printer className="h-3.5 w-3.5" /> Print / Save Preview
                 </button>

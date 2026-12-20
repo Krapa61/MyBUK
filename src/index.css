@@ -108,6 +108,28 @@
   }
 }
 
+.official-irc-preview {
+  background: #52565d;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.official-irc-pdf {
+  width: 100%;
+  height: 760px;
+  border: 0;
+  background: #52565d;
+  display: block;
+}
+
+.official-irc-filename {
+  padding: 8px 12px;
+  color: #e5e7eb;
+  font-size: 11px;
+  text-align: center;
+  background: #25282d;
+}
+
 @media print {
   @page {
     size: A4;
@@ -116,6 +138,18 @@
 
   .no-print {
     display: none !important;
+  }
+
+  .official-irc-preview {
+    width: 100%;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .official-irc-pdf {
+    width: 100% !important;
+    height: 265mm !important;
+    border: 0 !important;
   }
 
   body.printing-modal #root {
