@@ -3424,6 +3424,19 @@ export const firestoreDbApi = {
       totalPayeCents: Math.trunc(totalPayeCents),
       totalNetCents: Math.trunc(totalNetCents),
       payslipsJson: payslips,
+      s1StatementsJson: payslips.map((payslip) => ({
+        employeeId: payslip.employeeId,
+        employeeCode: payslip.employeeCode,
+        fullName: payslip.fullName,
+        tinNumber: String(emps.find((emp) => String(emp.id) === String(payslip.employeeId))?.tinNumber || '').trim(),
+        grossCents: payslip.grossCents,
+        payeCents: payslip.payeCents,
+        taxResidency: payslip.taxResidency,
+        dependantCount: payslip.dependantCount,
+        periodStart: payPeriodStart,
+        periodEnd: payPeriodEnd,
+        payDate,
+      })),
       payePolicy: {
         effectiveDate: '2026-01-01',
         source: 'Income Tax Act 2025 / PNG IRC Salary and Wages Tax',
@@ -4400,7 +4413,19 @@ export const firestoreDbApi = {
       const employeeIds = new Set<string>();
       const payeEmployeeIds = new Set<string>();
       let totalSalaryWithPayeCents = 0;
+      const s1Statements: Array<Record<string, any>> = [];
       for (const run of matchingRuns) {
+        if (Array.isArray(run.s1StatementsJson)) {
+          for (const statement of run.s1StatementsJson) {
+            s1Statements.push({
+              ...statement,
+              grossCents: Math.trunc(Number(statement.grossCents || 0)),
+              payeCents: Math.trunc(Number(statement.payeCents || 0)),
+              periodStart: String(statement.periodStart || run.payPeriodStart || startDate),
+              periodEnd: String(statement.periodEnd || run.payPeriodEnd || run.payDate || endDate),
+            });
+          }
+        }
         if (!Array.isArray(run.payslipsJson)) continue;
         for (const payslip of run.payslipsJson) {
           const employeeId = String(payslip.employeeId || payslip.id || '').trim();
@@ -4411,8 +4436,45 @@ export const firestoreDbApi = {
             if (employeeId) payeEmployeeIds.add(employeeId);
             totalSalaryWithPayeCents += grossCents;
           }
+          if (!Array.isArray(run.s1StatementsJson)) {
+            s1Statements.push({
+              employeeId,
+              employeeCode: String(payslip.employeeCode || '').trim(),
+              fullName: String(payslip.fullName || '').trim(),
+              tinNumber: '',
+              grossCents,
+              payeCents,
+              taxResidency: String(payslip.taxResidency || 'resident'),
+              dependantCount: Math.trunc(Number(payslip.dependantCount || 0)),
+              periodStart: String(run.payPeriodStart || startDate),
+              periodEnd: String(run.payPeriodEnd || run.payDate || endDate),
+            });
+          }
         }
       }
+      const employeesForTin = await fetchOrgSubcollection<any>(orgDocId, 'employees').catch(() => [] as any[]);
+      const employeeById = new Map<string, any>(
+        employeesForTin.map((employee) => [String(employee.id), employee])
+      );
+      const aggregatedS1ByEmployee = new Map<string, Record<string, any>>();
+      for (const statement of s1Statements) {
+        const key = String(statement.employeeId || statement.employeeCode || statement.fullName || 'employee');
+        const employee = employeeById.get(String(statement.employeeId));
+        const existing = aggregatedS1ByEmployee.get(key);
+        if (existing) {
+          existing.grossCents = Math.trunc(Number(existing.grossCents || 0)) + Math.trunc(Number(statement.grossCents || 0));
+          existing.payeCents = Math.trunc(Number(existing.payeCents || 0)) + Math.trunc(Number(statement.payeCents || 0));
+          existing.periodEnd = String(statement.periodEnd || existing.periodEnd);
+        } else {
+          aggregatedS1ByEmployee.set(key, {
+            ...statement,
+            employeeCode: String(statement.employeeCode || employee?.employeeCode || '').trim(),
+            fullName: String(statement.fullName || employee?.fullName || 'Employee').trim(),
+            tinNumber: String(statement.tinNumber || employee?.tinNumber || '').trim(),
+          });
+        }
+      }
+      const monthlyS1Statements = [...aggregatedS1ByEmployee.values()];
       let employeesWithPayeCount = payeEmployeeIds.size;
       if (totalSalaryWithPayeCents === 0 && employeesWithPayeCount === 0) {
         totalSalaryWithPayeCents = totalPayeCents > 0
@@ -4438,6 +4500,7 @@ export const firestoreDbApi = {
         employeesWithPayeCount,
         totalSalaryWithPayeCents,
         payeDeductionsCents: totalPayeCents || outputTaxCents,
+        s1Statements: monthlyS1Statements,
       };
     } else if (taxType === 'paye_s6') {
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]);

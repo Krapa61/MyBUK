@@ -1856,6 +1856,54 @@ export function TaxationView({
         });
       }
 
+      if (taxType === 'paye') {
+        const s1Statements = Array.isArray(filing.previewData?.s1Statements)
+          ? filing.previewData.s1Statements
+          : [];
+        if (s1Statements.length > 0) {
+          try {
+            const templateResponse = await fetch('/official-forms/IRC-S1-Salary-Wages-Statement.pdf');
+            if (templateResponse.ok) {
+              const templateBytes = await templateResponse.arrayBuffer();
+              for (const statement of s1Statements) {
+                const s1Pdf = await PDFDocument.load(templateBytes);
+                const font = await s1Pdf.embedFont(StandardFonts.Helvetica);
+                const first = s1Pdf.getPages()[0];
+                if (first) {
+                  const draw = (text: string, x: number, y: number, size = 8) => {
+                    first.drawText(String(text || ''), {
+                      x,
+                      y,
+                      size,
+                      font,
+                      color: rgb(0.05, 0.05, 0.05),
+                    });
+                  };
+                  draw(String(statement.fullName || 'Employee'), 180, 650, 9);
+                  draw(String(statement.tinNumber || '—'), 470, 650, 9);
+                  draw(String(statement.periodStart || filing.startDate), 180, 625, 8);
+                  draw(String(statement.periodEnd || filing.endDate), 470, 625, 8);
+                  draw((Number(statement.grossCents || 0) / 100).toFixed(2), 470, 575, 9);
+                  draw((Number(statement.payeCents || 0) / 100).toFixed(2), 470, 550, 9);
+                }
+                const s1Bytes = await s1Pdf.save();
+                let binary = '';
+                for (let i = 0; i < s1Bytes.length; i += 1) {
+                  binary += String.fromCharCode(s1Bytes[i]);
+                }
+                attachments.push({
+                  fileName: `IRC-S1-${String(statement.employeeCode || statement.fullName || 'Employee').replace(/[^a-z0-9_-]+/gi, '-')}-${filing.endDate}.pdf`,
+                  mimeType: 'application/pdf',
+                  base64: btoa(binary),
+                });
+              }
+            }
+          } catch {
+            setFilingMessage('S2 prepared, but the monthly S1 attachments could not be generated.');
+          }
+        }
+      }
+
       const csv = [
         ['Field', 'Value'],
         ['Organisation', org.name],
@@ -2324,6 +2372,35 @@ export function TaxationView({
                           <td className="w-44 border-l border-gray-400 px-2 py-2 text-right font-ledger">{value}</td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                  <div className="border-y border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">
+                    MONTHLY EMPLOYEE IRC S1 STATEMENTS
+                  </div>
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-gray-500 bg-gray-50">
+                        <th className="px-2 py-1.5 text-left">Employee</th>
+                        <th className="px-2 py-1.5 text-left">TIN</th>
+                        <th className="px-2 py-1.5 text-right">Gross / Allowances</th>
+                        <th className="px-2 py-1.5 text-right">SWT / PAYE</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(Array.isArray(previewData.s1Statements) ? previewData.s1Statements : []).map((statement: any, index: number) => (
+                        <tr key={`${statement.employeeId || statement.fullName || 'employee'}-${index}`} className="border-b border-gray-400">
+                          <td className="px-2 py-2">
+                            <div className="font-semibold">{statement.fullName || 'Employee'}</div>
+                            <div className="text-[10px] text-gray-600">{statement.employeeCode || ''}</div>
+                          </td>
+                          <td className="px-2 py-2 font-ledger">{statement.tinNumber || '—'}</td>
+                          <td className="px-2 py-2 text-right font-ledger">{money(Number(statement.grossCents || 0))}</td>
+                          <td className="px-2 py-2 text-right font-ledger">{money(Number(statement.payeCents || 0))}</td>
+                        </tr>
+                      ))}
+                      {(!Array.isArray(previewData.s1Statements) || previewData.s1Statements.length === 0) && (
+                        <tr><td colSpan={4} className="px-2 py-3 text-center text-gray-500">No monthly S1 statements available from payroll.</td></tr>
+                      )}
                     </tbody>
                   </table>
                   <div className="px-3 py-3 text-xs">
