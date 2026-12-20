@@ -26,6 +26,7 @@ import {
   Briefcase,
   ChevronDown,
   ChevronRight,
+  Bell,
 } from 'lucide-react';
 import {
   ensureWorkspaceAccessToken,
@@ -44,6 +45,8 @@ import {
   autoMapClientDriveWorkspace,
   clearDriveFolderCache,
   listInboxEmails,
+  sendWorkspaceEmail,
+  syncMyBukGoogleTasks,
   syncDriveIndustryStructure,
   type InboxEmailMessage,
 } from './lib/workspaceClient';
@@ -180,9 +183,13 @@ export default function App() {
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const inboxMenuRef = useRef<HTMLDivElement | null>(null);
+  const notificationMenuRef = useRef<HTMLDivElement | null>(null);
   const desktopSidebarRef = useRef<HTMLElement | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [inboxPopoverOpen, setInboxPopoverOpen] = useState(false);
+  const [notificationPopoverOpen, setNotificationPopoverOpen] = useState(false);
+  const [syncingGoogleTasks, setSyncingGoogleTasks] = useState(false);
+  const [notificationSyncMessage, setNotificationSyncMessage] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopMenuCollapsed, setDesktopMenuCollapsed] = useState(false);
   const [collapsedNavGroups, setCollapsedNavGroups] = useState<Record<string, boolean>>(() => {
@@ -389,11 +396,18 @@ export default function App() {
       ) {
         setInboxPopoverOpen(false);
       }
+      if (
+        notificationPopoverOpen &&
+        !notificationMenuRef.current?.contains(event.target)
+      ) {
+        setNotificationPopoverOpen(false);
+      }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setAccountMenuOpen(false);
         setInboxPopoverOpen(false);
+        setNotificationPopoverOpen(false);
         setMobileMenuOpen(false);
         setDesktopMenuCollapsed(true);
       }
@@ -405,7 +419,7 @@ export default function App() {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [accountMenuOpen, inboxPopoverOpen, mobileMenuOpen, desktopMenuCollapsed]);
+  }, [accountMenuOpen, inboxPopoverOpen, notificationPopoverOpen, mobileMenuOpen, desktopMenuCollapsed]);
 
   useEffect(() => {
     const canvas = mainScrollRef.current;
@@ -994,6 +1008,100 @@ export default function App() {
     statements,
   });
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const notificationItems = [
+    ...complianceItems
+      .filter((item) => item.status !== 'completed')
+      .map((item) => ({
+        id: `compliance-${item.id}`,
+        title: item.title,
+        detail: `${item.authority || 'Compliance'} · due ${String(item.dueDate).slice(0, 10)}`,
+        dueDate: String(item.dueDate).slice(0, 10),
+        module: 'manager',
+        tone: String(item.dueDate).slice(0, 10) < todayIso ? 'urgent' : 'warning',
+      })),
+    ...businessTasks
+      .filter((task) => task.status !== 'done')
+      .filter((task) => Boolean(task.dueDate))
+      .map((task) => ({
+        id: `task-${task.id}`,
+        title: task.title,
+        detail: `${task.category} · due ${String(task.dueDate).slice(0, 10)}`,
+        dueDate: String(task.dueDate).slice(0, 10),
+        module: task.linkedModule || 'manager',
+        tone: String(task.dueDate).slice(0, 10) < todayIso ? 'urgent' : 'warning',
+      })),
+    ...taxFilings
+      .filter((filing) => filing.status !== 'submitted')
+      .map((filing) => ({
+        id: `tax-${filing.id}`,
+        title: `${String(filing.taxType || 'tax').toUpperCase()} filing — ${filing.periodLabel}`,
+        detail: `${filing.status === 'approved_for_filing' ? 'Ready to submit' : 'Estimated — approval required'} · period ends ${String(filing.endDate).slice(0, 10)}`,
+        dueDate: String(filing.endDate).slice(0, 10),
+        module: 'taxation',
+        tone: filing.status === 'approved_for_filing' ? 'warning' : 'info',
+      })),
+  ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+  const handleSyncGoogleTasks = async () => {
+    if (getWorkspaceProvider() !== 'google') {
+      setNotificationSyncMessage('Sign in with Google to synchronize MyBUK reminders.');
+      return;
+    }
+    setSyncingGoogleTasks(true);
+    setNotificationSyncMessage('');
+    try {
+      let token = getWorkspaceAccessToken();
+      if (!token) token = await ensureWorkspaceAccessToken(true);
+      if (!token) throw new Error('Google Workspace permission is required.');
+      const result = await syncMyBukGoogleTasks({
+        accessToken: token,
+        reminders: notificationItems.map((item) => ({
+          id: item.id,
+          title: item.title,
+          notes: item.detail,
+          dueDate: item.dueDate,
+        })),
+      });
+      const dueReminders = complianceItems.filter((item) => {
+        if (item.status === 'completed' || item.reminderSentAt) return false;
+        const due = String(item.dueDate).slice(0, 10);
+        const leadDays = Math.min(90, Math.max(7, Number(item.reminderDays || 30)));
+        const dueTime = new Date(`${due}T00:00:00.000Z`).valueOf();
+        const todayTime = new Date(`${todayIso}T00:00:00.000Z`).valueOf();
+        const days = Math.ceil((dueTime - todayTime) / 86400000);
+        return days >= 0 && days <= leadDays;
+      });
+      for (const item of dueReminders) {
+        const recipient = String(item.reminderEmail || activeOrg.driveConnectedEmail || dbUser?.email || '').trim();
+        if (!recipient) continue;
+        await sendWorkspaceEmail({
+          accessToken: token,
+          toEmail: recipient,
+          subject: `MyBUK reminder: ${item.title} due ${String(item.dueDate).slice(0, 10)}`,
+          bodyText:
+            `Dear ${activeOrg.name} owner,\n\n` +
+            `This is a reminder that "${item.title}" is due on ${String(item.dueDate).slice(0, 10)}.\n` +
+            `${item.authority ? `Authority / issuer: ${item.authority}\n` : ''}` +
+            `${item.referenceNumber ? `Reference: ${item.referenceNumber}\n` : ''}` +
+            `${item.notes ? `Notes: ${item.notes}\n` : ''}` +
+            `\nPlease prepare and complete this requirement before the due date.\n\nMyBUK`,
+          provider: getWorkspaceProvider(),
+        });
+        await mybukApi.markComplianceReminderSent(activeOrg.id, item.id);
+      }
+      setNotificationSyncMessage(
+        result.syncedCount
+          ? `Synced ${result.syncedCount} reminder${result.syncedCount === 1 ? '' : 's'} to Google Tasks.`
+          : 'Google Tasks are already synchronized.'
+      );
+    } catch (error) {
+      setNotificationSyncMessage(error instanceof Error ? error.message : 'Could not synchronize Google Tasks.');
+    } finally {
+      setSyncingGoogleTasks(false);
+    }
+  };
+
   return (
     <div key={signedInUid} className={`${activeNav === 'ai' ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-[#22252a] text-gray-100 flex flex-col app-shell-print-hide`}>
       {/* Top 3-Zone Bar */}
@@ -1126,6 +1234,84 @@ export default function App() {
           >
             <RefreshCw className={`w-4 h-4 ${loadingOrgData ? 'animate-spin text-[#f5a623]' : ''}`} />
           </button>
+
+          <div ref={notificationMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                setInboxPopoverOpen(false);
+                const next = !notificationPopoverOpen;
+                setNotificationPopoverOpen(next);
+                if (next && getWorkspaceProvider() === 'google') {
+                  void handleSyncGoogleTasks();
+                }
+              }}
+              title="Notifications"
+              aria-label="Open notifications"
+              aria-expanded={notificationPopoverOpen}
+              className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-gray-300 transition hover:border-[#f5a623] hover:text-white"
+            >
+              <Bell className="h-4 w-4" />
+              {notificationItems.length > 0 && (
+                <span className="absolute -right-1 -top-1 flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-[#f5a623] px-1 text-[9px] font-bold text-gray-950">
+                  {notificationItems.length > 99 ? '99+' : notificationItems.length}
+                </span>
+              )}
+            </button>
+            {notificationPopoverOpen && (
+              <div className="absolute right-0 top-11 z-50 w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-gray-700 bg-[#25282d] shadow-2xl">
+                <div className="flex items-center justify-between border-b border-gray-700 px-4 py-3">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Notifications</div>
+                    <div className="mt-0.5 text-[11px] text-gray-400">Reminders and filing deadlines</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncGoogleTasks()}
+                    disabled={syncingGoogleTasks}
+                    className="rounded-lg border border-gray-700 bg-[#1c1f24] px-2.5 py-1.5 text-[11px] font-semibold text-gray-200 hover:border-[#f5a623] disabled:opacity-50"
+                  >
+                    {syncingGoogleTasks ? 'Syncing...' : 'Sync Google Tasks'}
+                  </button>
+                </div>
+                {notificationSyncMessage && (
+                  <div className="border-b border-gray-700 px-4 py-2 text-[11px] text-[#f5a623]">
+                    {notificationSyncMessage}
+                  </div>
+                )}
+                <div className="max-h-[420px] overflow-y-auto">
+                  {notificationItems.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-xs text-gray-400">
+                      No pending reminders.
+                    </div>
+                  ) : notificationItems.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      onClick={() => {
+                        setNotificationPopoverOpen(false);
+                        navigateTo(item.module === 'manager' ? 'manager' : item.module as NavSection);
+                      }}
+                      className="flex w-full items-start gap-3 border-b border-gray-800 px-4 py-3 text-left transition hover:bg-[#1c1f24]"
+                    >
+                      <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                        item.tone === 'urgent'
+                          ? 'bg-red-400'
+                          : item.tone === 'warning'
+                            ? 'bg-[#f5a623]'
+                            : 'bg-sky-400'
+                      }`} />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-white">{item.title}</span>
+                        <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">{item.detail}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div ref={accountMenuRef} className="relative">
             <button

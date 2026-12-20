@@ -34,6 +34,80 @@ export interface TrackedDriveFolder {
   createdAt: string;
 }
 
+export async function syncMyBukGoogleTasks(params: {
+  accessToken: string;
+  reminders: Array<{ id: string; title: string; notes: string; dueDate: string }>;
+}): Promise<{ syncedCount: number }> {
+  if (getWorkspaceProvider() !== 'google') {
+    throw new Error('Google Tasks synchronization requires Google Workspace sign-in.');
+  }
+
+  const headers = {
+    Authorization: `Bearer ${params.accessToken}`,
+    'Content-Type': 'application/json',
+  };
+  const listResponse = await fetch(
+    'https://tasks.googleapis.com/tasks/v1/users/@me/lists',
+    { headers }
+  );
+  if (!listResponse.ok) {
+    throw new Error('Could not access Google Tasks. Reconnect Google Workspace and grant Tasks permission.');
+  }
+  const lists = await listResponse.json() as { items?: Array<{ id: string; title: string }> };
+  let mybukList = (lists.items || []).find((item) => item.title === 'MyBUK Reminders');
+  if (!mybukList) {
+    const createListResponse = await fetch(
+      'https://tasks.googleapis.com/tasks/v1/users/@me/lists',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ title: 'MyBUK Reminders' }),
+      }
+    );
+    if (!createListResponse.ok) {
+      throw new Error('Could not create the MyBUK Reminders task list.');
+    }
+    mybukList = await createListResponse.json() as { id: string; title: string };
+  }
+
+  const taskResponse = await fetch(
+    `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(mybukList.id)}/tasks?showCompleted=true&showHidden=true`,
+    { headers }
+  );
+  if (!taskResponse.ok) throw new Error('Could not read MyBUK Google Tasks.');
+  const existing = await taskResponse.json() as {
+    items?: Array<{ title?: string; notes?: string; due?: string; status?: string }>;
+  };
+  const existingKeys = new Set(
+    (existing.items || []).map((task) =>
+      `${String(task.title || '')}|${String(task.notes || '')}|${String(task.due || '').slice(0, 10)}`
+    )
+  );
+
+  let syncedCount = 0;
+  for (const reminder of params.reminders) {
+    const due = `${reminder.dueDate.slice(0, 10)}T00:00:00.000Z`;
+    const notes = `${reminder.notes}\nMyBUK reminder ID: ${reminder.id}`;
+    const key = `${reminder.title}|${notes}|${due.slice(0, 10)}`;
+    if (existingKeys.has(key)) continue;
+    const createResponse = await fetch(
+      `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(mybukList.id)}/tasks`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          title: reminder.title,
+          notes,
+          due,
+          status: 'needsAction',
+        }),
+      }
+    );
+    if (createResponse.ok) syncedCount += 1;
+  }
+  return { syncedCount };
+}
+
 export interface DriveAiFileContext {
   id: string;
   name: string;
