@@ -1534,6 +1534,8 @@ export function TaxationView({
   const [taxTinNumber, setTaxTinNumber] = useState(org.tinNumber || '');
   const [previewFiling, setPreviewFiling] = useState<any | null>(null);
   const [officialPdfUrl, setOfficialPdfUrl] = useState('');
+  const [previewUnsaved, setPreviewUnsaved] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
   const [preparedFilings, setPreparedFilings] = useState<any[]>(filings);
 
   useEffect(() => {
@@ -1797,18 +1799,13 @@ export function TaxationView({
         remittanceFileName: remittanceFile?.name || '',
         uploadedFormFileName: '',
         mappedFormFields: buildMappedFormFields(filingType),
+        persist: false,
       });
       if (result?.filing) {
         setPreviewFiling(result.filing);
-        setPreparedFilings((current) => [
-          result.filing,
-          ...current.filter((filing) => Number(filing.id) !== Number(result.filing.id)),
-        ].sort((a, b) => String(b.endDate || '').localeCompare(String(a.endDate || ''))));
-        onFilingCreated?.(result.filing);
+        setPreviewUnsaved(true);
         setFilingMessage(
-          result.filing.status === 'approved_for_filing'
-            ? 'Tax return calculated and approved. Review the official preview before submission.'
-            : 'Tax return calculated and saved as estimated. Review the official preview.'
+          'Tax return computed. Review the preview, then choose Save Tax Return.'
         );
       }
       void syncDriveFolderInteraction({
@@ -1827,6 +1824,44 @@ export function TaxationView({
       );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSavePreview = async () => {
+    if (!previewFiling) return;
+    setSaveBusy(true);
+    setFilingMessage('');
+    try {
+      const result = await mybukApi.createTaxFiling(org.id, {
+        taxType: previewFiling.taxType,
+        periodLabel: previewFiling.periodLabel,
+        startDate: previewFiling.startDate,
+        endDate: previewFiling.endDate,
+        approveReturn,
+        submissionEmail: previewFiling.submissionEmail || submissionEmail.trim(),
+        remittanceFileName: remittanceFile?.name || previewFiling.remittanceFileName || '',
+        uploadedFormFileName: '',
+        mappedFormFields: previewFiling.mappedFormFields || [],
+        persist: true,
+      });
+      if (result?.filing) {
+        setPreparedFilings((current) => [
+          result.filing,
+          ...current.filter((filing) => Number(filing.id) !== Number(result.filing.id)),
+        ].sort((a, b) => String(b.endDate || '').localeCompare(String(a.endDate || ''))));
+        setPreviewFiling(result.filing);
+        setPreviewUnsaved(false);
+        onFilingCreated?.(result.filing);
+        setFilingMessage(
+          result.filing.status === 'approved_for_filing'
+            ? 'Tax return saved and approved for filing.'
+            : 'Tax return saved as estimated.'
+        );
+      }
+    } catch (err: any) {
+      setFilingMessage(err?.message || 'Unable to save the computed tax return.');
+    } finally {
+      setSaveBusy(false);
     }
   };
 
@@ -2147,7 +2182,7 @@ export function TaxationView({
             Mark as Approved for Filing (otherwise saved as Estimated)
           </label>
           <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl transition">
-            {busy ? 'Computing...' : 'Compute & Save Tax Return'}
+            {busy ? 'Computing...' : 'Compute'}
           </button>
         </form>
       </div>
@@ -2237,7 +2272,10 @@ export function TaxationView({
                         <button
                           type="button"
                           disabled={submissionBusyId === Number(f.id)}
-                          onClick={() => setPreviewFiling(f)}
+                          onClick={() => {
+                            setPreviewUnsaved(false);
+                            setPreviewFiling(f);
+                          }}
                           className="px-2.5 py-1.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-lg disabled:opacity-50 whitespace-nowrap"
                         >
                           Preview & Submit
@@ -2245,7 +2283,10 @@ export function TaxationView({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setPreviewFiling(f)}
+                          onClick={() => {
+                            setPreviewUnsaved(false);
+                            setPreviewFiling(f);
+                          }}
                           className="px-2.5 py-1.5 text-xs font-semibold text-gray-300 bg-[#1c1f24] border border-gray-700 rounded-lg hover:border-[#f5a623] whitespace-nowrap"
                         >
                           Preview
@@ -2260,7 +2301,10 @@ export function TaxationView({
         </div>
       <Modal
         isOpen={Boolean(previewFiling)}
-        onClose={() => setPreviewFiling(null)}
+        onClose={() => {
+          setPreviewUnsaved(false);
+          setPreviewFiling(null);
+        }}
         title={previewFiling ? `${String(previewFiling.taxType || 'Tax').toUpperCase()} Form Preview - ${previewFiling.periodLabel}` : 'Tax Form Preview'}
         size="xl"
         printable
@@ -2500,6 +2544,16 @@ export function TaxationView({
                 </div>
               )}
               <div className="flex justify-end gap-2 no-print">
+                {previewUnsaved && (
+                  <button
+                    type="button"
+                    disabled={saveBusy}
+                    onClick={() => void handleSavePreview()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {saveBusy ? 'Saving...' : 'Save Tax Return'}
+                  </button>
+                )}
                 {officialPdfUrl && (
                   <button
                     type="button"
@@ -2512,7 +2566,7 @@ export function TaxationView({
                 <button type="button" onClick={() => triggerPrint({ modalOnly: true })} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-xs font-semibold text-gray-200 hover:border-[#f5a623]">
                   <Printer className="h-3.5 w-3.5" /> Print / Save Preview
                 </button>
-                {previewFiling.status === 'approved_for_filing' && (
+                {!previewUnsaved && previewFiling.status === 'approved_for_filing' && (
                   <button
                     type="button"
                     disabled={submissionBusyId === Number(previewFiling.id)}

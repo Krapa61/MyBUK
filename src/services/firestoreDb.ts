@@ -4587,6 +4587,18 @@ export const firestoreDbApi = {
       createdAt: serverTimestamp(),
     };
 
+    if (body?.persist === false) {
+      return {
+        filing: {
+          ...filingData,
+          id: 0,
+          status,
+          createdAt: new Date().toISOString(),
+          unsavedPreview: true,
+        },
+      };
+    }
+
     const batch = writeBatch(db);
     batch.set(doc(db, 'organizations', orgDocId, 'taxFilings', String(filingId)), filingData);
     addAuditLogToBatch(batch, orgDocId, {
