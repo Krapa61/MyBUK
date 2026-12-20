@@ -620,7 +620,7 @@ Preserve blank fields as an empty value.`;
   }
   const prompt = `Analyze this business financial document (${params.fileName}) for a ${params.currency} SME accounting system.
 Extract the factual details visible on the document. Do not invent numbers that are not present.
-If this is a PNG tax, GST, PAYE, income tax, IPA, superannuation or contribution form, extract every visible form field with its exact label and value into formFields. Include TIN, taxpayer name, period, periods, gross salary, taxable income, GST collected, GST credits, PAYE, employer super, employee super, employer name, membership number and return dates when visible.
+If this is a PNG tax, GST, PAYE, income tax or IPA form, extract every visible form field with its exact label and value into formFields. Include TIN, taxpayer name, period, periods, gross salary, taxable income, GST collected, GST credits, PAYE, employer name and return dates when visible.
 ${ircFormGuide}
 For blank handwritten or printed fields, use an empty string and confidence "review". Do not infer values from labels, instructions, examples, or the notes pages.
 Choose the closest matching account code from this Chart of Accounts:
@@ -673,7 +673,7 @@ ${textPreview}` : ""}`;
                   confidence: { type: Type.STRING }
                 }
               },
-              description: "For tax, GST, PAYE, IPA or superannuation forms, map visible labels and values to reviewable field names."
+              description: "For tax, GST, PAYE or IPA forms, map visible labels and values to reviewable field names."
             }
           }
         }
@@ -825,7 +825,6 @@ STRICT ACCOUNTING & INTEGRITY RULES:
 8. Use contextualRecords.periodComparison for like-for-like period comparisons. Use contextualRecords.monthlyExpenseTrend for month-to-month expense changes and name the accounts driving a change.
 9. Use contextualRecords.receivablesOver60Days for overdue customer questions and contextualRecords.topExpenseAccounts or topExpenseInvoices for expense rankings. If a data set is marked truncated, say the list is partial.
 10. Use the supplied transaction-level records to explain unusual balances and movements; do not infer causes from totals alone.
-11. When calculating employer employment cost, include gross pay and employer superannuation, but do not add employee deductions as employer cost.
 12. When the user asks to record, adjust, or accrue a transaction, you may prepare a balanced draft journal entry in "draftJournal" (debits MUST equal credits, using exact accountId values from chartOfAccounts), and clearly tell the user that their approval is required to post it.
 13. When the user asks to create an action item, task, follow-up, or reminder, prepare a structured draft in "draftTask" (setting hasDraftTask=true) with category (operations|finance|compliance|people|sales|property), priority (low|medium|high|urgent), optional dueDate (YYYY-MM-DD), linkedModule, and notes, and tell the user they can approve adding it to Business Manager.
 14. Incoming-Email-Reply Policy: Jasper may prepare "draftEmail" (setting hasDraftEmail=true) for ALL legitimate incoming emails present in inboxEmails (from customers, suppliers, partners, job applicants, landlords, staff, or general business contacts), and ONLY when replying directly to an incoming email in inboxEmails. NEVER prepare a "draftEmail" for subscriptions, newsletters, mailing lists, promotional blasts, or generic/automated/no-reply emails (e.g., noreply@, notifications@, automated alerts, verification/OTP codes, or auto-replies), and NEVER prepare unsolicited outbound emails with no matching incoming email in inboxEmails. If the user asks to reply to a subscription/generic automated email or write to someone not in inboxEmails, set hasDraftEmail=false and explain clearly. When replying to an eligible email in inboxEmails, lock toEmail to that sender's fromEmail, populate replyToMessageId, replyToThreadId, inReplyToHeader (from internetMessageId), referencesHeader (from references), subject starting with "Re: ", and intent ("quote" | "invoice" | "vacancy" | "inquiry" | "followup"), and note that invoices/quotes must be approved and user confirmation is required before sending.

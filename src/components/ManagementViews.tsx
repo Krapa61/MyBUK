@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer, Download, Search, FileText } from 'lucide-react';
 import { mybukApi, type Organization } from '../services/mybukApi';
 import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
@@ -1529,6 +1529,11 @@ export function TaxationView({
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
   const [filingMessage, setFilingMessage] = useState('');
   const [previewFiling, setPreviewFiling] = useState<any | null>(null);
+  const [preparedFilings, setPreparedFilings] = useState<any[]>(filings);
+
+  useEffect(() => {
+    setPreparedFilings(filings);
+  }, [filings]);
 
   const getSubmissionRecipient = (taxType: string) => {
     if (taxType === 'ipa') return 'ipaonline@ipa.gov.pg';
@@ -1636,6 +1641,10 @@ export function TaxationView({
       });
       if (result?.filing) {
         setPreviewFiling(result.filing);
+        setPreparedFilings((current) => [
+          result.filing,
+          ...current.filter((filing) => Number(filing.id) !== Number(result.filing.id)),
+        ].sort((a, b) => String(b.endDate || '').localeCompare(String(a.endDate || ''))));
         setFilingMessage(
           result.filing.status === 'approved_for_filing'
             ? 'Tax return calculated and approved. Review the official preview before submission.'
@@ -1904,7 +1913,7 @@ export function TaxationView({
         </form>
       </div>
 
-      {filings.length > 0 && (
+      {preparedFilings.length > 0 && (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
           {filingMessage && (
             <div className="px-4 py-2 text-[11px] text-emerald-300 border-b border-gray-700">{filingMessage}</div>
@@ -1919,7 +1928,7 @@ export function TaxationView({
                 downloadCsv(
                   `MyBUK_Tax_Returns_${new Date().toISOString().slice(0, 10)}.csv`,
                   ['Period Label', 'Start Date', 'End Date', 'Output Tax', 'Input Tax', 'Net Liability', 'Status'],
-                  filings.map((f) => [
+                  preparedFilings.map((f) => [
                     f.periodLabel,
                     f.startDate,
                     f.endDate,
@@ -1950,7 +1959,7 @@ export function TaxationView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
-                {filings.map((f) => (
+                {preparedFilings.map((f) => (
                   <tr key={f.id} className="hover:bg-[#1c1f24]/60 transition">
                     <td className="px-4 py-2.5 font-medium text-white">{f.periodLabel}</td>
                     <td className="px-4 py-2.5 text-gray-300">
