@@ -4701,7 +4701,7 @@ export const firestoreDbApi = {
   },
 
   deleteTaxFiling: async (orgId: number, filingId: number) => {
-    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, WRITE_ROLES);
     const filingPath = `organizations/${orgDocId}/taxFilings/${filingId}`;
     const filingRef = doc(db, 'organizations', orgDocId, 'taxFilings', String(filingId));
     const snap = await wrapFs(OperationType.GET, filingPath, () => getDoc(filingRef));
