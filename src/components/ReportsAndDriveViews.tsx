@@ -2214,6 +2214,13 @@ export function ProfileView({
   const [businessName, setBusinessName] = useState(org.name || '');
   const [legalName, setLegalName] = useState(org.legalName || org.name || '');
   const [tinNumber, setTinNumber] = useState((org.tinNumber || '').trim());
+  const [contactPhone, setContactPhone] = useState((org.contactPhone || '').trim());
+  const [contactEmail, setContactEmail] = useState((org.contactEmail || org.driveConnectedEmail || '').trim());
+  const [streetAddress, setStreetAddress] = useState((org.streetAddress || '').trim());
+  const [poBox, setPoBox] = useState((org.poBox || '').trim());
+  const [province, setProvince] = useState((org.province || '').trim());
+  const [city, setCity] = useState((org.city || '').trim());
+  const [postalCode, setPostalCode] = useState((org.postalCode || '').trim());
   const [entityType, setEntityType] = useState<'business' | 'company'>(
     org.entityType === 'company' ? 'company' : 'business'
   );
@@ -2234,6 +2241,13 @@ export function ProfileView({
     setBusinessName(org.name || '');
     setLegalName(org.legalName || org.name || '');
     setTinNumber((org.tinNumber || '').trim());
+    setContactPhone((org.contactPhone || '').trim());
+    setContactEmail((org.contactEmail || org.driveConnectedEmail || '').trim());
+    setStreetAddress((org.streetAddress || '').trim());
+    setPoBox((org.poBox || '').trim());
+    setProvince((org.province || '').trim());
+    setCity((org.city || '').trim());
+    setPostalCode((org.postalCode || '').trim());
     setEntityType(org.entityType === 'company' ? 'company' : 'business');
     setAccountingBasis(org.accountingBasis);
     setGstRegistered(Boolean(org.gstRegistered));
@@ -2277,6 +2291,13 @@ export function ProfileView({
     setBusinessName(org.name || '');
     setLegalName(org.legalName || org.name || '');
     setTinNumber((org.tinNumber || '').trim());
+    setContactPhone((org.contactPhone || '').trim());
+    setContactEmail((org.contactEmail || org.driveConnectedEmail || '').trim());
+    setStreetAddress((org.streetAddress || '').trim());
+    setPoBox((org.poBox || '').trim());
+    setProvince((org.province || '').trim());
+    setCity((org.city || '').trim());
+    setPostalCode((org.postalCode || '').trim());
     setEntityType(org.entityType === 'company' ? 'company' : 'business');
     setAccountingBasis(org.accountingBasis);
     setGstRegistered(Boolean(org.gstRegistered));
@@ -2319,6 +2340,13 @@ export function ProfileView({
       (cleanBusinessName !== (org.name || '').trim() ||
         cleanLegalName !== (org.legalName || org.name || '').trim() ||
         cleanTin !== (org.tinNumber || '').trim() ||
+        contactPhone !== (org.contactPhone || '').trim() ||
+        contactEmail !== (org.contactEmail || org.driveConnectedEmail || '').trim() ||
+        streetAddress !== (org.streetAddress || '').trim() ||
+        poBox !== (org.poBox || '').trim() ||
+        province !== (org.province || '').trim() ||
+        city !== (org.city || '').trim() ||
+        postalCode !== (org.postalCode || '').trim() ||
         entityType !== (org.entityType === 'company' ? 'company' : 'business') ||
         accountingBasis !== org.accountingBasis ||
         gstRegistered !== Boolean(org.gstRegistered));
@@ -2341,6 +2369,13 @@ export function ProfileView({
           name: cleanBusinessName,
           legalName: cleanLegalName,
           tinNumber: cleanTin,
+          contactPhone: contactPhone.trim(),
+          contactEmail: contactEmail.trim(),
+          streetAddress: streetAddress.trim(),
+          poBox: poBox.trim(),
+          province: province.trim(),
+          city: city.trim(),
+          postalCode: postalCode.trim(),
           entityType,
           accountingBasis,
           gstRegistered,
@@ -2533,6 +2568,34 @@ export function ProfileView({
                     placeholder="e.g. 500123456"
                     className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none disabled:opacity-50"
                   />
+                </div>
+                <div>
+                  <label htmlFor="profile-contact-email" className="block text-xs font-medium text-gray-300 mb-1">Tax / Contact Email</label>
+                  <input id="profile-contact-email" type="email" disabled={!canEditOrg} maxLength={320} value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50" />
+                </div>
+                <div>
+                  <label htmlFor="profile-contact-phone" className="block text-xs font-medium text-gray-300 mb-1">Contact / Phone Number</label>
+                  <input id="profile-contact-phone" type="text" disabled={!canEditOrg} maxLength={60} value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50" />
+                </div>
+                <div>
+                  <label htmlFor="profile-street-address" className="block text-xs font-medium text-gray-300 mb-1">Street / Section / Lot</label>
+                  <input id="profile-street-address" type="text" disabled={!canEditOrg} maxLength={500} value={streetAddress} onChange={(e) => setStreetAddress(e.target.value)} className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50" />
+                </div>
+                <div>
+                  <label htmlFor="profile-po-box" className="block text-xs font-medium text-gray-300 mb-1">P.O. Box</label>
+                  <input id="profile-po-box" type="text" disabled={!canEditOrg} maxLength={100} value={poBox} onChange={(e) => setPoBox(e.target.value)} className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50" />
+                </div>
+                <div>
+                  <label htmlFor="profile-city" className="block text-xs font-medium text-gray-300 mb-1">City / Post Office</label>
+                  <input id="profile-city" type="text" disabled={!canEditOrg} maxLength={100} value={city} onChange={(e) => setCity(e.target.value)} className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50" />
+                </div>
+                <div>
+                  <label htmlFor="profile-province" className="block text-xs font-medium text-gray-300 mb-1">Province</label>
+                  <input id="profile-province" type="text" disabled={!canEditOrg} maxLength={100} value={province} onChange={(e) => setProvince(e.target.value)} className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50" />
+                </div>
+                <div>
+                  <label htmlFor="profile-postal-code" className="block text-xs font-medium text-gray-300 mb-1">Postal Code</label>
+                  <input id="profile-postal-code" type="text" disabled={!canEditOrg} maxLength={20} value={postalCode} onChange={(e) => setPostalCode(e.target.value)} className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50" />
                 </div>
                 <div>
                   <label htmlFor="profile-entity-type" className="block text-xs font-medium text-gray-300 mb-1">

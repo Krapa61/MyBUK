@@ -1604,9 +1604,14 @@ export function TaxationView({
           entityType: org.entityType === 'company' ? 'company' : 'business',
           orgName: org.legalName || org.name,
           tinNumber: (org.tinNumber || taxTinNumber || '').trim(),
-          emailAddress: org.driveConnectedEmail || '',
-          phoneNumber: (org as any).phone || '',
-          province: (org as any).province || '',
+          emailAddress: org.contactEmail || org.driveConnectedEmail || '',
+          phoneNumber: org.contactPhone || '',
+          mailingAddress: org.mailingAddress || org.streetAddress || '',
+          streetAddress: org.streetAddress || '',
+          poBox: org.poBox || '',
+          province: org.province || '',
+          city: org.city || '',
+          postalCode: org.postalCode || '',
           country: org.country || 'Papua New Guinea',
           filing: previewFiling,
           eSignatureDataUrl: org.eSignatureDataUrl || '',
@@ -1899,9 +1904,14 @@ export function TaxationView({
               entityType: org.entityType === 'company' ? 'company' : 'business',
               orgName: org.legalName || org.name,
               tinNumber: resolvedTin,
-              emailAddress: org.driveConnectedEmail || '',
-              phoneNumber: (org as any).phone || '',
-              province: (org as any).province || '',
+              emailAddress: org.contactEmail || org.driveConnectedEmail || '',
+              phoneNumber: org.contactPhone || '',
+              mailingAddress: org.mailingAddress || org.streetAddress || '',
+              streetAddress: org.streetAddress || '',
+              poBox: org.poBox || '',
+              province: org.province || '',
+              city: org.city || '',
+              postalCode: org.postalCode || '',
               country: org.country || 'Papua New Guinea',
               filing,
               eSignatureDataUrl: org.eSignatureDataUrl || '',
@@ -2452,7 +2462,7 @@ export function TaxationView({
                     <div className="grid grid-cols-2 gap-2 p-2">
                       <div className="min-w-0">
                         <b>E-MAIL:</b>
-                        <div className="mt-0.5 max-w-full truncate whitespace-nowrap text-[9px] leading-tight">{org.driveConnectedEmail || '—'}</div>
+                        <div className="mt-0.5 max-w-full truncate whitespace-nowrap text-[9px] leading-tight">{org.contactEmail || org.driveConnectedEmail || '—'}</div>
                       </div>
                       <div className="min-w-0 border-l border-gray-300 pl-2">
                         <b>CONTACT:</b>

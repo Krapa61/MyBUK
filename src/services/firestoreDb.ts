@@ -1153,6 +1153,21 @@ export const firestoreDbApi = {
       patch.tinNumber = body.tinNumber.trim();
       auditPatch.tinNumber = patch.tinNumber;
     }
+    for (const field of [
+      'contactPhone',
+      'contactEmail',
+      'mailingAddress',
+      'streetAddress',
+      'poBox',
+      'province',
+      'city',
+      'postalCode',
+    ] as const) {
+      if (typeof (body as any)?.[field] === 'string') {
+        (patch as any)[field] = String((body as any)[field]).trim();
+        (auditPatch as any)[field] = (patch as any)[field];
+      }
+    }
     if (body?.entityType === 'business' || body?.entityType === 'company') {
       patch.entityType = body.entityType;
       auditPatch.entityType = patch.entityType;

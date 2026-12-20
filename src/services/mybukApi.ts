@@ -51,6 +51,14 @@ export interface Organization {
   legalName: string;
   tinNumber: string;
   entityType?: 'business' | 'company';
+  contactPhone?: string;
+  contactEmail?: string;
+  mailingAddress?: string;
+  streetAddress?: string;
+  poBox?: string;
+  province?: string;
+  city?: string;
+  postalCode?: string;
   gstRegistered: boolean;
   country: string;
   currency: string;
