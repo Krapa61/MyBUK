@@ -1718,6 +1718,12 @@ export default function App() {
               liveEstimates={taxLive}
               onRefresh={refreshAll}
               onOrgUpdated={handleOrgUpdated}
+              onFilingCreated={(filing) => {
+                setTaxFilings((current) => [
+                  filing,
+                  ...current.filter((item) => Number(item.id) !== Number(filing.id)),
+                ].sort((a, b) => String(b.endDate || '').localeCompare(String(a.endDate || ''))));
+              }}
             />
           )}
 

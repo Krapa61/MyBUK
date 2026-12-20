@@ -1503,6 +1503,7 @@ export function TaxationView({
   liveEstimates,
   onRefresh,
   onOrgUpdated,
+  onFilingCreated,
 }: {
   org: Organization;
   configs: any[];
@@ -1517,6 +1518,7 @@ export function TaxationView({
   } | null;
   onRefresh: () => void;
   onOrgUpdated?: (org: Organization) => void;
+  onFilingCreated?: (filing: any) => void;
 }) {
   const [startDate, setStartDate] = useState(`${new Date().getUTCFullYear()}-01-01`);
   const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10));
@@ -1532,7 +1534,14 @@ export function TaxationView({
   const [preparedFilings, setPreparedFilings] = useState<any[]>(filings);
 
   useEffect(() => {
-    setPreparedFilings(filings);
+    setPreparedFilings((current) => {
+      const merged = new Map<string, any>();
+      for (const filing of current) merged.set(String(filing.id), filing);
+      for (const filing of filings) merged.set(String(filing.id), filing);
+      return [...merged.values()].sort((a, b) =>
+        String(b.endDate || '').localeCompare(String(a.endDate || ''))
+      );
+    });
   }, [filings]);
 
   const getSubmissionRecipient = (taxType: string) => {
@@ -1645,6 +1654,7 @@ export function TaxationView({
           result.filing,
           ...current.filter((filing) => Number(filing.id) !== Number(result.filing.id)),
         ].sort((a, b) => String(b.endDate || '').localeCompare(String(a.endDate || ''))));
+        onFilingCreated?.(result.filing);
         setFilingMessage(
           result.filing.status === 'approved_for_filing'
             ? 'Tax return calculated and approved. Review the official preview before submission.'
