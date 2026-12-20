@@ -450,6 +450,12 @@ function formatWorkspaceAuthError(error: unknown, provider: WorkspaceProvider): 
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code || '')
       : '';
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return new Error(
+      `This website domain (${host}) is not authorized in Firebase Authentication. Open Firebase Console → Authentication → Settings → Authorized domains and add "${host}". For local preview, use http://localhost:4173 instead of 127.0.0.1.`
+    );
+  }
   if (code === 'auth/operation-not-allowed') {
     return new Error(
       provider === 'microsoft'

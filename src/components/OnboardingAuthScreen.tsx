@@ -37,6 +37,9 @@ export function SignInScreen({
 
   const formatEmailAuthError = (err: any) => {
     const code = String(err?.code || '');
+    if (code.includes('unauthorized-domain')) {
+      return `This website domain (${window.location.hostname}) is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
     if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) {
       return 'Email or password is incorrect.';
     }
