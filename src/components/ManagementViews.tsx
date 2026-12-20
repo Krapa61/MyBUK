@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer, Download, Search } from 'lucide-react';
+import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer, Download, Search, FileText } from 'lucide-react';
 import { mybukApi, type Organization } from '../services/mybukApi';
 import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
 import { sendWorkspaceEmail, syncDriveFolderInteraction } from '../lib/workspaceClient';
@@ -35,6 +35,9 @@ export function PayrollView({
   const [superContributing, setSuperContributing] = useState(true);
   const [taxResidency, setTaxResidency] = useState<'resident' | 'non_resident'>('resident');
   const [dependantCount, setDependantCount] = useState('0');
+  const [s3FormFile, setS3FormFile] = useState<File | null>(null);
+  const [showS3, setShowS3] = useState(false);
+  const [s3EmployeeId, setS3EmployeeId] = useState('');
 
   const [showRun, setShowRun] = useState(false);
   const [payPeriodStart, setPayPeriodStart] = useState(new Date(Date.now() - 13 * 86400000).toISOString().slice(0, 10));
@@ -79,7 +82,7 @@ export function PayrollView({
     setBusy(true);
     setError('');
     try {
-      await mybukApi.createEmployee(org.id, {
+      const result = await mybukApi.createEmployee(org.id, {
         fullName,
         position,
         department,
@@ -94,7 +97,21 @@ export function PayrollView({
         dependantCount: Number(dependantCount) || 0,
         employerSuperRateBps: 840,
         employeeSuperRateBps: 600,
+        s3DeclarationFileName: s3FormFile?.name || '',
       });
+      if (s3FormFile) {
+        await mybukApi.registerDocument(org.id, {
+          title: `S3 - ${fullName}`,
+          fileName: s3FormFile.name,
+          docCategory: 'IRC Salary or Wages Declaration',
+          fiscalYear: new Date().getUTCFullYear().toString(),
+          mimeType: s3FormFile.type || 'application/pdf',
+          sizeBytes: s3FormFile.size,
+          fileBase64: await fileToBase64(s3FormFile),
+          extractedDataJson: { employeeId: result.employee.id, employeeName: fullName, formCode: 'S3' },
+          extractionStatus: 'extracted',
+        });
+      }
       setShowAddEmp(false);
       setFullName('');
       setPosition('');
@@ -105,6 +122,7 @@ export function PayrollView({
       setSuperContributing(true);
       setTaxResidency('resident');
       setDependantCount('0');
+      setS3FormFile(null);
       onRefresh();
     } catch (err: any) {
       setError(err?.message || 'Failed to save employee.');
@@ -140,6 +158,46 @@ export function PayrollView({
     }
   };
 
+  const handleUploadS3Declaration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!s3EmployeeId) {
+      setError('Select an employee before uploading the S3 form.');
+      return;
+    }
+    if (!s3FormFile) {
+      setError('Select the completed IRC S3 form.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const employee = employees.find((item) => String(item.id) === s3EmployeeId);
+      await mybukApi.registerDocument(org.id, {
+        title: `S3 - ${employee?.fullName || 'Employee'}`,
+        fileName: s3FormFile.name,
+        docCategory: 'IRC Salary or Wages Declaration',
+        fiscalYear: new Date().getUTCFullYear().toString(),
+        mimeType: s3FormFile.type || 'application/pdf',
+        sizeBytes: s3FormFile.size,
+        fileBase64: await fileToBase64(s3FormFile),
+        extractedDataJson: {
+          employeeId: Number(s3EmployeeId),
+          employeeName: employee?.fullName || '',
+          formCode: 'S3',
+        },
+        extractionStatus: 'extracted',
+      });
+      setShowS3(false);
+      setS3FormFile(null);
+      setS3EmployeeId('');
+      onRefresh();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to upload the S3 declaration.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -157,6 +215,13 @@ export function PayrollView({
             className="px-3 py-2 text-xs font-medium bg-[#2b2f36] text-gray-200 border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowS3(true)}
+            className="px-3.5 py-2 text-xs font-medium bg-[#1c1f24] text-gray-200 border border-gray-700 rounded-xl hover:border-[#f5a623] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <FileText className="w-3.5 h-3.5" /> IRC S3 Form
           </button>
           <button
             type="button"
@@ -344,6 +409,44 @@ export function PayrollView({
         </div>
       </div>
 
+      <Modal isOpen={showS3} onClose={() => setShowS3(false)} title="IRC S3 Employee Tax Declaration">
+        <form onSubmit={handleUploadS3Declaration} className="space-y-3.5">
+          {error && <div className="rounded-lg border border-red-800/80 bg-red-950/60 px-3 py-2 text-xs text-red-300">{error}</div>}
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Employee *</label>
+            <select
+              required
+              value={s3EmployeeId}
+              onChange={(e) => setS3EmployeeId(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl"
+            >
+              <option value="">Select employee</option>
+              {employees.map((employee) => (
+                <option key={employee.id} value={String(employee.id)}>
+                  {employee.fullName} - {employee.employeeCode}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Completed S3 Form *</label>
+            <input
+              type="file"
+              required
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={(e) => setS3FormFile(e.target.files?.[0] || null)}
+              className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
+            <button type="button" onClick={() => setShowS3(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
+            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">
+              {busy ? 'Uploading...' : 'Upload S3 Form'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
       <Modal isOpen={showAddEmp} onClose={() => setShowAddEmp(false)} title="Add Employee">
         <form onSubmit={handleAddEmployee} className="space-y-3.5">
           <div>
@@ -452,6 +555,18 @@ export function PayrollView({
               <label className="block text-xs font-medium text-gray-300 mb-1">Declared Dependants</label>
               <input type="number" min="0" max="20" value={dependantCount} onChange={(e) => setDependantCount(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
             </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Completed IRC Form S3</label>
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={(e) => setS3FormFile(e.target.files?.[0] || null)}
+              className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
+            />
+            {s3FormFile && (
+              <div className="mt-1 text-[11px] text-emerald-300">Uploaded: {s3FormFile.name}</div>
+            )}
           </div>
           <div className="rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-[11px] leading-relaxed text-gray-400">
             IRC policy: employer super 8.4% · employee super 6.0%. Dependant declarations should be supported by the employee's SWT declaration.
@@ -1475,7 +1590,7 @@ export function TaxationView({
   const [periodLabel, setPeriodLabel] = useState(`GST Return ${new Date().toISOString().slice(0, 7)}`);
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s3' | 'paye_s6' | 'income_tax' | 'ipa'>('gst');
+  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s6' | 'income_tax' | 'ipa'>('gst');
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1496,13 +1611,11 @@ export function TaxationView({
         ? `GST Return ${new Date().toISOString().slice(0, 7)}`
         : taxType === 'paye'
           ? `PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
-          : taxType === 'paye_s3'
-            ? `S3 Salary or Wages Declaration ${new Date().getUTCFullYear()}`
-            : taxType === 'paye_s6'
-              ? `S6 Annual Salary and Wages Reconciliation ${new Date().getUTCFullYear()}`
-              : taxType === 'income_tax'
-                ? `Income Tax Return ${new Date().getUTCFullYear()}`
-                : `IPA Annual Return ${new Date().getUTCFullYear()}`
+          : taxType === 'paye_s6'
+            ? `S6 Annual Salary and Wages Reconciliation ${new Date().getUTCFullYear()}`
+            : taxType === 'income_tax'
+              ? `Income Tax Return ${new Date().getUTCFullYear()}`
+              : `IPA Annual Return ${new Date().getUTCFullYear()}`
     );
   };
 
@@ -1540,13 +1653,6 @@ export function TaxationView({
         ...common,
         { fieldName: 'FORM S2 - SWT / PAYE Remittance Amount', value: (liability / 100).toFixed(2), confidence: 'calculated' },
         { fieldName: 'FORM S2 - Remittance Period Month', value: endDate.slice(0, 7), confidence: 'mapped' },
-      ];
-    }
-    if (taxType === 'paye_s3') {
-      return [
-        ...common,
-        { fieldName: 'FORM S3 - Employee Salary or Wages Declaration', value: 'Prepared from payroll employee records', confidence: 'mapped' },
-        { fieldName: 'FORM S3 - Employment Period', value: `${startDate} to ${endDate}`, confidence: 'mapped' },
       ];
     }
     if (taxType === 'paye_s6') {
@@ -1800,14 +1906,11 @@ export function TaxationView({
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 text-[#f5a623] shrink-0 mt-0.5" />
             <div>
-              <h2 className="font-display text-sm font-semibold text-white">Prepare GST / Tax Return</h2>
+              <h2 className="font-display text-sm font-semibold text-white">Tax Return</h2>
               <p className="text-xs text-gray-400 mt-0.5">
                 MyBUK prepares tax calculations from verified Trial Balance figures. Returns are never auto-submitted without explicit approval.
               </p>
             </div>
-          </div>
-          <div className="rounded-xl border border-gray-700 bg-[#1c1f24] px-3 py-2.5 text-xs font-semibold text-white">
-            Prepare Tax Return
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-300 mb-1">Return Period Label</label>
@@ -1823,7 +1926,6 @@ export function TaxationView({
               >
                 <option value="gst">IRC GST Return</option>
                 <option value="paye">IRC PAYE / SWT Remittance</option>
-                <option value="paye_s3">IRC S3 Salary or Wages Declaration</option>
                 <option value="paye_s6">IRC S6 Annual Reconciliation</option>
                 <option value="income_tax">IRC Income Tax Return</option>
                 <option value="ipa">IPA Annual Return</option>
@@ -2114,50 +2216,6 @@ export function TaxationView({
                   </table>
                   <div className="px-3 py-3 text-xs">
                     <b>DECLARATION:</b> I declare that the information provided is true and complete. The remittance must be forwarded to the Commissioner General in accordance with IRC requirements.
-                  </div>
-                </div>
-              ) : previewFiling.taxType === 'paye_s3' ? (
-                <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
-                  <div className="grid grid-cols-[1fr_220px] border-b-2 border-gray-700">
-                    <div className="p-4">
-                      <div className="text-2xl font-bold">FORM S3</div>
-                      <div className="mt-1 text-sm font-semibold">PAPUA NEW GUINEA INTERNAL REVENUE COMMISSION</div>
-                      <div className="mt-1 text-sm">SALARY OR WAGES DECLARATION</div>
-                    </div>
-                    <div className="border-l border-gray-500 p-3 text-xs">
-                      <div className="font-semibold">TAX IDENTIFICATION NO. (TIN) OF EMPLOYER</div>
-                      <div className="mt-2 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
-                    </div>
-                  </div>
-                  <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">NAME AND ADDRESS OF TAXPAYER (EMPLOYEE)</div>
-                  <table className="w-full border-collapse text-xs">
-                    <tbody>
-                      {(previewData.declarations || []).length > 0
-                        ? (previewData.declarations || []).slice(0, 12).map((employee: any, index: number) => (
-                            <tr key={`${employee.name}-${index}`} className="border-b border-gray-400">
-                              <td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">{index + 1}</td>
-                              <td className="px-2 py-2">
-                                <div><b>NAME:</b> {employee.name || '—'}</div>
-                                <div><b>ADDRESS:</b> {employee.address || '—'}</div>
-                                <div><b>PHONE / EMAIL:</b> {employee.phone || '—'} / {employee.email || '—'}</div>
-                              </td>
-                              <td className="w-52 border-l border-gray-400 px-2 py-2">
-                                <div><b>RESIDENT:</b> {employee.resident ? 'Yes' : 'No'}</div>
-                                <div><b>DEPENDANTS:</b> {employee.dependantCount || 0}</div>
-                                <div><b>EMPLOYMENT PERIOD:</b> {employee.employmentPeriodFrom} to {employee.employmentPeriodTo}</div>
-                              </td>
-                            </tr>
-                          ))
-                        : (
-                            <tr className="border-b border-gray-400">
-                              <td className="px-3 py-4 text-center text-gray-500">No employee declaration records are available for the selected period.</td>
-                            </tr>
-                          )}
-                    </tbody>
-                  </table>
-                  <div className="px-3 py-3 text-xs">
-                    <b>NAME OF EMPLOYER:</b> {org.legalName || org.name}<br />
-                    <b>DECLARATION:</b> Employee declarations must be signed and lodged under IRC requirements.
                   </div>
                 </div>
               ) : previewFiling.taxType === 'paye_s6' ? (

@@ -3299,6 +3299,7 @@ export const firestoreDbApi = {
             ),
       taxResidency: body?.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
       dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(body?.dependantCount ?? 0)))),
+      s3DeclarationFileName: String(body?.s3DeclarationFileName || '').trim(),
       employerSuperRateBps: 840,
       employeeSuperRateBps: 600,
       status: 'active',
@@ -4367,7 +4368,7 @@ export const firestoreDbApi = {
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
     const requestedTaxType = String(body?.taxType || 'gst');
-    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s3', 'paye_s6', 'income_tax', 'super', 'ipa'].includes(requestedTaxType)
+    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s6', 'income_tax', 'super', 'ipa'].includes(requestedTaxType)
       ? (requestedTaxType === 'paye_s2' || requestedTaxType === 'swt' ? 'paye' : requestedTaxType)
       : 'gst';
     let outputTaxCents = 0;
@@ -4488,39 +4489,6 @@ export const firestoreDbApi = {
         totalSalaryWithPayeCents,
         payeDeductionsCents: totalPayeCents || outputTaxCents,
       };
-    } else if (taxType === 'paye_s3') {
-      const [employees, payrollRuns] = await Promise.all([
-        fetchOrgSubcollection<any>(orgDocId, 'employees').catch(() => [] as any[]),
-        fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]),
-      ]);
-      const matchingRuns = payrollRuns.filter((run) =>
-        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
-        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
-      );
-      const employeeIds = new Set<string>();
-      for (const run of matchingRuns) {
-        if (!Array.isArray(run.payslipsJson)) continue;
-        for (const payslip of run.payslipsJson) {
-          const employeeId = String(payslip.employeeId || '').trim();
-          if (employeeId) employeeIds.add(employeeId);
-        }
-      }
-      const declarations = employees
-        .filter((employee) => employeeIds.size === 0 || employeeIds.has(String(employee.id)))
-        .map((employee) => ({
-          name: String(employee.name || employee.fullName || '').trim(),
-          address: String(employee.address || employee.homeAddress || '').trim(),
-          phone: String(employee.phone || '').trim(),
-          email: String(employee.email || '').trim(),
-          resident: employee.taxResidency !== 'non_resident',
-          employmentPeriodFrom: startDate,
-          employmentPeriodTo: endDate,
-          dependantCount: Math.trunc(Number(employee.dependantCount || 0)),
-          allowances: String(employee.allowancesDescription || '').trim(),
-        }));
-      previewData = { declarations, declarationCount: declarations.length };
-      outputTaxCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)), 0);
-      estimatedLiabilityCents = outputTaxCents;
     } else if (taxType === 'paye_s6') {
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]);
       const matchingRuns = payrollRuns.filter((run) =>
