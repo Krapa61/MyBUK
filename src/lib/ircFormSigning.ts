@@ -315,6 +315,18 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     }
     page.drawText(value, { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
   };
+  const clearAndDrawFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, maxHeight: number, preferredSize = 8) => {
+    if (!page) return;
+    page.drawRectangle({
+      x,
+      y: y - 3,
+      width: maxWidth,
+      height: maxHeight,
+      color: rgb(1, 1, 1),
+      borderWidth: 0,
+    });
+    drawFit(page, text, x + 2, y, maxWidth - 4, preferredSize);
+  };
 
   if (params.taxType === 'gst') {
     drawFit(first, name, 212, 657, 390, 9);
@@ -336,9 +348,15 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     drawFit(first, pgk(params.filing.outputTaxCents || 0), 445, 303, 108, 8);
     drawFit(first, pgk(previewData.deferredImportLiabilitiesCents || 0), 445, 283, 108, 8);
     drawFit(first, pgk(previewData.gstPaidOnInputsCents || params.filing.inputTaxCents || 0), 445, 249, 108, 8);
-    drawFit(first, pgk(previewData.gstPaidExemptSalesCents || 0), 445, 229, 108, 8);
-    drawFit(first, pgk(previewData.gstPaidPrivatePurposesCents || 0), 445, 209, 108, 8);
-    drawFit(first, pgk(params.filing.inputTaxCents || 0), 445, 169, 108, 8);
+    const gstPaidExemptCents = Number(previewData.gstPaidExemptSalesCents || 0);
+    const gstPaidPrivateCents = Number(previewData.gstPaidPrivatePurposesCents || 0);
+    clearAndDrawFit(first, pgk(gstPaidExemptCents), 445, 229, 108, 20, 8);
+    clearAndDrawFit(first, pgk(gstPaidPrivateCents), 445, 209, 108, 20, 8);
+    const gstInputCreditsCents = Math.max(
+      0,
+      Number(params.filing.inputTaxCents || 0) - gstPaidExemptCents - gstPaidPrivateCents
+    );
+    clearAndDrawFit(first, pgk(gstInputCreditsCents), 445, 169, 108, 20, 8);
     drawFit(first, pgk(params.filing.outputTaxCents || 0), 445, 138, 108, 8);
     drawFit(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 8);
     drawFit(first, liability, 445, 94, 108, 9);

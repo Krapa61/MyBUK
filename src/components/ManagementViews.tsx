@@ -2486,7 +2486,12 @@ export function TaxationView({
                         ['90', 'Less GST paid for exempt sales', Number(previewData.gstPaidExemptSalesCents || 0)],
                         ['100', 'GST paid for private purposes', Number(previewData.gstPaidPrivatePurposesCents || 0)],
                         ['110', 'Add lines 90 and 100', Number(previewData.gstPaidExemptSalesCents || 0) + Number(previewData.gstPaidPrivatePurposesCents || 0)],
-                        ['120', 'Input Credits', Number(previewFiling.inputTaxCents || 0)],
+                        ['120', 'Input Credits', Math.max(
+                          0,
+                          Number(previewFiling.inputTaxCents || 0)
+                            - Number(previewData.gstPaidExemptSalesCents || 0)
+                            - Number(previewData.gstPaidPrivatePurposesCents || 0)
+                        )],
                       ].map(([line, label, cents]) => (
                         <tr key={String(line)} className="border-b border-gray-400">
                           <td className="w-12 border-r border-gray-400 px-2 py-1.5 font-bold">{line}</td>
