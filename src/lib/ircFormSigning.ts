@@ -307,7 +307,7 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
   if (params.taxType === 'gst') {
     drawFit(first, name, 180, 657, 300, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.gst, font);
-    drawFit(first, params.emailAddress || '', 180, 502, 390, 8);
+    drawFit(first, params.emailAddress || '', 180, 579, 390, 8);
     drawFit(first, params.phoneNumber || '', 180, 621, 170, 8);
     drawFit(first, params.country || 'Papua New Guinea', 180, 368, 190, 8);
     drawFit(first, params.province || previewData.province || '', 400, 368, 155, 8);
