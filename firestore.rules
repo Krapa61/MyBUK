@@ -527,7 +527,7 @@ service cloud.firestore {
 
     function isValidTaxFiling(data) {
       return data.keys().hasAll(['id', 'organizationId', 'taxType', 'periodLabel', 'startDate', 'endDate', 'outputTaxCents', 'inputTaxCents', 'estimatedLiabilityCents', 'assessedLiabilityCents', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'organizationId', 'taxType', 'periodLabel', 'startDate', 'endDate', 'outputTaxCents', 'inputTaxCents', 'estimatedLiabilityCents', 'assessedLiabilityCents', 'status', 'approvedByUserId', 'submissionEmail', 'remittanceFileName', 'uploadedFormFileName', 'preparationMode', 'submittedAt', 'submittedByUserId', 'submittedToEmail', 'createdAt'])
+        && data.keys().hasOnly(['id', 'organizationId', 'taxType', 'periodLabel', 'startDate', 'endDate', 'outputTaxCents', 'inputTaxCents', 'estimatedLiabilityCents', 'assessedLiabilityCents', 'status', 'approvedByUserId', 'submissionEmail', 'remittanceFileName', 'uploadedFormFileName', 'preparationMode', 'mappedFormFields', 'submittedAt', 'submittedByUserId', 'submittedToEmail', 'createdAt'])
         && data.id is int && data.id > 0
         && data.organizationId is int && data.organizationId > 0
         && data.taxType is string && data.taxType.size() > 0 && data.taxType.size() <= 60
@@ -544,6 +544,7 @@ service cloud.firestore {
         && isOptString(data, 'remittanceFileName', 320)
         && isOptString(data, 'uploadedFormFileName', 320)
         && (!('preparationMode' in data) || data.preparationMode in ['tax_return', 'super_fund'])
+        && (!('mappedFormFields' in data) || data.mappedFormFields is list)
         && isOptTimestamp(data, 'submittedAt')
         && isOptInt(data, 'submittedByUserId')
         && isOptString(data, 'submittedToEmail', 320)

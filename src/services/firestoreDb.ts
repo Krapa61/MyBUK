@@ -4088,6 +4088,16 @@ export const firestoreDbApi = {
       remittanceFileName: String(body?.remittanceFileName || '').trim(),
       uploadedFormFileName: String(body?.uploadedFormFileName || '').trim(),
       preparationMode: body?.preparationMode === 'super_fund' ? 'super_fund' : 'tax_return',
+      mappedFormFields: Array.isArray(body?.mappedFormFields)
+        ? body.mappedFormFields
+            .filter((field: any) => String(field?.fieldName || '').trim())
+            .slice(0, 500)
+            .map((field: any) => ({
+              fieldName: String(field.fieldName).trim().slice(0, 160),
+              value: String(field.value ?? '').trim().slice(0, 1000),
+              confidence: String(field.confidence || 'review').trim().slice(0, 40),
+            }))
+        : [],
       status,
       approvedByUserId: approved ? Math.trunc(dbUser.id) : null,
       createdAt: serverTimestamp(),
@@ -4127,6 +4137,18 @@ export const firestoreDbApi = {
       submittedToEmail: String(body?.submittedToEmail || existing.submissionEmail || '').trim().toLowerCase(),
       remittanceFileName: String(body?.remittanceFileName || existing.remittanceFileName || '').trim(),
       uploadedFormFileName: String(body?.uploadedFormFileName || existing.uploadedFormFileName || '').trim(),
+      mappedFormFields: Array.isArray(body?.mappedFormFields)
+        ? body.mappedFormFields
+            .filter((field: any) => String(field?.fieldName || '').trim())
+            .slice(0, 500)
+            .map((field: any) => ({
+              fieldName: String(field.fieldName).trim().slice(0, 160),
+              value: String(field.value ?? '').trim().slice(0, 1000),
+              confidence: String(field.confidence || 'review').trim().slice(0, 40),
+            }))
+        : Array.isArray(existing.mappedFormFields)
+          ? existing.mappedFormFields
+          : [],
       updatedAt: serverTimestamp(),
     };
     await wrapFs(OperationType.UPDATE, filingPath, () => updateDoc(filingRef, patch));

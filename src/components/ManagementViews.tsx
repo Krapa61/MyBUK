@@ -1470,6 +1470,8 @@ export function TaxationView({
   const [filingType, setFilingType] = useState<'gst' | 'paye' | 'income_tax' | 'super' | 'ipa'>('gst');
   const [preparationMode, setPreparationMode] = useState<'tax_return' | 'super_fund'>('tax_return');
   const [uploadedTaxForm, setUploadedTaxForm] = useState<File | null>(null);
+  const [mappedFormFields, setMappedFormFields] = useState<Array<{ fieldName: string; value: string; confidence: string }>>([]);
+  const [mappingForm, setMappingForm] = useState(false);
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1543,6 +1545,7 @@ export function TaxationView({
         remittanceFileName: remittanceFile?.name || '',
         uploadedFormFileName: uploadedTaxForm.name,
         preparationMode,
+        mappedFormFields,
       });
       void syncDriveFolderInteraction({
         org,
@@ -1644,6 +1647,7 @@ export function TaxationView({
         submittedToEmail: toEmail,
         remittanceFileName: remittanceFile?.name || filing.remittanceFileName || '',
         uploadedFormFileName: uploadedTaxForm?.name || filing.uploadedFormFileName || '',
+        mappedFormFields: mappedFormFields,
       });
       setFilingMessage(`Return submitted to ${toEmail}.`);
       onRefresh();
@@ -1810,11 +1814,77 @@ export function TaxationView({
               type="file"
               required
               accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx"
-              onChange={(e) => setUploadedTaxForm(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null;
+                setUploadedTaxForm(file);
+                setMappedFormFields([]);
+                if (!file) return;
+                void (async () => {
+                  setMappingForm(true);
+                  try {
+                    const base64 = await fileToBase64(file);
+                    const result = await mybukApi.extractDocumentFields(org.id, {
+                      fileName: file.name,
+                      mimeType: file.type || 'application/pdf',
+                      fileBase64: base64,
+                    });
+                    const fields = Array.isArray(result.extractedDataJson?.formFields)
+                      ? result.extractedDataJson.formFields
+                          .filter((field: any) => String(field?.fieldName || '').trim())
+                          .map((field: any) => ({
+                            fieldName: String(field.fieldName).trim().slice(0, 160),
+                            value: String(field.value ?? '').trim().slice(0, 1000),
+                            confidence: String(field.confidence || 'review').trim().slice(0, 40),
+                          }))
+                      : [];
+                    setMappedFormFields(fields);
+                  } catch (err: any) {
+                    setFilingMessage(err?.message || 'Could not map fields from the uploaded form.');
+                  } finally {
+                    setMappingForm(false);
+                  }
+                })();
+              }}
               className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
             />
             {uploadedTaxForm && (
               <div className="mt-1 text-[11px] text-emerald-300">Form loaded: {uploadedTaxForm.name}</div>
+            )}
+            {mappingForm && (
+              <div className="mt-2 text-[11px] text-[#f5a623]">Mapping uploaded form fields...</div>
+            )}
+            {mappedFormFields.length > 0 && (
+              <div className="mt-3 space-y-2 rounded-xl border border-gray-700 bg-[#1c1f24] p-3">
+                <div className="text-[11px] font-semibold text-gray-300">Mapped fields - review before filing</div>
+                {mappedFormFields.map((field, index) => (
+                  <div key={`${field.fieldName}-${index}`} className="grid grid-cols-[1fr_1fr] gap-2">
+                    <input
+                      value={field.fieldName}
+                      onChange={(e) =>
+                        setMappedFormFields((fields) =>
+                          fields.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, fieldName: e.target.value } : item
+                          )
+                        )
+                      }
+                      aria-label="Mapped field name"
+                      className="min-w-0 px-2 py-1.5 text-[11px] bg-[#17191d] border border-gray-700 text-gray-300 rounded-lg"
+                    />
+                    <input
+                      value={field.value}
+                      onChange={(e) =>
+                        setMappedFormFields((fields) =>
+                          fields.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, value: e.target.value } : item
+                          )
+                        )
+                      }
+                      aria-label={`Mapped value for ${field.fieldName}`}
+                      className="min-w-0 px-2 py-1.5 text-[11px] bg-[#17191d] border border-gray-700 text-white rounded-lg font-ledger"
+                    />
+                  </div>
+                ))}
+              </div>
             )}
           </div>
           {(filingType === 'gst' || filingType === 'paye' || filingType === 'income_tax' || filingType === 'super') && (

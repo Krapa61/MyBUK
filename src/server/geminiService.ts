@@ -578,8 +578,9 @@ export async function extractDocumentWithGemini(params: {
     }
   }
 
-  const prompt = `Analyze this business financial document (${params.fileName}) for a ${params.currency} SME accounting system.
+ const prompt = `Analyze this business financial document (${params.fileName}) for a ${params.currency} SME accounting system.
 Extract the factual details visible on the document. Do not invent numbers that are not present.
+If this is a PNG tax, GST, PAYE, income tax, IPA, superannuation or contribution form, extract every visible form field with its exact label and value into formFields. Include TIN, taxpayer name, period, periods, gross salary, taxable income, GST collected, GST credits, PAYE, employer super, employee super, employer name, membership number and return dates when visible.
 Choose the closest matching account code from this Chart of Accounts:
 ${coaSummary}${textPreview ? `\n\nDOCUMENT TEXT CONTENT:\n${textPreview}` : ''}`;
 
@@ -621,6 +622,18 @@ ${coaSummary}${textPreview ? `\n\nDOCUMENT TEXT CONTENT:\n${textPreview}` : ''}`
             description: { type: Type.STRING },
             suggestedAccountCode: { type: Type.STRING },
             confidenceNotes: { type: Type.STRING },
+            formFields: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  fieldName: { type: Type.STRING },
+                  value: { type: Type.STRING },
+                  confidence: { type: Type.STRING },
+                },
+              },
+              description: 'For tax, GST, PAYE, IPA or superannuation forms, map visible labels and values to reviewable field names.',
+            },
           },
         },
       },
