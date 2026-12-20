@@ -936,6 +936,21 @@ export default function App() {
   }
 
   const refreshAll = () => void loadOrganizationWorkspace(activeOrg.id, startDate, endDate);
+  const handleProfileRefresh = async () => {
+    if (loadingOrgData || signInBusyProvider) return;
+    let token = getWorkspaceAccessToken();
+    if (!token) {
+      const provider = getWorkspaceProvider();
+      await handleWorkspaceSignIn(provider, true);
+      token = getWorkspaceAccessToken();
+    }
+    if (token) {
+      setDriveConnected(true);
+      setInboxError('');
+      void syncAppInbox();
+    }
+    refreshAll();
+  };
   const aiContextNav =
     activeNav === 'ai' ? navHistory[navHistory.length - 1] || 'dashboard' : activeNav;
   const aiContextNavItem = NAV_GROUPS.flatMap((group) => group.items).find(
@@ -1247,16 +1262,6 @@ export default function App() {
             );
           })()}
 
-          <button
-            type="button"
-            onClick={refreshAll}
-            disabled={loadingOrgData}
-            title="Refresh Business Workspace"
-            className="hidden sm:block p-2 text-gray-400 hover:text-white hover:bg-[#1c1f24] rounded-xl transition"
-          >
-            <RefreshCw className={`w-4 h-4 ${loadingOrgData ? 'animate-spin text-[#f5a623]' : ''}`} />
-          </button>
-
           <div ref={notificationMenuRef} className="relative">
             <button
               type="button"
@@ -1358,16 +1363,33 @@ export default function App() {
                   className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-gray-700 bg-[#202328] py-1 shadow-xl"
                 >
                   <div className="border-b border-gray-700 px-3 py-2">
-                    <div className="truncate text-xs font-semibold text-white">
-                      {dbUser?.displayName || 'MyBUK Account'}
-                    </div>
-                    {dbUser?.email && (
-                      <div className="mt-0.5 truncate text-[11px] text-gray-400">
-                        {dbUser.email}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-white">
+                          {dbUser?.displayName || 'MyBUK Account'}
+                        </div>
+                        {dbUser?.email && (
+                          <div className="mt-0.5 truncate text-[11px] text-gray-400">
+                            {dbUser.email}
+                          </div>
+                        )}
                       </div>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => void handleProfileRefresh()}
+                        disabled={loadingOrgData || Boolean(signInBusyProvider)}
+                        title={getWorkspaceAccessToken()
+                          ? 'Refresh MyBUK and mailbox'
+                          : `Reconnect ${getWorkspaceMailLabel()} and refresh MyBUK`}
+                        aria-label="Refresh profile and reconnect email"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 transition hover:bg-gray-800 hover:text-[#f5a623] disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-4 w-4 ${loadingOrgData || signInBusyProvider ? 'animate-spin text-[#f5a623]' : ''}`} />
+                      </button>
+                    </div>
                     <div className="mt-1 truncate text-[11px] text-[#f5a623]">
                       {getWorkspaceMailLabel()} · {getWorkspaceDriveLabel()}
+                      {!getWorkspaceAccessToken() ? ' · Reconnect required' : ''}
                     </div>
                   </div>
                   <button
