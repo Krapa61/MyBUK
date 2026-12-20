@@ -947,7 +947,27 @@ export default function App() {
     if (token) {
       setDriveConnected(true);
       setInboxError('');
-      void syncAppInbox();
+      const provider = getWorkspaceProvider();
+      try {
+        const mapped = await autoMapClientDriveWorkspace({
+          accessToken: token,
+          provider,
+          org: activeOrg,
+          userEmail: dbUser?.email || autoDriveEmail || activeOrg.driveConnectedEmail || undefined,
+          existingRootId: activeOrg.driveRootFolderId || autoDriveRootId || undefined,
+          existingAiFolderId: activeOrg.driveAiFolderId || autoDriveAiId || undefined,
+        });
+        setAutoDriveRootId(mapped.rootFolderId);
+        setAutoDriveAiId(mapped.aiFolderId);
+        if (mapped.mailboxEmail) setAutoDriveEmail(mapped.mailboxEmail);
+        if (mapped.updatedOrg) handleOrgUpdated(mapped.updatedOrg);
+      } catch {
+        setWorkspaceError('Workspace refreshed, but the file manager folder mapping needs to be retried.');
+      }
+      await syncAppInbox();
+      if (provider === 'google') {
+        await handleSyncGoogleTasks();
+      }
     }
     refreshAll();
   };
