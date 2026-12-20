@@ -1636,6 +1636,7 @@ export function TaxationView({
   const handleCreateFiling = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setFilingMessage('');
     try {
       const result = await mybukApi.createTaxFiling(org.id, {
         taxType: filingType,
@@ -1669,6 +1670,12 @@ export function TaxationView({
         },
       });
       onRefresh();
+    } catch (err: any) {
+      setFilingMessage(
+        err?.message
+          ? `Unable to prepare tax return: ${err.message}`
+          : 'Unable to prepare tax return. Please try again.'
+      );
     } finally {
       setBusy(false);
     }
