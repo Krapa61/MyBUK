@@ -4322,7 +4322,7 @@ export const firestoreDbApi = {
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
     const requestedTaxType = String(body?.taxType || 'gst');
-    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s6', 'income_tax', 'ipa'].includes(requestedTaxType)
+    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s6', 'income_tax'].includes(requestedTaxType)
       ? (requestedTaxType === 'paye_s2' || requestedTaxType === 'swt' ? 'paye' : requestedTaxType)
       : 'gst';
     let outputTaxCents = 0;
@@ -4541,13 +4541,6 @@ export const firestoreDbApi = {
         allowableDeductionsCents: expenseCents,
         taxableProfitCents,
         incomeTaxPayableCents: estimatedLiabilityCents,
-      };
-    } else if (taxType === 'ipa') {
-      previewData = {
-        incorporationDate: org.incorporationDate || '',
-        renewalDate: org.renewalDate || '',
-        legalName: org.legalName || org.name,
-        tinNumber: org.tinNumber || '',
       };
     }
     const approved = Boolean(body?.approveReturn);
@@ -4946,7 +4939,7 @@ export const firestoreDbApi = {
     const reminderEmail = String(body?.reminderEmail || org.driveConnectedEmail || dbUser.email || '')
       .trim()
       .toLowerCase();
-    const reminderDays = Math.min(90, Math.max(7, Math.trunc(Number(body?.reminderDays) || 30)));
+    const reminderDays = 30;
 
     const itemId = nextNumericId();
     const nowIso = new Date().toISOString();
@@ -5128,7 +5121,7 @@ export const firestoreDbApi = {
       patch.reminderEmail = body.reminderEmail.trim().toLowerCase();
     }
     if (typeof body.reminderDays === 'number') {
-      patch.reminderDays = Math.min(90, Math.max(7, Math.trunc(body.reminderDays)));
+      patch.reminderDays = 30;
     }
 
     const batch = writeBatch(db);

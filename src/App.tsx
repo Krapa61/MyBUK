@@ -1067,7 +1067,14 @@ export default function App() {
         tone: String(task.dueDate).slice(0, 10) < todayIso ? 'urgent' : 'warning',
       })),
     ...taxFilings
-      .filter((filing) => filing.status !== 'submitted')
+      .filter((filing) => {
+        if (filing.status === 'submitted' || String(filing.taxType || '').toLowerCase() === 'ipa') return false;
+        const dueTime = new Date(`${String(filing.endDate).slice(0, 10)}T00:00:00.000Z`).valueOf();
+        const todayTime = new Date(`${todayIso}T00:00:00.000Z`).valueOf();
+        if (Number.isNaN(dueTime)) return false;
+        const days = Math.ceil((dueTime - todayTime) / 86400000);
+        return days >= -30 && days <= 30;
+      })
       .map((filing) => ({
         id: `tax-${filing.id}`,
         title: `${String(filing.taxType || 'tax').toUpperCase()} filing — ${filing.periodLabel}`,
@@ -1123,7 +1130,7 @@ export default function App() {
       const dueReminders = complianceItems.filter((item) => {
         if (item.status === 'completed' || item.reminderSentAt) return false;
         const due = String(item.dueDate).slice(0, 10);
-        const leadDays = Math.min(90, Math.max(7, Number(item.reminderDays || 30)));
+        const leadDays = 30;
         const dueTime = new Date(`${due}T00:00:00.000Z`).valueOf();
         const todayTime = new Date(`${todayIso}T00:00:00.000Z`).valueOf();
         const days = Math.ceil((dueTime - todayTime) / 86400000);

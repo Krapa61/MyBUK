@@ -205,7 +205,7 @@ export function BusinessManagerView({
       const dueDate = new Date(`${String(item.dueDate).slice(0, 10)}T00:00:00.000Z`);
       if (Number.isNaN(dueDate.valueOf())) return false;
       const daysUntilDue = Math.ceil((dueDate.valueOf() - todayDate.valueOf()) / 86400000);
-      const reminderDays = Math.min(90, Math.max(7, Number(item.reminderDays || 30)));
+      const reminderDays = 30;
       return daysUntilDue >= 0 && daysUntilDue <= reminderDays;
     });
 

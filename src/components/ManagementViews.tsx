@@ -1526,7 +1526,7 @@ export function TaxationView({
   const [periodLabel, setPeriodLabel] = useState(`GST Return ${new Date().toISOString().slice(0, 7)}`);
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s6' | 'income_tax' | 'ipa'>('gst');
+  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s6' | 'income_tax'>('gst');
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1688,7 +1688,7 @@ export function TaxationView({
   }, [previewFiling, org.legalName, org.name, org.tinNumber, org.currency]);
 
   const getSubmissionRecipient = (taxType: string) => {
-    if (taxType === 'ipa') return 'ipaonline@ipa.gov.pg';
+
     if (taxType === 'paye') return 'lodgements@irc.gov.pg';
     return 'lodgements@irc.gov.pg';
   };
@@ -1703,9 +1703,7 @@ export function TaxationView({
           ? `IRC S2 - SWT / PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
           : taxType === 'paye_s6'
             ? `S6 Annual Salary and Wages Reconciliation ${new Date().getUTCFullYear()}`
-            : taxType === 'income_tax'
-              ? `Income Tax Return ${new Date().getUTCFullYear()}`
-              : `IPA Annual Return ${new Date().getUTCFullYear()}`
+            : `Income Tax Return ${new Date().getUTCFullYear()}`
     );
   };
 
@@ -1750,13 +1748,6 @@ export function TaxationView({
         ...common,
         { fieldName: 'FORM S6 - Annual SWT Reconciliation', value: (liability / 100).toFixed(2), confidence: 'calculated' },
         { fieldName: 'FORM S6 - Deduction Period', value: `1 January to 31 December ${endDate.slice(0, 4)}`, confidence: 'mapped' },
-      ];
-    }
-    if (taxType === 'ipa') {
-      return [
-        ...common,
-        { fieldName: 'IPA Annual Return - Incorporation Date', value: org.incorporationDate || '', confidence: org.incorporationDate ? 'mapped' : 'review' },
-        { fieldName: 'IPA Annual Return - Renewal Date', value: org.renewalDate || '', confidence: org.renewalDate ? 'mapped' : 'review' },
       ];
     }
     return [
@@ -1859,7 +1850,7 @@ export function TaxationView({
       }
     }
     const taxType = String(filing.taxType || 'gst');
-    if (taxType !== 'ipa' && !remittanceFile && !filing.remittanceFileName) {
+    if (!remittanceFile && !filing.remittanceFileName) {
       setFilingMessage('Upload the payment or remittance proof before submitting this return.');
       return;
     }
@@ -1871,10 +1862,7 @@ export function TaxationView({
       if (!token) throw new Error('Connect Gmail or Outlook before submitting a return.');
 
       const toEmail = String(filing.submissionEmail || getSubmissionRecipient(taxType)).trim();
-      const recipientLabel =
-        taxType === 'ipa'
-          ? 'Investment Promotion Authority (IPA)'
-          : 'Internal Revenue Commission (IRC)';
+      const recipientLabel = 'Internal Revenue Commission (IRC)';
       const liability = Number(filing.estimatedLiabilityCents || 0) / 100;
       const attachments: Array<{ fileName: string; mimeType?: string; base64: string }> = [];
       const submittedMappedFields = Array.isArray(filing.mappedFormFields)
@@ -2115,7 +2103,6 @@ export function TaxationView({
                 <option value="paye">IRC S2 — SWT / PAYE Remittance</option>
                 <option value="paye_s6">IRC S6 Annual Reconciliation</option>
                 <option value="income_tax">IRC Income Tax Return</option>
-                <option value="ipa">IPA Annual Return</option>
               </select>
             </div>
             <div>
@@ -2496,7 +2483,7 @@ export function TaxationView({
               ) : (
                 <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
                   <div className="border-b-2 border-gray-700 p-4">
-                    <div className="text-xl font-bold">{previewFiling.taxType === 'ipa' ? 'IPA ANNUAL RETURN' : 'IRC INCOME TAX RETURN'}</div>
+                    <div className="text-xl font-bold">IRC INCOME TAX RETURN</div>
                     <div className="mt-2 text-xs"><b>Name:</b> {org.legalName || org.name}</div>
                     <div className="text-xs"><b>TIN:</b> {org.tinNumber || '—'} <b className="ml-4">Period:</b> {previewFiling.startDate} to {previewFiling.endDate}</div>
                   </div>
