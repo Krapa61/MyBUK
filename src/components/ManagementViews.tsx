@@ -1547,6 +1547,7 @@ export function TaxationView({
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
+  const [deletingFilingId, setDeletingFilingId] = useState<number | null>(null);
   const [filingMessage, setFilingMessage] = useState('');
   const [taxTinNumber, setTaxTinNumber] = useState((org.tinNumber || '').trim());
   const [previewFiling, setPreviewFiling] = useState<any | null>(null);
@@ -1818,6 +1819,33 @@ export function TaxationView({
       setFilingMessage(err?.message || 'Unable to save the computed tax return.');
     } finally {
       setSaveBusy(false);
+    }
+  };
+
+  const handleDeleteFiling = async (filing: any) => {
+    if (filing.status === 'submitted') {
+      setFilingMessage('Submitted tax returns cannot be deleted.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Delete ${filing.periodLabel || 'this prepared tax return'}? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setDeletingFilingId(Number(filing.id));
+    setFilingMessage('');
+    try {
+      await mybukApi.deleteTaxFiling(org.id, Number(filing.id));
+      setPreparedFilings((current) =>
+        current.filter((item) => Number(item.id) !== Number(filing.id))
+      );
+      if (Number(previewFiling?.id) === Number(filing.id)) setPreviewFiling(null);
+      setFilingMessage('Prepared tax return deleted.');
+      onRefresh();
+    } catch (err: any) {
+      setFilingMessage(err?.message || 'Unable to delete the prepared tax return.');
+    } finally {
+      setDeletingFilingId(null);
     }
   };
 
@@ -2323,34 +2351,46 @@ export function TaxationView({
                       </StatusDotLabel>
                     </td>
                     <td className="px-4 py-2.5 text-right">
-                      {f.status === 'submitted' ? (
-                        <span className="text-[11px] text-emerald-300">
-                          Sent to {f.submittedToEmail || f.submissionEmail || 'authority'}
-                        </span>
-                      ) : f.status === 'approved_for_filing' ? (
-                        <button
-                          type="button"
-                          disabled={submissionBusyId === Number(f.id)}
-                          onClick={() => {
-                            setPreviewUnsaved(false);
-                            setPreviewFiling(f);
-                          }}
-                          className="px-2.5 py-1.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-lg disabled:opacity-50 whitespace-nowrap"
-                        >
-                          Preview & Submit
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPreviewUnsaved(false);
-                            setPreviewFiling(f);
-                          }}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-gray-300 bg-[#1c1f24] border border-gray-700 rounded-lg hover:border-[#f5a623] whitespace-nowrap"
-                        >
-                          Preview
-                        </button>
-                      )}
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {f.status === 'submitted' ? (
+                          <span className="text-[11px] text-emerald-300">
+                            Sent to {f.submittedToEmail || f.submissionEmail || 'authority'}
+                          </span>
+                        ) : f.status === 'approved_for_filing' ? (
+                          <button
+                            type="button"
+                            disabled={submissionBusyId === Number(f.id)}
+                            onClick={() => {
+                              setPreviewUnsaved(false);
+                              setPreviewFiling(f);
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-lg disabled:opacity-50 whitespace-nowrap"
+                          >
+                            Preview & Submit
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewUnsaved(false);
+                              setPreviewFiling(f);
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-gray-300 bg-[#1c1f24] border border-gray-700 rounded-lg hover:border-[#f5a623] whitespace-nowrap"
+                          >
+                            Preview
+                          </button>
+                        )}
+                        {f.status !== 'submitted' && (
+                          <button
+                            type="button"
+                            disabled={deletingFilingId === Number(f.id)}
+                            onClick={() => void handleDeleteFiling(f)}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-red-300 bg-red-950/30 border border-red-800/70 rounded-lg hover:bg-red-950/60 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {deletingFilingId === Number(f.id) ? 'Deleting...' : 'Delete'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

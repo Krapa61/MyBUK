@@ -4700,6 +4700,35 @@ export const firestoreDbApi = {
     return { filing: { ...filingData, createdAt: new Date().toISOString() } };
   },
 
+  deleteTaxFiling: async (orgId: number, filingId: number) => {
+    const { dbUser, orgDocId } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const filingPath = `organizations/${orgDocId}/taxFilings/${filingId}`;
+    const filingRef = doc(db, 'organizations', orgDocId, 'taxFilings', String(filingId));
+    const snap = await wrapFs(OperationType.GET, filingPath, () => getDoc(filingRef));
+    if (!snap.exists()) throw new Error('Prepared tax return not found.');
+
+    const existing = serializeSnap<any>(snap);
+    if (existing.status === 'submitted') {
+      throw new Error('Submitted tax returns cannot be deleted.');
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(filingRef);
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId,
+      entityType: 'tax_filing',
+      entityId: String(filingId),
+      action: 'tax_return_deleted',
+      requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id,
+      beforeJson: existing,
+      afterJson: null,
+      outcome: 'Prepared tax return deleted',
+    });
+    await wrapFs(OperationType.DELETE, filingPath, () => batch.commit());
+    return { deleted: true, filingId: Math.trunc(filingId) };
+  },
+
   markTaxFilingSubmitted: async (orgId: number, filingId: number, body: any) => {
     const { dbUser, orgDocId, org } = await getOrgAccess(orgId, APPROVE_ROLES);
     if (!String((org as any)?.tinNumber || '').trim()) {

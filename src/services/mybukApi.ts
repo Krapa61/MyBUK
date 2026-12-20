@@ -387,6 +387,8 @@ export const mybukApi = {
   seedDemoData: (orgId: number) => firestoreDbApi.seedDemoData(orgId),
   saveTaxConfig: (orgId: number, body: any) => firestoreDbApi.saveTaxConfig(orgId, body),
   createTaxFiling: (orgId: number, body: any) => firestoreDbApi.createTaxFiling(orgId, body),
+  deleteTaxFiling: (orgId: number, filingId: number) =>
+    firestoreDbApi.deleteTaxFiling(orgId, filingId),
   markTaxFilingSubmitted: (orgId: number, filingId: number, body: any) =>
     firestoreDbApi.markTaxFilingSubmitted(orgId, filingId, body),
 
