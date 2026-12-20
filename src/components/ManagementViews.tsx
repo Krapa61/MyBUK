@@ -1938,44 +1938,32 @@ export function TaxationView({
             if (templateResponse.ok) {
               const templateBytes = await templateResponse.arrayBuffer();
               for (const statement of s1Statements) {
-                const s1Pdf = await PDFDocument.load(templateBytes);
-                const font = await s1Pdf.embedFont(StandardFonts.Helvetica);
-                const first = s1Pdf.getPages()[0];
-                if (first) {
-                  const draw = (text: string, x: number, y: number, size = 8) => {
-                    first.drawText(String(text || ''), {
-                      x,
-                      y,
-                      size,
-                      font,
-                      color: rgb(0.05, 0.05, 0.05),
-                    });
-                  };
-                  draw(org.legalName || org.name, 145, 635, 9);
-                  drawTinDigitsInBoxes(first, resolvedTin, IRC_TIN_BOX_SPECS.paye_s1, font);
-                  draw(String(statement.fullName || 'Employee'), 176, 520, 9);
-                  drawTinDigitsInBoxes(
-                    first,
-                    String(statement.tinNumber || ''),
-                    { startX: 396.5, boxWidth: 19.2, count: 9, y: 539.0, size: 9.5 },
-                    font
-                  );
-                  draw(String(statement.periodStart || filing.startDate), 298, 324, 8);
-                  draw(String(statement.periodEnd || filing.endDate), 458, 324, 8);
-                  draw((Number(statement.grossCents || 0) / 100).toFixed(2), 30, 382, 9);
-                  draw((Number(statement.payeCents || 0) / 100).toFixed(2), 472, 382, 9);
-                }
-                await stampComputationDateOnPdf({
-                  pdf: s1Pdf,
+                const s1Bytes = await buildFilledOfficialIrcPdfBytes({
+                  templateBytes,
                   taxType: 'paye_s1',
-                });
-                await stampEntitySignAndSealOnPdf({
-                  pdf: s1Pdf,
-                  taxType: 'paye_s1',
+                  orgName: org.legalName || org.name,
+                  tinNumber: resolvedTin,
+                  emailAddress: org.contactEmail || org.driveConnectedEmail || '',
+                  phoneNumber: org.contactPhone || '',
+                  mailingAddress: org.mailingAddress || org.streetAddress || '',
+                  streetAddress: org.streetAddress || '',
+                  poBox: org.poBox || '',
+                  province: org.province || '',
+                  city: org.city || '',
+                  postalCode: org.postalCode || '',
+                  country: org.country || 'Papua New Guinea',
+                  employeeName: String(statement.fullName || 'Employee'),
+                  employeeTin: String(statement.tinNumber || ''),
+                  grossCents: Number(statement.grossCents || 0),
+                  payeCents: Number(statement.payeCents || 0),
+                  filing: {
+                    startDate: String(statement.periodStart || filing.startDate),
+                    endDate: String(statement.periodEnd || filing.endDate),
+                    estimatedLiabilityCents: Number(statement.payeCents || 0),
+                  },
                   eSignatureDataUrl: org.eSignatureDataUrl || '',
                   commonSealDataUrl: org.commonSealDataUrl || '',
                 });
-                const s1Bytes = await s1Pdf.save();
                 attachments.push({
                   fileName: `IRC-S1-${String(statement.employeeCode || statement.fullName || 'Employee').replace(/[^a-z0-9_-]+/gi, '-')}-${filing.endDate}.pdf`,
                   mimeType: 'application/pdf',
