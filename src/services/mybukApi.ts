@@ -63,6 +63,8 @@ export interface Organization {
   driveRootFolderId: string;
   driveAiFolderId?: string;
   driveConnectedEmail: string;
+  eSignatureDataUrl?: string;
+  commonSealDataUrl?: string;
   memberRole: OrgRole;
   incorporationDate?: string;
   renewalDate?: string;
@@ -217,6 +219,7 @@ export interface AgeingReport {
 export const mybukApi = {
   getPlans: () => firestoreDbApi.getPlans(),
   getMe: () => firestoreDbApi.getMe(),
+  updateUserProfile: (body: { displayName: string }) => firestoreDbApi.updateUserProfile(body),
   createOrg: (body: {
     name: string;
     legalName?: string;

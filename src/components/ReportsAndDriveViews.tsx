@@ -17,12 +17,15 @@ import {
   Trash2,
   Pencil,
   Database,
+  Settings,
+  User,
 } from 'lucide-react';
 import {
   mybukApi,
   type Account,
   type AgeingReport,
   type FinancialStatementsReport,
+  type MyBukUser,
   type OrgRole,
   type Organization,
   type SubscriptionPlan,
@@ -33,6 +36,7 @@ import {
   ensureWorkspaceAccessToken,
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
+  getWorkspaceMailLabel,
   getWorkspaceProvider,
 } from '../lib/firebase';
 import {
@@ -60,6 +64,10 @@ import { ConfirmActionModal, StatusDotLabel, downloadCsv, fileToBase64, formatMo
 import { BusinessOnboardingForm } from './OnboardingAuthScreen';
 import { IndustrySelectorList } from './IndustrySelectorList';
 import { UploadActionMenu } from './UploadActionMenu';
+import {
+  ensureTransparentSignOrSealDataUrl,
+  processUploadedSignatureOrSealFile,
+} from '../lib/imageAsset';
 
 export type FinancialReportTab = 'pnl' | 'bs' | 'cf' | 'ageing';
 
@@ -2183,6 +2191,574 @@ export function DocumentsDriveView({
   );
 }
 
+export function ProfileView({
+  org,
+  user,
+  onOrgUpdated,
+  onUserUpdated,
+  onOpenSettings,
+  onRefreshConnection,
+  refreshBusy = false,
+}: {
+  org: Organization;
+  user: MyBukUser | null;
+  onOrgUpdated: (org: Organization) => void;
+  onUserUpdated?: (user: MyBukUser) => void;
+  onOpenSettings?: () => void;
+  onRefreshConnection?: () => void;
+  refreshBusy?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [displayName, setDisplayName] = useState((user?.displayName || '').trim());
+  const [businessName, setBusinessName] = useState(org.name || '');
+  const [legalName, setLegalName] = useState(org.legalName || org.name || '');
+  const [tinNumber, setTinNumber] = useState((org.tinNumber || '').trim());
+  const [entityType, setEntityType] = useState<'business' | 'company'>(
+    org.entityType === 'company' ? 'company' : 'business'
+  );
+  const [accountingBasis, setAccountingBasis] = useState<'accrual' | 'cash'>(org.accountingBasis);
+  const [gstRegistered, setGstRegistered] = useState(Boolean(org.gstRegistered));
+  const [eSignatureDataUrl, setESignatureDataUrl] = useState(org.eSignatureDataUrl || '');
+  const [commonSealDataUrl, setCommonSealDataUrl] = useState(org.commonSealDataUrl || '');
+  const [assetBusy, setAssetBusy] = useState<'signature' | 'seal' | null>(null);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  const canEditOrg =
+    !org.memberRole || org.memberRole === 'owner' || org.memberRole === 'admin';
+
+  useEffect(() => {
+    let cancelled = false;
+    setDisplayName((user?.displayName || '').trim());
+    setBusinessName(org.name || '');
+    setLegalName(org.legalName || org.name || '');
+    setTinNumber((org.tinNumber || '').trim());
+    setEntityType(org.entityType === 'company' ? 'company' : 'business');
+    setAccountingBasis(org.accountingBasis);
+    setGstRegistered(Boolean(org.gstRegistered));
+    setEditing(false);
+
+    const rawSig = org.eSignatureDataUrl || '';
+    const rawSeal = org.commonSealDataUrl || '';
+    setESignatureDataUrl(rawSig);
+    setCommonSealDataUrl(rawSeal);
+
+    if (rawSig) {
+      void ensureTransparentSignOrSealDataUrl(rawSig, 'signature').then((cleaned) => {
+        if (!cancelled && cleaned) setESignatureDataUrl(cleaned);
+      });
+    }
+    if (rawSeal) {
+      void ensureTransparentSignOrSealDataUrl(rawSeal, 'seal').then((cleaned) => {
+        if (!cancelled && cleaned) setCommonSealDataUrl(cleaned);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user?.displayName,
+    org.id,
+    org.name,
+    org.legalName,
+    org.tinNumber,
+    org.entityType,
+    org.accountingBasis,
+    org.gstRegistered,
+    org.eSignatureDataUrl,
+    org.commonSealDataUrl,
+  ]);
+
+  const handleStartEdit = () => {
+    setNotice('');
+    setError('');
+    setDisplayName((user?.displayName || '').trim());
+    setBusinessName(org.name || '');
+    setLegalName(org.legalName || org.name || '');
+    setTinNumber((org.tinNumber || '').trim());
+    setEntityType(org.entityType === 'company' ? 'company' : 'business');
+    setAccountingBasis(org.accountingBasis);
+    setGstRegistered(Boolean(org.gstRegistered));
+    setEditing(true);
+  };
+
+  const handleCancelEdit = () => {
+    setError('');
+    setDisplayName((user?.displayName || '').trim());
+    setBusinessName(org.name || '');
+    setLegalName(org.legalName || org.name || '');
+    setTinNumber((org.tinNumber || '').trim());
+    setEntityType(org.entityType === 'company' ? 'company' : 'business');
+    setAccountingBasis(org.accountingBasis);
+    setGstRegistered(Boolean(org.gstRegistered));
+    setEditing(false);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingProfile) return;
+
+    const cleanDisplayName = displayName.trim();
+    if (!cleanDisplayName) {
+      setError('Account name is required.');
+      return;
+    }
+
+    const cleanBusinessName = businessName.trim();
+    if (canEditOrg && !cleanBusinessName) {
+      setError('Business name is required.');
+      return;
+    }
+
+    const cleanLegalName = legalName.trim() || cleanBusinessName;
+    const cleanTin = tinNumber.trim();
+    const userChanged = cleanDisplayName !== (user?.displayName || '').trim();
+    const orgChanged =
+      canEditOrg &&
+      (cleanBusinessName !== (org.name || '').trim() ||
+        cleanLegalName !== (org.legalName || org.name || '').trim() ||
+        cleanTin !== (org.tinNumber || '').trim() ||
+        entityType !== (org.entityType === 'company' ? 'company' : 'business') ||
+        accountingBasis !== org.accountingBasis ||
+        gstRegistered !== Boolean(org.gstRegistered));
+
+    if (!userChanged && !orgChanged) {
+      setEditing(false);
+      return;
+    }
+
+    setSavingProfile(true);
+    setNotice('');
+    setError('');
+    try {
+      if (userChanged) {
+        const userRes = await mybukApi.updateUserProfile({ displayName: cleanDisplayName });
+        onUserUpdated?.(userRes.user);
+      }
+      if (orgChanged) {
+        const orgRes = await mybukApi.updateOrgSettings(org.id, {
+          name: cleanBusinessName,
+          legalName: cleanLegalName,
+          tinNumber: cleanTin,
+          entityType,
+          accountingBasis,
+          gstRegistered,
+        });
+        onOrgUpdated({ ...org, ...orgRes.organization });
+      }
+      setEditing(false);
+      setNotice('Profile updated.');
+    } catch (err: any) {
+      setError(err?.message || 'Could not update profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleEntityImageUpload = async (kind: 'signature' | 'seal', file: File) => {
+    setAssetBusy(kind);
+    setNotice('');
+    setError('');
+    try {
+      const processedDataUrl = await processUploadedSignatureOrSealFile(file, kind);
+      const payload =
+        kind === 'signature'
+          ? { eSignatureDataUrl: processedDataUrl }
+          : { commonSealDataUrl: processedDataUrl };
+      const res = await mybukApi.updateOrgSettings(org.id, payload);
+      const updatedOrg = { ...org, ...res.organization };
+      if (kind === 'signature') {
+        setESignatureDataUrl(updatedOrg.eSignatureDataUrl || processedDataUrl);
+      } else {
+        setCommonSealDataUrl(updatedOrg.commonSealDataUrl || processedDataUrl);
+      }
+      onOrgUpdated(updatedOrg);
+      setNotice(
+        kind === 'signature'
+          ? 'Entity e-Signature saved and ready for IRC forms.'
+          : 'Entity Common Seal saved and ready for IRC forms.'
+      );
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          (kind === 'signature'
+            ? 'Could not upload entity e-signature.'
+            : 'Could not upload entity common seal.')
+      );
+    } finally {
+      setAssetBusy(null);
+    }
+  };
+
+  const handleRemoveEntityImage = async (kind: 'signature' | 'seal') => {
+    setAssetBusy(kind);
+    setNotice('');
+    setError('');
+    try {
+      const payload =
+        kind === 'signature' ? { eSignatureDataUrl: '' } : { commonSealDataUrl: '' };
+      const res = await mybukApi.updateOrgSettings(org.id, payload);
+      const updatedOrg = { ...org, ...res.organization };
+      if (kind === 'signature') {
+        setESignatureDataUrl('');
+      } else {
+        setCommonSealDataUrl('');
+      }
+      onOrgUpdated(updatedOrg);
+      setNotice(
+        kind === 'signature'
+          ? 'Entity e-Signature removed.'
+          : 'Entity Common Seal removed.'
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Could not remove uploaded image.');
+    } finally {
+      setAssetBusy(null);
+    }
+  };
+
+  const hasToken = Boolean(getWorkspaceAccessToken());
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-white">Profile</h1>
+          <p className="text-sm text-gray-400 mt-0.5">
+            Account details, active entity summary, and IRC e-Signature & Common Seal
+          </p>
+        </div>
+        {onOpenSettings && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="min-h-[40px] px-4 py-2 text-xs font-semibold text-gray-200 bg-[#2b2f36] border border-gray-700 hover:border-[#f5a623] rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <Settings className="w-4 h-4 text-[#f5a623]" />
+            Company & Team Settings
+          </button>
+        )}
+      </div>
+
+      {notice && <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 text-xs rounded-xl p-3">{notice}</div>}
+      {error && <div className="bg-red-950/60 border border-red-800/80 text-red-300 text-xs rounded-xl p-3">{error}</div>}
+
+      <div className="grid lg:grid-cols-2 gap-6">
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="font-display text-sm font-semibold text-white">Account & Active Entity</div>
+            {!editing && (
+              <button
+                type="button"
+                onClick={handleStartEdit}
+                className="min-h-[40px] px-3 py-2 text-xs font-semibold text-gray-200 bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] hover:text-[#f5a623] rounded-lg inline-flex items-center gap-1.5 transition"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit
+              </button>
+            )}
+          </div>
+
+          {editing ? (
+            <form onSubmit={handleSaveProfile} className="space-y-3 text-xs">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="profile-account-name" className="block text-xs font-medium text-gray-300 mb-1">
+                    Account Name *
+                  </label>
+                  <input
+                    id="profile-account-name"
+                    type="text"
+                    required
+                    maxLength={200}
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="profile-email-readonly" className="block text-xs font-medium text-gray-300 mb-1">
+                    Signed-in Email
+                  </label>
+                  <input
+                    id="profile-email-readonly"
+                    type="text"
+                    readOnly
+                    disabled
+                    value={user?.email || org.driveConnectedEmail || '—'}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24]/60 border border-gray-800 text-gray-400 rounded-xl cursor-not-allowed"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="profile-business-name" className="block text-xs font-medium text-gray-300 mb-1">
+                    Business Name *
+                  </label>
+                  <input
+                    id="profile-business-name"
+                    type="text"
+                    required={canEditOrg}
+                    disabled={!canEditOrg}
+                    maxLength={200}
+                    value={businessName}
+                    onChange={(e) => setBusinessName(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="profile-legal-name" className="block text-xs font-medium text-gray-300 mb-1">
+                    Registered Legal Name
+                  </label>
+                  <input
+                    id="profile-legal-name"
+                    type="text"
+                    disabled={!canEditOrg}
+                    maxLength={200}
+                    value={legalName}
+                    onChange={(e) => setLegalName(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="profile-irc-tin" className="block text-xs font-medium text-gray-300 mb-1">
+                    IRC TIN Number
+                  </label>
+                  <input
+                    id="profile-irc-tin"
+                    type="text"
+                    disabled={!canEditOrg}
+                    maxLength={100}
+                    value={tinNumber}
+                    onChange={(e) => setTinNumber(e.target.value)}
+                    placeholder="e.g. 500123456"
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="profile-entity-type" className="block text-xs font-medium text-gray-300 mb-1">
+                    Entity Type
+                  </label>
+                  <select
+                    id="profile-entity-type"
+                    disabled={!canEditOrg}
+                    value={entityType}
+                    onChange={(e) => setEntityType(e.target.value === 'company' ? 'company' : 'business')}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50"
+                  >
+                    <option value="business">Business / Sole Trader (Form I)</option>
+                    <option value="company">Company (Form C)</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="profile-accounting-basis" className="block text-xs font-medium text-gray-300 mb-1">
+                    Accounting Basis
+                  </label>
+                  <select
+                    id="profile-accounting-basis"
+                    disabled={!canEditOrg}
+                    value={accountingBasis}
+                    onChange={(e) => setAccountingBasis(e.target.value === 'cash' ? 'cash' : 'accrual')}
+                    className="w-full min-h-[40px] px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:opacity-50"
+                  >
+                    <option value="accrual">Accrual</option>
+                    <option value="cash">Cash Basis</option>
+                  </select>
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="flex items-center gap-2 text-xs text-gray-300">
+                    <input
+                      type="checkbox"
+                      disabled={!canEditOrg}
+                      checked={gstRegistered}
+                      onChange={(e) => setGstRegistered(e.target.checked)}
+                      className="rounded border-gray-600 accent-[#f5a623]"
+                    />
+                    GST Registered (10%)
+                  </label>
+                </div>
+              </div>
+
+              {!canEditOrg && (
+                <p className="text-[11px] text-gray-400">
+                  Only an Owner or Admin can edit business entity details.
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-800">
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  disabled={savingProfile}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-gray-300 bg-[#1c1f24] border border-gray-700 hover:bg-gray-800 rounded-xl transition disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  aria-busy={savingProfile}
+                  className="min-h-[40px] px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl transition disabled:opacity-50"
+                >
+                  {savingProfile ? 'Saving...' : 'Save Profile'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="divide-y divide-gray-800 text-xs">
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">Account Name</span>
+                <span className="font-medium text-white text-right">{user?.displayName || 'MyBUK Account'}</span>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">Signed-in Email</span>
+                <span className="font-medium text-white text-right truncate">{user?.email || org.driveConnectedEmail || '—'}</span>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">Workspace Connection</span>
+                <div className="flex items-center gap-2 text-right">
+                  <span className="text-gray-200">
+                    {getWorkspaceMailLabel()} · {getWorkspaceDriveLabel()} · {hasToken ? 'Connected' : 'Reconnect required'}
+                  </span>
+                  {onRefreshConnection && (
+                    <button
+                      type="button"
+                      onClick={onRefreshConnection}
+                      disabled={refreshBusy}
+                      aria-label="Refresh workspace connection"
+                      title="Refresh workspace connection"
+                      className="w-10 h-10 rounded-lg bg-[#1c1f24] border border-gray-700 hover:border-[#f5a623] text-gray-300 hover:text-[#f5a623] inline-flex items-center justify-center transition disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshBusy ? 'animate-spin' : ''}`} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">Business Name</span>
+                <span className="font-medium text-white text-right">{org.name}</span>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">Registered Legal Name</span>
+                <span className="font-medium text-white text-right">{org.legalName || org.name}</span>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">Entity Type</span>
+                <span className="text-gray-200 text-right">
+                  {org.entityType === 'company' ? 'Company (IRC Form C)' : 'Business / Sole Trader (IRC Form I)'}
+                </span>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">IRC TIN Number</span>
+                <span className="font-ledger text-white text-right">{(org.tinNumber || '').trim() || 'Not set'}</span>
+              </div>
+              <div className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-gray-400">Accounting Setup</span>
+                <span className="text-gray-200 text-right">
+                  {org.currency} · {org.accountingBasis === 'accrual' ? 'Accrual' : 'Cash Basis'} · {org.gstRegistered ? 'GST Registered (10%)' : 'GST Not Registered'}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-5 space-y-4">
+          <div>
+            <div className="font-display text-sm font-semibold text-white">Entity e-Signature & Common Seal</div>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Background is removed automatically on upload and placed onto Form G1, S1, S2, S6, Form C, and Form I returns.
+            </p>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div className="bg-[#1c1f24] border border-gray-700 rounded-xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-gray-200">Entity e-Signature</span>
+                <div className="flex items-center gap-1.5">
+                  <UploadActionMenu
+                    label=""
+                    ariaLabel="Upload Entity e-Signature"
+                    fileAccept="image/*"
+                    photoAccept="image/*"
+                    disabled={assetBusy !== null}
+                    onFileSelected={(file) => void handleEntityImageUpload('signature', file)}
+                    className="w-10 h-10 bg-[#2b2f36] border border-gray-700 hover:border-[#f5a623] text-gray-100 rounded-lg inline-flex items-center justify-center transition disabled:opacity-50"
+                  />
+                  {eSignatureDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveEntityImage('signature')}
+                      disabled={assetBusy !== null}
+                      aria-label="Remove Entity e-Signature"
+                      title="Remove Entity e-Signature"
+                      className="w-10 h-10 bg-[#2b2f36] border border-gray-700 hover:border-red-500/70 text-gray-400 hover:text-red-300 rounded-lg inline-flex items-center justify-center transition disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              {eSignatureDataUrl ? (
+                <div className="h-32 bg-[conic-gradient(#eef2f7_90deg,#ffffff_90deg_180deg,#eef2f7_180deg_270deg,#ffffff_270deg)] bg-[length:14px_14px] rounded-lg border border-gray-600/60 flex items-center justify-center p-2 overflow-hidden">
+                  <img
+                    src={eSignatureDataUrl}
+                    alt="Entity e-Signature preview"
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="h-32 rounded-lg border border-dashed border-gray-700 flex items-center justify-center text-[11px] text-gray-500 px-3 text-center">
+                  {assetBusy === 'signature' ? 'Removing background & saving...' : 'No e-Signature uploaded'}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-[#1c1f24] border border-gray-700 rounded-xl p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-gray-200">Entity Common Seal</span>
+                <div className="flex items-center gap-1.5">
+                  <UploadActionMenu
+                    label=""
+                    ariaLabel="Upload Entity Common Seal"
+                    fileAccept="image/*"
+                    photoAccept="image/*"
+                    disabled={assetBusy !== null}
+                    onFileSelected={(file) => void handleEntityImageUpload('seal', file)}
+                    className="w-10 h-10 bg-[#2b2f36] border border-gray-700 hover:border-[#f5a623] text-gray-100 rounded-lg inline-flex items-center justify-center transition disabled:opacity-50"
+                  />
+                  {commonSealDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveEntityImage('seal')}
+                      disabled={assetBusy !== null}
+                      aria-label="Remove Entity Common Seal"
+                      title="Remove Entity Common Seal"
+                      className="w-10 h-10 bg-[#2b2f36] border border-gray-700 hover:border-red-500/70 text-gray-400 hover:text-red-300 rounded-lg inline-flex items-center justify-center transition disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              {commonSealDataUrl ? (
+                <div className="h-32 bg-[conic-gradient(#eef2f7_90deg,#ffffff_90deg_180deg,#eef2f7_180deg_270deg,#ffffff_270deg)] bg-[length:14px_14px] rounded-lg border border-gray-600/60 flex items-center justify-center p-2 overflow-hidden">
+                  <img
+                    src={commonSealDataUrl}
+                    alt="Entity Common Seal preview"
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="h-32 rounded-lg border border-dashed border-gray-700 flex items-center justify-center text-[11px] text-gray-500 px-3 text-center">
+                  {assetBusy === 'seal' ? 'Removing background & saving...' : 'No Common Seal uploaded'}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function SettingsAndAuditView({
   org,
   organizations,
@@ -2201,7 +2777,7 @@ export function SettingsAndAuditView({
   onRefresh?: () => void;
 }) {
   const [name, setName] = useState(org.name);
-  const [tinNumber, setTinNumber] = useState(org.tinNumber);
+  const [tinNumber, setTinNumber] = useState((org.tinNumber || '').trim());
   const [industrySelections, setIndustrySelections] = useState<IndustryId[]>(() =>
     getIndustryIds(org.industries, org.industry)
   );
@@ -2253,14 +2829,26 @@ export function SettingsAndAuditView({
   };
 
   useEffect(() => {
+    void loadExtra();
+  }, [org.id]);
+
+  useEffect(() => {
     setName(org.name);
-    setTinNumber(org.tinNumber);
+    setTinNumber((org.tinNumber || '').trim());
     setIndustrySelections(getIndustryIds(org.industries, org.industry));
     setGstRegistered(org.gstRegistered);
     setAccountingBasis(org.accountingBasis);
     setSubscriptionPlan(org.subscriptionPlan);
-    void loadExtra();
-  }, [org.id]);
+  }, [
+    org.id,
+    org.name,
+    org.tinNumber,
+    org.industry,
+    org.industries,
+    org.gstRegistered,
+    org.accountingBasis,
+    org.subscriptionPlan,
+  ]);
 
   const selectedIndustryIds = getIndustryIds(industrySelections);
   const selectedIndustryProfiles = getIndustryProfiles(selectedIndustryIds);
@@ -2363,7 +2951,7 @@ export function SettingsAndAuditView({
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">IRC TIN Number</label>
-              <input type="text" value={tinNumber} onChange={(e) => setTinNumber(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
+              <input type="text" value={tinNumber || ''} placeholder="e.g. 500123456" onChange={(e) => setTinNumber(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl font-ledger focus:border-[#f5a623] focus:outline-none" />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">Industries</label>

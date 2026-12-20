@@ -674,6 +674,7 @@ export async function runAiAccountantChat(params: {
   currency: string;
   accountingBasis: string;
   country: string;
+  registeredEmail?: string;
   question: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   isFirstConversation?: boolean;
@@ -748,11 +749,14 @@ export async function runAiAccountantChat(params: {
     isSuspense: r.isSuspense,
   }));
 
+  const cleanRegisteredEmail = String(params.registeredEmail || '').trim().toLowerCase();
+
   const contextSnapshot = {
     organization: params.organizationName,
     currency: params.currency,
     country: params.country,
     accountingBasis: params.accountingBasis,
+    registeredEmail: cleanRegisteredEmail,
     activeScreen: params.screenContext || params.financialContext.screenContext || null,
     period: { startDate: tb.startDate, endDate: tb.endDate },
     trialBalanceValidated: tb.isBalanced,
@@ -890,7 +894,7 @@ STRICT ACCOUNTING & INTEGRITY RULES:
 10. Use the supplied transaction-level records to explain unusual balances and movements; do not infer causes from totals alone.
 12. When the user asks to record, adjust, or accrue a transaction, you may prepare a balanced draft journal entry in "draftJournal" (debits MUST equal credits, using exact accountId values from chartOfAccounts), and clearly tell the user that their approval is required to post it.
 13. When the user asks to create an action item, task, follow-up, or reminder, prepare a structured draft in "draftTask" (setting hasDraftTask=true) with category (operations|finance|compliance|people|sales|property), priority (low|medium|high|urgent), optional dueDate (YYYY-MM-DD), linkedModule, and notes, and tell the user they can approve adding it to Business Manager.
-14. Incoming-Email-Reply Policy: Jasper may prepare "draftEmail" (setting hasDraftEmail=true) for ALL legitimate incoming emails present in inboxEmails (from customers, suppliers, partners, job applicants, landlords, staff, or general business contacts), and ONLY when replying directly to an incoming email in inboxEmails. NEVER prepare a "draftEmail" for subscriptions, newsletters, mailing lists, promotional blasts, or generic/automated/no-reply emails (e.g., noreply@, notifications@, automated alerts, verification/OTP codes, or auto-replies), and NEVER prepare unsolicited outbound emails with no matching incoming email in inboxEmails. If the user asks to reply to a subscription/generic automated email or write to someone not in inboxEmails, set hasDraftEmail=false and explain clearly. When replying to an eligible email in inboxEmails, lock toEmail to that sender's fromEmail, populate replyToMessageId, replyToThreadId, inReplyToHeader (from internetMessageId), referencesHeader (from references), subject starting with "Re: ", and intent ("quote" | "invoice" | "vacancy" | "inquiry" | "followup"), and note that invoices/quotes must be approved and user confirmation is required before sending.
+14. Incoming-Email-Reply Policy: Jasper may prepare "draftEmail" (setting hasDraftEmail=true) for ALL legitimate incoming emails present in inboxEmails (from customers, suppliers, partners, job applicants, landlords, staff, test emails, greetings, or general business contacts), and ONLY when replying directly to an incoming email in inboxEmails. If an email in inboxEmails is a test message, short greeting, or general inquiry from a real sender, ALWAYS prepare a polite, helpful reply in "draftEmail" (setting hasDraftEmail=true). NEVER prepare a "draftEmail" for subscriptions, newsletters, mailing lists, promotional blasts, or generic/automated/no-reply emails (e.g., noreply@, notifications@, automated alerts, verification/OTP codes, or auto-replies), and NEVER prepare unsolicited outbound emails with no matching incoming email in inboxEmails. If the user asks to reply to a subscription/generic automated email or write to someone not in inboxEmails, set hasDraftEmail=false and explain clearly. When replying to an eligible email in inboxEmails, ALWAYS reply from the user's registered email by setting draftEmail.fromEmail to registeredEmail (when present in contextSnapshot), lock toEmail to that sender's fromEmail, populate replyToMessageId, replyToThreadId, inReplyToHeader (from internetMessageId), referencesHeader (from references), subject starting with "Re: ", and intent ("quote" | "invoice" | "vacancy" | "inquiry" | "followup"), and note that invoices/quotes must be approved and user confirmation is required before sending.
 15. Return valid JSON matching the response schema.
 BUSINESS INTELLIGENCE, COMPLIANCE & INDUSTRY RULES:
 16. moduleData.businessProfile describes this business (structure, industries, TIN, GST status, financial year, active capabilities). Adapt your help to its industries and activeCapabilities; do not offer features irrelevant to this business. If missingProfileFields is non-empty and relevant to the question (for example a TIN for tax, or a registration number for an IPA return), ask the user to supply it.
@@ -999,6 +1003,7 @@ ${params.question}`;
           draftEmail: {
             type: Type.OBJECT,
             properties: {
+              fromEmail: { type: Type.STRING },
               toEmail: { type: Type.STRING },
               recipientName: { type: Type.STRING },
               subject: { type: Type.STRING },
@@ -1050,49 +1055,88 @@ ${params.question}`;
   const eligibleInbox = contextSnapshot.inboxEmails || [];
 
   if (parsed?.hasDraftEmail && parsed?.draftEmail) {
-    const draft = parsed.draftEmail;
-    const draftMsgId = String(draft.replyToMessageId || '').trim();
-    const draftThreadId = String(draft.replyToThreadId || '').trim();
-    const draftTo = String(draft.toEmail || '').trim().toLowerCase();
-    const draftSubjectClean = String(draft.subject || '')
-      .replace(/^\s*re:\s*/i, '')
-      .trim()
-      .toLowerCase();
-
-    const matched =
-      (draftMsgId ? eligibleInbox.find((m) => m.messageId === draftMsgId) : undefined) ||
-      (draftThreadId ? eligibleInbox.find((m) => m.threadId === draftThreadId) : undefined) ||
-      (draftTo && draftSubjectClean
-        ? eligibleInbox.find((m) => {
-            const mSubj = String(m.subject || '').replace(/^\s*re:\s*/i, '').trim().toLowerCase();
-            return (
-              m.fromEmail.toLowerCase() === draftTo &&
-              Boolean(mSubj) &&
-              (mSubj.includes(draftSubjectClean) || draftSubjectClean.includes(mSubj))
-            );
-          })
-        : undefined) ||
-      (draftTo
-        ? eligibleInbox.find(
-            (m) => m.fromEmail.toLowerCase() === draftTo && m.isUnread
-          ) || eligibleInbox.find((m) => m.fromEmail.toLowerCase() === draftTo)
-        : undefined);
-
-    if (!matched) {
+    const matchedDraft = matchDraftEmailToInbox(
+      parsed.draftEmail,
+      eligibleInbox,
+      cleanRegisteredEmail
+    );
+    if (!matchedDraft) {
       parsed.hasDraftEmail = false;
       parsed.draftEmail = null;
     } else {
-      parsed.draftEmail = {
-        ...draft,
-        toEmail: matched.fromEmail,
-        recipientName: draft.recipientName || matched.fromName || matched.fromEmail,
-        replyToMessageId: matched.messageId,
-        replyToThreadId: matched.threadId,
-        inReplyToHeader: matched.internetMessageId || draft.inReplyToHeader || '',
-        referencesHeader: matched.references || draft.referencesHeader || '',
-      };
+      parsed.draftEmail = matchedDraft;
     }
   }
 
   return parsed;
+}
+
+export interface EligibleInboxSnapshotItem {
+  messageId: string;
+  threadId: string;
+  internetMessageId?: string;
+  references?: string;
+  fromName?: string;
+  fromEmail: string;
+  subject?: string;
+  isUnread?: boolean;
+}
+
+export function matchDraftEmailToInbox(
+  draft: Record<string, any>,
+  eligibleInbox: EligibleInboxSnapshotItem[],
+  registeredEmail?: string
+): Record<string, any> | null {
+  if (!draft || eligibleInbox.length === 0) return null;
+  const cleanRegisteredEmail = String(registeredEmail || '').trim().toLowerCase();
+  const draftMsgId = String(draft.replyToMessageId || '').trim();
+  const draftThreadId = String(draft.replyToThreadId || '').trim();
+  const draftTo = String(draft.toEmail || '').trim().toLowerCase();
+  const draftSubjectClean = String(draft.subject || '')
+    .replace(/^\s*re:\s*/i, '')
+    .trim()
+    .toLowerCase();
+
+  const matched =
+    (draftMsgId ? eligibleInbox.find((m) => m.messageId === draftMsgId) : undefined) ||
+    (draftThreadId ? eligibleInbox.find((m) => m.threadId === draftThreadId) : undefined) ||
+    (draftTo && draftSubjectClean
+      ? eligibleInbox.find((m) => {
+          const mSubj = String(m.subject || '').replace(/^\s*re:\s*/i, '').trim().toLowerCase();
+          return (
+            m.fromEmail.toLowerCase() === draftTo &&
+            Boolean(mSubj) &&
+            (mSubj.includes(draftSubjectClean) || draftSubjectClean.includes(mSubj))
+          );
+        })
+      : undefined) ||
+    (draftTo
+      ? eligibleInbox.find(
+          (m) => m.fromEmail.toLowerCase() === draftTo && m.isUnread
+        ) || eligibleInbox.find((m) => m.fromEmail.toLowerCase() === draftTo)
+      : undefined) ||
+    (eligibleInbox.length === 1 &&
+    (!draftTo ||
+      eligibleInbox[0].fromEmail.toLowerCase() === draftTo ||
+      draftSubjectClean ===
+        String(eligibleInbox[0].subject || '')
+          .replace(/^\s*re:\s*/i, '')
+          .trim()
+          .toLowerCase())
+      ? eligibleInbox[0]
+      : undefined);
+
+  if (!matched) return null;
+
+  return {
+    ...draft,
+    fromEmail:
+      cleanRegisteredEmail || String(draft.fromEmail || '').trim().toLowerCase(),
+    toEmail: matched.fromEmail,
+    recipientName: draft.recipientName || matched.fromName || matched.fromEmail,
+    replyToMessageId: matched.messageId,
+    replyToThreadId: matched.threadId,
+    inReplyToHeader: matched.internetMessageId || draft.inReplyToHeader || '',
+    referencesHeader: matched.references || draft.referencesHeader || '',
+  };
 }

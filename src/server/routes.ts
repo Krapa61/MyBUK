@@ -76,6 +76,7 @@ export function createMyBukRouter(): express.Router {
       const currency = String(req.body?.currency || 'PGK').trim();
       const accountingBasis = String(req.body?.accountingBasis || 'accrual').trim();
       const country = String(req.body?.country || 'Papua New Guinea').trim();
+      const registeredEmail = String(req.user?.email || req.body?.registeredEmail || '').trim().toLowerCase();
       const question = String(req.body?.question || '').trim();
       const history = Array.isArray(req.body?.history) ? req.body.history : [];
       const financialContext = req.body?.financialContext;
@@ -90,6 +91,7 @@ export function createMyBukRouter(): express.Router {
         currency,
         accountingBasis,
         country,
+        registeredEmail,
         question,
         history,
         isFirstConversation: Boolean(req.body?.isFirstConversation),

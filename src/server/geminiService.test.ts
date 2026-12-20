@@ -5,6 +5,7 @@ import {
   buildRetrySchedule,
   GeminiServiceError,
   getThinkingConfigForModel,
+  matchDraftEmailToInbox,
   parseGeminiError,
 } from './geminiService.ts';
 
@@ -76,4 +77,45 @@ test('parseGeminiError preserves timeout messages and distinguishes 503 high dem
   assert.equal(billingParsed.isTransient, false);
   assert.match(billingParsed.userMessage, /Settings > Secrets/i);
   assert.match(billingParsed.userMessage, /billing/i);
+});
+
+test('matchDraftEmailToInbox locks fromEmail to registeredEmail and matches single test email even if replyToMessageId is omitted', () => {
+  const matched = matchDraftEmailToInbox(
+    {
+      fromEmail: 'someoneelse@example.com',
+      toEmail: 'sender@example.com',
+      subject: 'Re: Test email',
+      bodyText: 'Got your test message!',
+    },
+    [
+      {
+        messageId: 'msg-123',
+        threadId: 'thread-456',
+        internetMessageId: '<msg-123@mail.example.com>',
+        fromName: 'Tester',
+        fromEmail: 'sender@example.com',
+        subject: 'Test email',
+        isUnread: true,
+      },
+    ],
+    'krapawid61@gmail.com'
+  );
+
+  assert.ok(matched);
+  assert.equal(matched?.fromEmail, 'krapawid61@gmail.com');
+  assert.equal(matched?.toEmail, 'sender@example.com');
+  assert.equal(matched?.replyToMessageId, 'msg-123');
+  assert.equal(matched?.replyToThreadId, 'thread-456');
+  assert.equal(matched?.inReplyToHeader, '<msg-123@mail.example.com>');
+
+  const unmatched = matchDraftEmailToInbox(
+    {
+      toEmail: 'nobody@example.com',
+      subject: 'Re: Unknown',
+      bodyText: 'Hello',
+    },
+    [],
+    'krapawid61@gmail.com'
+  );
+  assert.equal(unmatched, null);
 });

@@ -6,6 +6,21 @@ import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvid
 import { sendWorkspaceEmail, syncDriveFolderInteraction } from '../lib/workspaceClient';
 import { Modal } from './Modal';
 import { StatusDotLabel, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
+import {
+  IRC_TIN_BOX_SPECS,
+  buildFilledOfficialIrcPdfBytes,
+  drawTinDigitsInBoxes,
+  stampComputationDateOnPdf,
+  stampEntitySignAndSealOnPdf,
+} from '../lib/ircFormSigning';
+
+const uint8ArrayToBase64 = (bytes: Uint8Array): string => {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+};
 
 const darkInput = 'px-3 py-1.5 text-xs bg-[#1c1f24] text-gray-100 border border-gray-700 rounded-lg focus:outline-none focus:border-[#f5a623]';
 
@@ -1505,6 +1520,7 @@ export function TaxationView({
   onRefresh,
   onOrgUpdated,
   onFilingCreated,
+  onOpenProfile,
 }: {
   org: Organization;
   configs: any[];
@@ -1520,6 +1536,7 @@ export function TaxationView({
   onRefresh: () => void;
   onOrgUpdated?: (org: Organization) => void;
   onFilingCreated?: (filing: any) => void;
+  onOpenProfile?: () => void;
 }) {
   const [startDate, setStartDate] = useState(`${new Date().getUTCFullYear()}-01-01`);
   const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10));
@@ -1531,7 +1548,7 @@ export function TaxationView({
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
   const [filingMessage, setFilingMessage] = useState('');
-  const [taxTinNumber, setTaxTinNumber] = useState(org.tinNumber || '');
+  const [taxTinNumber, setTaxTinNumber] = useState((org.tinNumber || '').trim());
   const [previewFiling, setPreviewFiling] = useState<any | null>(null);
   const [officialPdfUrl, setOfficialPdfUrl] = useState('');
   const [previewUnsaved, setPreviewUnsaved] = useState(false);
@@ -1539,8 +1556,8 @@ export function TaxationView({
   const [preparedFilings, setPreparedFilings] = useState<any[]>(filings);
 
   useEffect(() => {
-    setTaxTinNumber(org.tinNumber || '');
-  }, [org.tinNumber]);
+    setTaxTinNumber((org.tinNumber || '').trim());
+  }, [org.id, org.tinNumber]);
 
   useEffect(() => {
     setPreparedFilings((current) => {
@@ -1580,115 +1597,17 @@ export function TaxationView({
       try {
         const response = await fetch(templateUrl);
         if (!response.ok) throw new Error(`Official form not found (${response.status})`);
-        const pdf = await PDFDocument.load(await response.arrayBuffer());
-        const font = await pdf.embedFont(StandardFonts.Helvetica);
-        const pages = pdf.getPages();
-        const first = pages[0];
-        const name = org.legalName || org.name;
-        const tin = org.tinNumber || '';
-        const periodStart = previewFiling.startDate || '';
-        const periodEnd = previewFiling.endDate || '';
-        const previewData = previewFiling.previewData || {};
-        const pgk = (cents: number) => (Number(cents) / 100).toLocaleString('en-PG', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
+        const taxType = String(previewFiling.taxType || '') as 'gst' | 'paye' | 'paye_s6' | 'income_tax';
+        const bytes = await buildFilledOfficialIrcPdfBytes({
+          templateBytes: await response.arrayBuffer(),
+          taxType,
+          entityType: org.entityType === 'company' ? 'company' : 'business',
+          orgName: org.legalName || org.name,
+          tinNumber: (org.tinNumber || taxTinNumber || '').trim(),
+          filing: previewFiling,
+          eSignatureDataUrl: org.eSignatureDataUrl || '',
+          commonSealDataUrl: org.commonSealDataUrl || '',
         });
-        const liability = pgk(previewFiling.estimatedLiabilityCents || 0);
-        const draw = (page: typeof first, text: string, x: number, y: number, size = 8) => {
-          page.drawText(String(text || ''), { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
-        };
-        const drawFit = (
-          page: typeof first,
-          text: string,
-          x: number,
-          y: number,
-          maxWidth: number,
-          preferredSize = 8
-        ) => {
-          const value = String(text || '');
-          let size = preferredSize;
-          while (size > 5.5 && font.widthOfTextAtSize(value, size) > maxWidth) {
-            size -= 0.5;
-          }
-          page.drawText(value, { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
-        };
-
-        if (String(previewFiling.taxType) === 'gst') {
-          drawFit(first, name, 180, 657, 300, 9);
-          drawFit(first, tin, 508, 750, 88, 9);
-          drawFit(first, periodStart.slice(5, 7), 205, 447, 42, 9);
-          drawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 9);
-          draw(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 8);
-          draw(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 8);
-          draw(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 8);
-          draw(first, pgk(previewData.taxableSalesCents || 0), 445, 323, 8);
-          draw(first, pgk(previewFiling.outputTaxCents || 0), 445, 303, 8);
-          draw(first, pgk(previewData.deferredImportLiabilitiesCents || 0), 445, 283, 8);
-          draw(first, pgk(previewData.gstPaidOnInputsCents || previewFiling.inputTaxCents || 0), 445, 249, 8);
-          draw(first, pgk(previewData.gstPaidExemptSalesCents || 0), 445, 229, 8);
-          draw(first, pgk(previewData.gstPaidPrivatePurposesCents || 0), 445, 209, 8);
-          draw(first, pgk(previewFiling.inputTaxCents || 0), 445, 169, 8);
-          draw(first, pgk(previewFiling.outputTaxCents || 0), 445, 138, 8);
-          draw(first, pgk(previewFiling.inputTaxCents || 0), 445, 118, 8);
-          draw(first, liability, 445, 94, 9);
-          draw(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 8);
-          if (pages[1]) {
-            draw(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 8);
-            draw(pages[1], liability, 445, 394, 9);
-          }
-          if (pages[2]) draw(pages[2], name, 180, 657, 9);
-        } else if (String(previewFiling.taxType) === 'paye') {
-          drawFit(first, name, 175, 638, 300, 9);
-          drawFit(first, tin, 508, 708, 88, 9);
-          drawFit(first, previewData.establishment || 'Head Office', 175, 450, 180, 8);
-          drawFit(first, periodEnd.slice(5, 7), 245, 427, 42, 9);
-          drawFit(first, periodEnd.slice(0, 4), 455, 427, 80, 9);
-          draw(first, String(previewData.employeeCount || 0), 365, 393, 9);
-          draw(first, pgk(previewData.totalGrossCents || 0), 390, 375, 9);
-          draw(first, String(previewData.employeesWithPayeCount || 0), 365, 353, 9);
-          draw(first, pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 9);
-          draw(first, pgk(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 390, 282, 9);
-          if (pages[1]) {
-            drawFit(pages[1], name, 175, 638, 300, 9);
-            drawFit(pages[1], tin, 508, 708, 88, 9);
-            drawFit(pages[1], periodEnd.slice(5, 7), 245, 427, 42, 9);
-            drawFit(pages[1], periodEnd.slice(0, 4), 455, 427, 80, 9);
-            draw(pages[1], String(previewData.employeeCount || 0), 365, 393, 9);
-            draw(pages[1], pgk(previewData.totalGrossCents || 0), 390, 375, 9);
-            draw(pages[1], String(previewData.employeesWithPayeCount || 0), 365, 353, 9);
-            draw(pages[1], pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 9);
-            draw(pages[1], pgk(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 390, 282, 9);
-          }
-        } else if (String(previewFiling.taxType) === 'paye_s6') {
-          drawFit(first, name, 180, 610, 300, 9);
-          drawFit(first, tin, 500, 760, 88, 9);
-          draw(first, '1 January', 245, 430, 8);
-          draw(first, `31 December ${periodEnd.slice(0, 4)}`, 400, 430, 8);
-          draw(first, periodEnd.slice(0, 4), 500, 430, 8);
-          const monthly = Array.isArray(previewData.monthly) ? previewData.monthly : [];
-          const amountByMonth = new Map<number, number>(
-            monthly.map((row: any) => [Number(row.month), Number(row.amountCents || 0)])
-          );
-          for (let month = 1; month <= 6; month += 1) {
-            draw(first, pgk(amountByMonth.get(month) || 0), 125, 352 - (month - 1) * 18, 8);
-          }
-          for (let month = 7; month <= 12; month += 1) {
-            draw(first, pgk(amountByMonth.get(month) || 0), 445, 352 - (month - 7) * 18, 8);
-          }
-          draw(first, pgk(previewData.totalDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 445, 214, 9);
-          draw(first, new Date().toISOString().slice(0, 10), 400, 90, 8);
-        } else if (String(previewFiling.taxType) === 'income_tax') {
-          drawFit(first, name, 180, 720, 260, 9);
-          drawFit(first, tin, 470, 720, 100, 9);
-          drawFit(first, periodStart, 180, 695, 100, 8);
-          drawFit(first, periodEnd, 470, 695, 100, 8);
-          draw(first, pgk(previewData.assessableIncomeCents || previewFiling.outputTaxCents || 0), 470, 650, 9);
-          draw(first, pgk(previewData.allowableDeductionsCents || previewFiling.inputTaxCents || 0), 470, 625, 9);
-          draw(first, pgk(previewData.taxableProfitCents || 0), 470, 600, 9);
-          draw(first, liability, 470, 575, 9);
-        }
-
-        const bytes = await pdf.save();
         const pdfBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
         createdUrl = URL.createObjectURL(new Blob([pdfBuffer], { type: 'application/pdf' }));
         if (!cancelled) setOfficialPdfUrl(createdUrl);
@@ -1702,7 +1621,16 @@ export function TaxationView({
       cancelled = true;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [previewFiling, org.legalName, org.name, org.tinNumber, org.currency]);
+  }, [
+    previewFiling,
+    org.legalName,
+    org.name,
+    org.tinNumber,
+    org.entityType,
+    org.eSignatureDataUrl,
+    org.commonSealDataUrl,
+    taxTinNumber,
+  ]);
 
   const getSubmissionRecipient = (taxType: string) => {
 
@@ -1724,7 +1652,7 @@ export function TaxationView({
     );
   };
 
-  const buildMappedFormFields = (taxType: typeof filingType) => {
+  const buildMappedFormFields = (taxType: typeof filingType, resolvedTin = taxTinNumber.trim() || (org.tinNumber || '').trim()) => {
     const liability = taxType === 'gst'
       ? liveEstimates?.netGstEstimatedCents || 0
       : taxType === 'paye'
@@ -1736,7 +1664,7 @@ export function TaxationView({
             : 0;
     const common = [
       { fieldName: 'Name of Taxpayer', value: org.legalName || org.name, confidence: 'mapped' },
-      { fieldName: 'Taxpayer Identification Number (TIN)', value: org.tinNumber || '', confidence: org.tinNumber ? 'mapped' : 'review' },
+      { fieldName: 'Taxpayer Identification Number (TIN)', value: resolvedTin, confidence: resolvedTin ? 'mapped' : 'review' },
       { fieldName: 'Period / Return Label', value: periodLabel, confidence: 'mapped' },
       { fieldName: 'Period Start Date', value: startDate, confidence: 'mapped' },
       { fieldName: 'Period End Date', value: endDate, confidence: 'mapped' },
@@ -1792,10 +1720,14 @@ export function TaxationView({
       setFilingMessage('Enter the organization IRC TIN before preparing or submitting a tax return.');
       return;
     }
+    let effectiveOrg = org;
     if (enteredTin !== (org.tinNumber || '').trim()) {
       try {
         const result = await mybukApi.updateOrgSettings(org.id, { tinNumber: enteredTin });
-        if (result?.organization && onOrgUpdated) onOrgUpdated(result.organization);
+        if (result?.organization) {
+          effectiveOrg = { ...org, ...result.organization };
+          if (onOrgUpdated) onOrgUpdated(effectiveOrg);
+        }
       } catch (err: any) {
         setFilingMessage(err?.message || 'Unable to save the IRC TIN.');
         return;
@@ -1813,7 +1745,7 @@ export function TaxationView({
         submissionEmail: submissionEmail.trim(),
         remittanceFileName: remittanceFile?.name || '',
         uploadedFormFileName: '',
-        mappedFormFields: buildMappedFormFields(filingType),
+        mappedFormFields: buildMappedFormFields(filingType, enteredTin),
         persist: false,
       });
       if (result?.filing) {
@@ -1824,7 +1756,7 @@ export function TaxationView({
         );
       }
       void syncDriveFolderInteraction({
-        org,
+        org: effectiveOrg,
         folderPath: ['Tax Records', (endDate || new Date().toISOString()).slice(0, 4)],
         onRootSynced: (_, upd) => {
           if (upd && onOrgUpdated) onOrgUpdated(upd);
@@ -1927,6 +1859,57 @@ export function TaxationView({
         });
       }
 
+      const resolvedTin = (org.tinNumber || enteredTin || '').trim();
+      const templateByType: Record<string, { url: string; fileName: string }> = {
+        gst: {
+          url: '/official-forms/IRC-G1-Goods-and-Services-Tax-Return.pdf',
+          fileName: `IRC-G1-Return-${filing.endDate}.pdf`,
+        },
+        paye: {
+          url: '/official-forms/IRC-S2-Salary-Wages-Tax-Remittance.pdf',
+          fileName: `IRC-S2-Remittance-${filing.endDate}.pdf`,
+        },
+        paye_s6: {
+          url: '/official-forms/IRC-S6-Annual-Reconciliation.pdf',
+          fileName: `IRC-S6-Reconciliation-${filing.endDate}.pdf`,
+        },
+        income_tax: {
+          url:
+            org.entityType === 'company'
+              ? '/official-forms/IRC-Form-C-2023.pdf'
+              : '/official-forms/IRC-Form-I-2023.pdf',
+          fileName:
+            org.entityType === 'company'
+              ? `IRC-Form-C-2023-${filing.endDate}.pdf`
+              : `IRC-Form-I-2023-${filing.endDate}.pdf`,
+        },
+      };
+      const formTemplate = templateByType[taxType];
+      if (formTemplate) {
+        try {
+          const response = await fetch(formTemplate.url);
+          if (response.ok) {
+            const officialBytes = await buildFilledOfficialIrcPdfBytes({
+              templateBytes: await response.arrayBuffer(),
+              taxType: taxType as 'gst' | 'paye' | 'paye_s6' | 'income_tax',
+              entityType: org.entityType === 'company' ? 'company' : 'business',
+              orgName: org.legalName || org.name,
+              tinNumber: resolvedTin,
+              filing,
+              eSignatureDataUrl: org.eSignatureDataUrl || '',
+              commonSealDataUrl: org.commonSealDataUrl || '',
+            });
+            attachments.push({
+              fileName: formTemplate.fileName,
+              mimeType: 'application/pdf',
+              base64: uint8ArrayToBase64(officialBytes),
+            });
+          }
+        } catch {
+          // Proceed with CSV & S1 attachments if template fetch is unavailable
+        }
+      }
+
       if (taxType === 'paye') {
         const s1Statements = Array.isArray(filing.previewData?.s1Statements)
           ? filing.previewData.s1Statements
@@ -1950,22 +1933,35 @@ export function TaxationView({
                       color: rgb(0.05, 0.05, 0.05),
                     });
                   };
-                  draw(String(statement.fullName || 'Employee'), 180, 650, 9);
-                  draw(String(statement.tinNumber || '—'), 470, 650, 9);
-                  draw(String(statement.periodStart || filing.startDate), 180, 625, 8);
-                  draw(String(statement.periodEnd || filing.endDate), 470, 625, 8);
-                  draw((Number(statement.grossCents || 0) / 100).toFixed(2), 470, 575, 9);
-                  draw((Number(statement.payeCents || 0) / 100).toFixed(2), 470, 550, 9);
+                  draw(org.legalName || org.name, 145, 635, 9);
+                  drawTinDigitsInBoxes(first, resolvedTin, IRC_TIN_BOX_SPECS.paye_s1, font);
+                  draw(String(statement.fullName || 'Employee'), 176, 520, 9);
+                  drawTinDigitsInBoxes(
+                    first,
+                    String(statement.tinNumber || ''),
+                    { startX: 396.5, boxWidth: 19.2, count: 9, y: 539.0, size: 9.5 },
+                    font
+                  );
+                  draw(String(statement.periodStart || filing.startDate), 298, 324, 8);
+                  draw(String(statement.periodEnd || filing.endDate), 458, 324, 8);
+                  draw((Number(statement.grossCents || 0) / 100).toFixed(2), 30, 382, 9);
+                  draw((Number(statement.payeCents || 0) / 100).toFixed(2), 472, 382, 9);
                 }
+                await stampComputationDateOnPdf({
+                  pdf: s1Pdf,
+                  taxType: 'paye_s1',
+                });
+                await stampEntitySignAndSealOnPdf({
+                  pdf: s1Pdf,
+                  taxType: 'paye_s1',
+                  eSignatureDataUrl: org.eSignatureDataUrl || '',
+                  commonSealDataUrl: org.commonSealDataUrl || '',
+                });
                 const s1Bytes = await s1Pdf.save();
-                let binary = '';
-                for (let i = 0; i < s1Bytes.length; i += 1) {
-                  binary += String.fromCharCode(s1Bytes[i]);
-                }
                 attachments.push({
                   fileName: `IRC-S1-${String(statement.employeeCode || statement.fullName || 'Employee').replace(/[^a-z0-9_-]+/gi, '-')}-${filing.endDate}.pdf`,
                   mimeType: 'application/pdf',
-                  base64: btoa(binary),
+                  base64: uint8ArrayToBase64(s1Bytes),
                 });
               }
             }
@@ -1978,7 +1974,7 @@ export function TaxationView({
       const csv = [
         ['Field', 'Value'],
         ['Organisation', org.name],
-        ['TIN', org.tinNumber || ''],
+        ['TIN', resolvedTin],
         ['Return type', taxType],
         ['Period', filing.periodLabel],
         ['Start date', filing.startDate],
@@ -2012,7 +2008,7 @@ export function TaxationView({
           `Dear ${recipientLabel},\n\n` +
           `Please find the ${filing.periodLabel} filing prepared through MyBUK for ${org.name}.` +
           (liability > 0 ? `\nCalculated liability/remittance: ${org.currency} ${liability.toFixed(2)}.` : '') +
-          `\nTIN: ${org.tinNumber || 'Not provided'}\n\n` +
+          `\nTIN: ${resolvedTin || 'Not provided'}\n\n` +
           `This submission should be reviewed against the official authority portal and lodged only after approval.`,
         attachments,
         provider: getWorkspaceProvider(),
@@ -2136,6 +2132,48 @@ export function TaxationView({
             {!taxTinNumber.trim() && (
               <div className="mt-1 text-[11px] text-amber-300">TIN is required before a tax return can be prepared or submitted.</div>
             )}
+            <div className="mt-1.5 text-[11px] text-gray-400">
+              {org.eSignatureDataUrl || org.commonSealDataUrl ? (
+                <span>
+                  IRC form signing ready:{' '}
+                  {[
+                    org.eSignatureDataUrl ? 'e-Signature' : null,
+                    org.commonSealDataUrl ? 'Common Seal' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' & ')}{' '}
+                  from{' '}
+                  {onOpenProfile ? (
+                    <button
+                      type="button"
+                      onClick={onOpenProfile}
+                      className="text-[#f5a623] hover:underline font-medium"
+                    >
+                      Profile
+                    </button>
+                  ) : (
+                    'Profile'
+                  )}{' '}
+                  will be applied.
+                </span>
+              ) : (
+                <span>
+                  Upload entity e-Signature and Common Seal in{' '}
+                  {onOpenProfile ? (
+                    <button
+                      type="button"
+                      onClick={onOpenProfile}
+                      className="text-[#f5a623] hover:underline font-medium"
+                    >
+                      Profile
+                    </button>
+                  ) : (
+                    'Profile'
+                  )}{' '}
+                  to auto-stamp prepared IRC forms.
+                </span>
+              )}
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-300 mb-1">Return Period Label</label>
@@ -2331,6 +2369,38 @@ export function TaxationView({
           const fieldValue = (name: string) => previewFields.find((field: any) =>
             String(field.fieldName || '').toLowerCase().includes(name.toLowerCase())
           )?.value || '';
+          const renderHtmlSignOffBlock = () => (
+            <div className="grid grid-cols-2 border-t border-gray-700 bg-gray-50 text-xs">
+              <div className="border-r border-gray-400 p-3">
+                <div className="font-semibold text-[11px] text-gray-700">AUTHORISED E-SIGNATURE</div>
+                <div className="mt-2 h-16 flex items-center justify-start">
+                  {org.eSignatureDataUrl ? (
+                    <img
+                      src={org.eSignatureDataUrl}
+                      alt="Authorised Entity e-Signature"
+                      className="max-h-14 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-gray-400 italic">Not uploaded in Profile</span>
+                  )}
+                </div>
+              </div>
+              <div className="p-3">
+                <div className="font-semibold text-[11px] text-gray-700">ENTITY COMMON SEAL</div>
+                <div className="mt-2 h-16 flex items-center justify-start">
+                  {org.commonSealDataUrl ? (
+                    <img
+                      src={org.commonSealDataUrl}
+                      alt="Entity Common Seal"
+                      className="max-h-16 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-gray-400 italic">Not uploaded in Profile</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
           return (
             <div className="space-y-4 printable-modal-content">
               {officialPdfUrl ? (
@@ -2342,6 +2412,7 @@ export function TaxationView({
                   />
                   <div className="official-irc-filename no-print">
                     Official IRC form with MyBUK-computed values
+                    {org.eSignatureDataUrl || org.commonSealDataUrl ? ' (e-Signature / Common Seal applied)' : ''}
                   </div>
                 </div>
               ) : previewFiling.taxType === 'gst' ? (
@@ -2355,28 +2426,16 @@ export function TaxationView({
                     <div className="border-l border-gray-500 p-3 text-xs">
                       <div className="font-semibold">IRC OFFICE USE ONLY</div>
                       <div className="mt-3">Taxpayer Identification Number (TIN)</div>
-                      <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-[1fr_240px] border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2 break-words"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
-                    <div className="grid grid-cols-2 divide-x divide-gray-400">
-                      <div className="px-2 py-2"><b>FROM:</b> <span className="font-ledger">{previewFiling.startDate.slice(0, 7)}</span></div>
-                      <div className="px-2 py-2"><b>TO:</b> <span className="font-ledger">{previewFiling.endDate.slice(0, 7)}</span></div>
+                      <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || taxTinNumber.trim() || '—'}</div>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2"><b>TIN:</b> {org.tinNumber || '—'}</div>
-                    <div className="grid grid-cols-2 gap-2 p-2">
-                      <div className="min-w-0">
-                        <b>E-MAIL:</b>
-                        <div className="mt-0.5 break-all text-[10px] leading-tight">{org.driveConnectedEmail || '—'}</div>
-                      </div>
-                      <div className="min-w-0 border-l border-gray-300 pl-2">
-                        <b>CONTACT:</b>
-                        <div className="mt-0.5 break-words text-[10px] leading-tight">{(org as any).phone || '—'}</div>
-                      </div>
-                    </div>
+                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="p-2"><b>TAX PERIOD:</b> {previewFiling.startDate.slice(0, 7)} to {previewFiling.endDate.slice(0, 7)}</div>
+                  </div>
+                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2"><b>TIN:</b> {org.tinNumber || taxTinNumber.trim() || '—'}</div>
+                    <div className="p-2"><b>E-MAIL / CONTACT:</b> {org.driveConnectedEmail || '—'} · {(org as any).phone || '—'}</div>
                   </div>
                   <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">BLOCK 1 — CALCULATION OF OUTPUT DEBITS</div>
                   <table className="w-full border-collapse text-xs">
@@ -2442,6 +2501,7 @@ export function TaxationView({
                       </tr>
                     </tbody>
                   </table>
+                  {renderHtmlSignOffBlock()}
                 </div>
               ) : previewFiling.taxType === 'paye' ? (
                 <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
@@ -2454,15 +2514,12 @@ export function TaxationView({
                     <div className="border-l border-gray-500 p-3 text-xs">
                       <div className="font-semibold">IRC OFFICE USE ONLY</div>
                       <div className="mt-3">Taxpayer Identification Number (TIN)</div>
-                      <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
+                      <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || taxTinNumber.trim() || '—'}</div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-[1fr_240px] border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2 break-words"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
-                    <div className="grid grid-cols-2 divide-x divide-gray-400">
-                      <div className="px-2 py-2"><b>MONTH:</b> <span className="font-ledger">{previewFiling.endDate.slice(5, 7)}</span></div>
-                      <div className="px-2 py-2"><b>YEAR:</b> <span className="font-ledger">{previewFiling.endDate.slice(0, 4)}</span></div>
-                    </div>
+                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="p-2"><b>FOR THE MONTH OF:</b> {previewFiling.endDate.slice(0, 7)} <b>YEAR:</b> {previewFiling.endDate.slice(0, 4)}</div>
                   </div>
                   <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">INSTALMENT DEDUCTIONS</div>
                   <table className="w-full border-collapse text-xs">
@@ -2515,6 +2572,7 @@ export function TaxationView({
                   <div className="px-3 py-3 text-xs">
                     <b>DECLARATION:</b> I declare that the information provided is true and complete. The remittance must be forwarded to the Commissioner General in accordance with IRC requirements.
                   </div>
+                  {renderHtmlSignOffBlock()}
                 </div>
               ) : previewFiling.taxType === 'paye_s6' ? (
                 <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
@@ -2526,7 +2584,7 @@ export function TaxationView({
                     </div>
                     <div className="border-l border-gray-500 p-3 text-xs">
                       <div className="font-semibold">TAXPAYER IDENTIFICATION NUMBER (TIN)</div>
-                      <div className="mt-2 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
+                      <div className="mt-2 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || taxTinNumber.trim() || '—'}</div>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
@@ -2553,13 +2611,14 @@ export function TaxationView({
                   <div className="px-3 py-3 text-xs">
                     <b>DECLARATION:</b> I declare that the information provided is true and complete and discloses a full statement of the facts.
                   </div>
+                  {renderHtmlSignOffBlock()}
                 </div>
               ) : (
                 <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
                   <div className="border-b-2 border-gray-700 p-4">
                     <div className="text-xl font-bold">IRC INCOME TAX RETURN</div>
                     <div className="mt-2 text-xs"><b>Name:</b> {org.legalName || org.name}</div>
-                    <div className="text-xs"><b>TIN:</b> {org.tinNumber || '—'} <b className="ml-4">Period:</b> {previewFiling.startDate} to {previewFiling.endDate}</div>
+                    <div className="text-xs"><b>TIN:</b> {org.tinNumber || taxTinNumber.trim() || '—'} <b className="ml-4">Period:</b> {previewFiling.startDate} to {previewFiling.endDate}</div>
                   </div>
                   <table className="w-full border-collapse text-xs">
                     <tbody>
@@ -2571,6 +2630,7 @@ export function TaxationView({
                       ))}
                     </tbody>
                   </table>
+                  {renderHtmlSignOffBlock()}
                 </div>
               )}
               <div className="flex justify-end gap-2 no-print">

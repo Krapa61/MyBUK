@@ -94,14 +94,19 @@ export function MessengerInboxControl({
         }`}
       >
         <MessageCircle className="h-4 w-4" />
-        {unreadCount > 0 && (
+        {unreadCount > 0 ? (
           <span
             aria-hidden="true"
             className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#f5a623] px-1 text-[10px] font-bold leading-none text-gray-950 tabular-nums shadow"
           >
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
-        )}
+        ) : !hasLiveToken ? (
+          <span
+            aria-hidden="true"
+            className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full border-2 border-[#2b2f36] bg-[#f5a623]"
+          />
+        ) : null}
       </button>
 
       {isOpen && (
@@ -158,14 +163,16 @@ export function MessengerInboxControl({
               </div>
             ) : !hasLiveToken && emails.length === 0 ? (
               <div className="p-4 flex items-center justify-between gap-3 text-xs text-gray-300">
-                <span>Load your latest incoming emails.</span>
+                <span>
+                  Connect your inbox{connectedEmail ? ` (${connectedEmail})` : ''} so Jasper can check incoming emails and reply.
+                </span>
                 <button
                   type="button"
                   disabled={syncing}
                   onClick={onRefresh}
                   className="rounded-lg bg-[#f5a623] px-3 py-1.5 text-xs font-bold text-gray-950 hover:bg-[#ffb638] shrink-0 transition"
                 >
-                  {syncing ? 'Loading...' : 'Load Inbox'}
+                  {syncing ? 'Connecting...' : 'Connect Inbox'}
                 </button>
               </div>
             ) : syncing && emails.length === 0 ? (
@@ -242,11 +249,26 @@ export function MessengerInboxControl({
 
 export function NewEmailNotificationToast({
   email,
+  replyStatus = 'idle',
+  preparedDraft,
+  replyError,
   onRead,
+  onDraftWithJasper,
+  onReviewReply,
   onDismiss,
 }: {
   email: InboxEmailMessage | null;
+  replyStatus?: 'idle' | 'preparing' | 'ready' | 'error';
+  preparedDraft?: {
+    fromEmail?: string;
+    toEmail?: string;
+    subject?: string;
+    bodyText?: string;
+  } | null;
+  replyError?: string;
   onRead: (email: InboxEmailMessage) => void;
+  onDraftWithJasper?: (email: InboxEmailMessage) => void;
+  onReviewReply?: () => void;
   onDismiss: () => void;
 }) {
   if (!email) return null;
@@ -255,7 +277,7 @@ export function NewEmailNotificationToast({
     <div
       role="status"
       aria-live="polite"
-      className="fixed right-4 top-20 z-40 w-[min(92vw,360px)] rounded-xl border border-[#f5a623]/50 bg-[#202328] p-3.5 shadow-2xl no-print"
+      className="fixed right-4 top-20 z-40 w-[min(92vw,380px)] rounded-xl border border-[#f5a623]/60 bg-[#202328] p-3.5 shadow-2xl no-print"
     >
       <div className="flex items-start gap-3">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f5a623]/15 text-[#f5a623]">
@@ -263,7 +285,13 @@ export function NewEmailNotificationToast({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#f5a623]">New email</span>
+            <span className="text-xs font-semibold text-[#f5a623]">
+              {replyStatus === 'ready'
+                ? 'Jasper prepared a reply'
+                : replyStatus === 'preparing'
+                  ? 'New email · Jasper is drafting a reply...'
+                  : 'New email'}
+            </span>
             <button
               type="button"
               onClick={onDismiss}
@@ -277,18 +305,57 @@ export function NewEmailNotificationToast({
             {email.fromName || email.fromEmail}
           </div>
           <div className="mt-0.5 truncate text-xs text-gray-300">{email.subject}</div>
-          <div className="mt-2.5 flex items-center gap-2">
+          {replyStatus === 'preparing' && (
+            <div className="mt-1.5 text-[11px] text-gray-400">
+              Preparing reply from your registered email...
+            </div>
+          )}
+          {replyStatus === 'ready' && preparedDraft && (
+            <div className="mt-2 rounded-lg border border-gray-700 bg-[#17191d] px-2.5 py-2 text-[11px] space-y-1">
+              {preparedDraft.fromEmail && (
+                <div className="truncate text-gray-400">
+                  From: <span className="text-gray-200">{preparedDraft.fromEmail}</span>
+                </div>
+              )}
+              {preparedDraft.bodyText && (
+                <div className="line-clamp-2 text-gray-300 leading-snug">
+                  {preparedDraft.bodyText}
+                </div>
+              )}
+            </div>
+          )}
+          {replyStatus === 'error' && replyError && (
+            <div className="mt-1.5 text-[11px] text-amber-300">{replyError}</div>
+          )}
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {replyStatus === 'ready' && onReviewReply ? (
+              <button
+                type="button"
+                onClick={onReviewReply}
+                className="rounded-lg bg-[#f5a623] px-3 py-1.5 text-xs font-bold text-gray-950 transition hover:bg-[#ffb638]"
+              >
+                Review &amp; Send Reply
+              </button>
+            ) : onDraftWithJasper && replyStatus !== 'preparing' ? (
+              <button
+                type="button"
+                onClick={() => onDraftWithJasper(email)}
+                className="rounded-lg bg-[#f5a623] px-3 py-1.5 text-xs font-bold text-gray-950 transition hover:bg-[#ffb638]"
+              >
+                Draft Reply with Jasper
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => onRead(email)}
-              className="rounded-lg bg-[#f5a623] px-3 py-1.5 text-xs font-bold text-gray-950 transition hover:bg-[#ffb638]"
+              className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 transition hover:bg-[#2b2f36] hover:text-white"
             >
               Read
             </button>
             <button
               type="button"
               onClick={onDismiss}
-              className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-300 transition hover:bg-[#2b2f36] hover:text-white"
+              className="rounded-lg border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-400 transition hover:bg-[#2b2f36] hover:text-white"
             >
               Dismiss
             </button>

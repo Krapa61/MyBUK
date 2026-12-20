@@ -27,6 +27,7 @@ import {
   ChevronDown,
   ChevronRight,
   Bell,
+  User,
 } from 'lucide-react';
 import {
   ensureWorkspaceAccessToken,
@@ -97,6 +98,7 @@ import {
   type FinancialReportTab,
   BudgetsView,
   DocumentsDriveView,
+  ProfileView,
   SettingsAndAuditView,
 } from './components/ReportsAndDriveViews';
 
@@ -148,6 +150,7 @@ const NAV_GROUPS: Array<{
       { id: 'trial_balance', label: 'Trial Balance', icon: Scale },
       { id: 'journals', label: 'General Ledger', icon: BookOpen },
       { id: 'coa', label: 'Account Categories', icon: ListTree },
+      { id: 'profile', label: 'Profile', icon: User },
       { id: 'settings', label: 'Company & Team', icon: Settings },
     ],
   },
@@ -254,7 +257,7 @@ export default function App() {
     String(dbUser?.displayName || dbUser?.email || 'U').trim().charAt(0).toUpperCase() || 'U';
 
   const handleOrgUpdated = (upd: Organization) => {
-    setOrganizations((prev) => prev.map((o) => (o.id === upd.id ? upd : o)));
+    setOrganizations((prev) => prev.map((o) => (o.id === upd.id ? { ...o, ...upd } : o)));
   };
 
   const currentUidRef = useRef<string | null>(null);
@@ -342,7 +345,10 @@ export default function App() {
       try {
         const me = await mybukApi.getMe();
         if (currentUidRef.current !== uid) return;
-        const nextOrgs = Array.isArray(me?.organizations) ? me.organizations : [];
+        const nextOrgs = (Array.isArray(me?.organizations) ? me.organizations : []).map((org) => ({
+          ...org,
+          tinNumber: String(org.tinNumber || '').trim(),
+        }));
         setProfileLoadFailed(false);
         setAuthError('');
         setDbUser(me?.user || null);
@@ -716,13 +722,15 @@ export default function App() {
       const me = await mybukApi.getMe();
       if (targetUid && currentUidRef.current !== targetUid) return [];
       const registeredEmail = String(me?.user?.email || '').trim().toLowerCase();
-      const nextOrgs = (Array.isArray(me?.organizations) ? me.organizations : []).map((org) =>
-        org.driveConnectedEmail
-          ? org
+      const nextOrgs = (Array.isArray(me?.organizations) ? me.organizations : []).map((org) => ({
+        ...org,
+        tinNumber: String(org.tinNumber || '').trim(),
+        ...(org.driveConnectedEmail
+          ? {}
           : registeredEmail
-            ? { ...org, driveConnectedEmail: registeredEmail }
-            : org
-      );
+            ? { driveConnectedEmail: registeredEmail }
+            : {}),
+      }));
       setProfileLoadFailed(false);
       setDbUser(me?.user || null);
       if (registeredEmail) {
@@ -1421,6 +1429,14 @@ export default function App() {
                   </div>
                   <button
                     type="button"
+                    onClick={() => navigateTo('profile')}
+                    className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs text-gray-200 transition hover:bg-[#2b2f36] hover:text-white"
+                  >
+                    <User className="h-4 w-4 text-gray-400" />
+                    Profile
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => navigateTo('settings')}
                     className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs text-gray-200 transition hover:bg-[#2b2f36] hover:text-white"
                   >
@@ -1719,12 +1735,14 @@ export default function App() {
 
           {activeNav === 'taxation' && (
             <TaxationView
+              key={activeOrg.id}
               org={activeOrg}
               configs={taxConfigs}
               filings={taxFilings}
               liveEstimates={taxLive}
               onRefresh={refreshAll}
               onOrgUpdated={handleOrgUpdated}
+              onOpenProfile={() => navigateTo('profile')}
               onFilingCreated={(filing) => {
                 setTaxFilings((current) => [
                   filing,
@@ -1773,8 +1791,22 @@ export default function App() {
             />
           )}
 
+          {activeNav === 'profile' && (
+            <ProfileView
+              key={activeOrg.id}
+              org={activeOrg}
+              user={dbUser}
+              onOrgUpdated={handleOrgUpdated}
+              onUserUpdated={(updatedUser) => setDbUser(updatedUser)}
+              onOpenSettings={() => navigateTo('settings')}
+              onRefreshConnection={() => void handleProfileRefresh()}
+              refreshBusy={loadingOrgData || Boolean(signInBusyProvider)}
+            />
+          )}
+
           {activeNav === 'settings' && (
             <SettingsAndAuditView
+              key={activeOrg.id}
               org={activeOrg}
               organizations={orgList}
               plans={plans}

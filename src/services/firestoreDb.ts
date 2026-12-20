@@ -136,6 +136,16 @@ function serializeSnap<T = any>(snap: { id: string; data: () => any }): T {
   return serializeValue(snap.data()) as T;
 }
 
+function normalizeOrgTin(orgData: Record<string, any> | null | undefined): string {
+  return String(
+    orgData?.tinNumber ??
+    orgData?.ircTin ??
+    orgData?.taxTinNumber ??
+    orgData?.tin ??
+    ''
+  ).trim();
+}
+
 function isTransientOfflineError(error: unknown): boolean {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -449,16 +459,17 @@ async function ensureSyncedUser(): Promise<{
   }
 
   const existing = serializeSnap<any>(existingSnap);
+  const resolvedDisplayName = String(existing.displayName || displayName || 'MyBUK User').trim();
   if (
     existing.email !== email ||
-    existing.displayName !== displayName ||
+    !existing.displayName ||
     existing.photoUrl !== photoUrl ||
     existing.emailVerified !== emailVerified
   ) {
     await wrapFs(OperationType.UPDATE, userPath, () =>
       updateDoc(userRef, {
         email,
-        displayName,
+        displayName: resolvedDisplayName,
         photoUrl,
         emailVerified,
         updatedAt: serverTimestamp(),
@@ -472,7 +483,7 @@ async function ensureSyncedUser(): Promise<{
       id: Number(existing.id),
       uid: fbUser.uid,
       email: email || existing.email || '',
-      displayName: displayName || existing.displayName || '',
+      displayName: resolvedDisplayName,
       photoUrl: photoUrl || existing.photoUrl || '',
     },
   };
@@ -571,6 +582,7 @@ async function getOrgAccess(
     orgDocId,
     org: {
       ...orgData,
+      tinNumber: normalizeOrgTin(orgData),
       memberRole: role,
     } as Organization,
     role,
@@ -874,6 +886,7 @@ export const firestoreDbApi = {
           }
           orgList.push({
             ...normalizedOrgData,
+            tinNumber: normalizeOrgTin(normalizedOrgData),
             memberRole: m.role as OrgRole,
           });
         }
@@ -884,6 +897,33 @@ export const firestoreDbApi = {
 
     orgList.sort((a, b) => a.id - b.id);
     return { user: dbUser, organizations: orgList };
+  },
+
+  updateUserProfile: async (body: { displayName: string }): Promise<{ user: MyBukUser }> => {
+    const fbUser = requireSignedInAuthUser();
+    const trimmedName = String(body?.displayName || '').trim().slice(0, 200);
+    if (!trimmedName) {
+      throw new Error('Account name is required.');
+    }
+    const userPath = `users/${fbUser.uid}`;
+    const userRef = doc(db, 'users', fbUser.uid);
+    const existingSnap = await wrapFs(OperationType.GET, userPath, () => getDoc(userRef));
+    const existing = existingSnap.exists() ? serializeSnap<any>(existingSnap) : null;
+    await wrapFs(OperationType.UPDATE, userPath, () =>
+      updateDoc(userRef, {
+        displayName: trimmedName,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    return {
+      user: {
+        id: Number(existing?.id || 0),
+        uid: fbUser.uid,
+        email: String(existing?.email || fbUser.email || '').trim().toLowerCase(),
+        displayName: trimmedName,
+        photoUrl: String(existing?.photoUrl || fbUser.photoURL || ''),
+      },
+    };
   },
 
   createOrg: async (body: {
@@ -1075,6 +1115,7 @@ export const firestoreDbApi = {
         name,
         legalName,
         tinNumber,
+        entityType,
         gstRegistered,
         country,
         currency,
@@ -1111,6 +1152,10 @@ export const firestoreDbApi = {
     if (typeof body?.tinNumber === 'string') {
       patch.tinNumber = body.tinNumber.trim();
       auditPatch.tinNumber = patch.tinNumber;
+    }
+    if (body?.entityType === 'business' || body?.entityType === 'company') {
+      patch.entityType = body.entityType;
+      auditPatch.entityType = patch.entityType;
     }
     if (typeof body?.gstRegistered === 'boolean') {
       patch.gstRegistered = body.gstRegistered;
@@ -1182,6 +1227,28 @@ export const firestoreDbApi = {
       patch.driveConnectedEmail = body.driveConnectedEmail.trim().toLowerCase();
       auditPatch.driveConnectedEmail = patch.driveConnectedEmail;
     }
+    if (typeof body?.eSignatureDataUrl === 'string') {
+      const cleanedSig = body.eSignatureDataUrl.trim();
+      if (cleanedSig && !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(cleanedSig)) {
+        throw new Error('Entity e-signature must be a valid PNG, JPEG, WebP, or GIF image.');
+      }
+      if (cleanedSig.length > 200000) {
+        throw new Error('Entity e-signature image is too large to save.');
+      }
+      patch.eSignatureDataUrl = cleanedSig;
+      auditPatch.eSignatureUpdated = Boolean(cleanedSig);
+    }
+    if (typeof body?.commonSealDataUrl === 'string') {
+      const cleanedSeal = body.commonSealDataUrl.trim();
+      if (cleanedSeal && !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(cleanedSeal)) {
+        throw new Error('Entity common seal must be a valid PNG, JPEG, WebP, or GIF image.');
+      }
+      if (cleanedSeal.length > 200000) {
+        throw new Error('Entity common seal image is too large to save.');
+      }
+      patch.commonSealDataUrl = cleanedSeal;
+      auditPatch.commonSealUpdated = Boolean(cleanedSeal);
+    }
 
     const batch = writeBatch(db);
     batch.update(doc(db, 'organizations', orgDocId), patch);
@@ -1219,9 +1286,11 @@ export const firestoreDbApi = {
     const updatedSnap = await wrapFs(OperationType.GET, `organizations/${orgDocId}`, () =>
       getDoc(doc(db, 'organizations', orgDocId))
     );
+    const updatedData = serializeSnap<any>(updatedSnap);
     return {
       organization: {
-        ...serializeSnap<any>(updatedSnap),
+        ...updatedData,
+        tinNumber: normalizeOrgTin(updatedData),
         memberRole: role,
       } as Organization,
     };
@@ -5959,6 +6028,7 @@ export const firestoreDbApi = {
       currency: org.currency,
       accountingBasis: org.accountingBasis,
       country: org.country,
+      registeredEmail: dbUser.email || '',
       question,
       history: priorMsgs.map((m) => ({ role: m.role, content: m.content })),
       isFirstConversation,

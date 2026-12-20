@@ -225,7 +225,7 @@ export function UploadActionMenu({
         }
       >
         <Plus className="w-4 h-4 text-[#f5a623] shrink-0" />
-        <span>{label}</span>
+        {label ? <span>{label}</span> : null}
       </button>
 
       <input

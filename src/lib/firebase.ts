@@ -235,20 +235,24 @@ function setInMemoryWorkspaceToken(
   }
 }
 
+export function inferProviderFromEmail(email?: string | null): WorkspaceProvider {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (/@(outlook|hotmail|live|msn)\./i.test(cleanEmail)) {
+    return 'microsoft';
+  }
+  return 'google';
+}
+
 export function inferProviderFromUser(user?: User | null): WorkspaceProvider {
   const target = user ?? auth.currentUser;
   const providers = target?.providerData || [];
   if (providers.some((p) => p?.providerId === 'microsoft.com')) {
     return 'microsoft';
   }
-  const email = (target?.email || '').toLowerCase();
-  if (
-    providers.length === 0 &&
-    /@(outlook|hotmail|live|msn)\./i.test(email)
-  ) {
-    return 'microsoft';
+  if (providers.some((p) => p?.providerId === 'google.com')) {
+    return 'google';
   }
-  return 'google';
+  return inferProviderFromEmail(target?.email);
 }
 
 export function getWorkspaceAccessToken(): string | null {
@@ -285,14 +289,19 @@ export function clearWorkspaceAccessToken(): void {
  * popup blockers never block it.
  */
 export function ensureWorkspaceAccessToken(
-  interactive = false
+  interactive = false,
+  expectedEmail?: string
 ): Promise<string | null> {
   const existing = getWorkspaceAccessToken();
   if (existing) return Promise.resolve(existing);
   if (!interactive || !auth.currentUser) return Promise.resolve(null);
-  return signInWithWorkspaceProvider(getWorkspaceProvider(), false).then(
-    (res) => res?.workspaceAccessToken || getWorkspaceAccessToken()
-  );
+  const targetEmail = expectedEmail || auth.currentUser.email || undefined;
+  const provider = targetEmail
+    ? inferProviderFromUser(auth.currentUser)
+    : getWorkspaceProvider();
+  return signInWithWorkspaceProvider(provider, false, {
+    expectedEmail: targetEmail,
+  }).then((res) => res?.workspaceAccessToken || getWorkspaceAccessToken());
 }
 
 function resolveInitialRedirectOnce(): Promise<Error | null> {
@@ -581,7 +590,7 @@ async function enforceSameEmailProviders(
 
 export async function signInWithGoogle(
   forceConsent = false,
-  options?: { linkPending?: boolean }
+  options?: { linkPending?: boolean; expectedEmail?: string }
 ): Promise<WorkspaceSignInResult | null> {
   if (activeAuthPopupPromise) {
     return activeAuthPopupPromise;
@@ -600,7 +609,7 @@ export async function signInWithGoogle(
         inferProviderFromUser(auth.currentUser) === 'google'
           ? auth.currentUser?.email || ''
           : '';
-      const hintEmail = linkHintEmail || currentGoogleEmail;
+      const hintEmail = options?.expectedEmail || linkHintEmail || currentGoogleEmail;
       const providerInstance = new GoogleAuthProvider();
       for (const scope of WORKSPACE_SCOPES) {
         providerInstance.addScope(scope);
@@ -696,7 +705,7 @@ export async function signInWithGoogle(
 
 export async function signInWithMicrosoft(
   forceConsent = false,
-  options?: { basicProfileOnly?: boolean; linkPending?: boolean }
+  options?: { basicProfileOnly?: boolean; linkPending?: boolean; expectedEmail?: string }
 ): Promise<WorkspaceSignInResult | null> {
   if (activeAuthPopupPromise) {
     return activeAuthPopupPromise;
@@ -716,7 +725,7 @@ export async function signInWithMicrosoft(
         inferProviderFromUser(auth.currentUser) === 'microsoft'
           ? auth.currentUser?.email || ''
           : '';
-      const hintEmail = linkHintEmail || currentMsEmail;
+      const hintEmail = options?.expectedEmail || linkHintEmail || currentMsEmail;
       const providerInstance = new OAuthProvider('microsoft.com');
       const scopes = basicOnly ? (['User.Read'] as const) : MICROSOFT_WORKSPACE_SCOPES;
       for (const scope of scopes) {
@@ -814,11 +823,14 @@ export async function signInWithMicrosoft(
 export async function signInWithWorkspaceProvider(
   provider: WorkspaceProvider = getWorkspaceProvider(),
   forceConsent = false,
-  options?: { basicProfileOnly?: boolean; linkPending?: boolean }
+  options?: { basicProfileOnly?: boolean; linkPending?: boolean; expectedEmail?: string }
 ) {
   return provider === 'microsoft'
     ? signInWithMicrosoft(forceConsent, options)
-    : signInWithGoogle(forceConsent, { linkPending: options?.linkPending });
+    : signInWithGoogle(forceConsent, {
+        linkPending: options?.linkPending,
+        expectedEmail: options?.expectedEmail,
+      });
 }
 
 export async function getCurrentIdToken(forceRefresh = false): Promise<string | null> {

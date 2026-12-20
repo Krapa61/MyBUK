@@ -1511,6 +1511,9 @@ function refThreadFallback(msg: any): string {
 export async function sendWorkspaceEmail(params: {
   accessToken: string;
   toEmail: string;
+  fromEmail?: string;
+  fromName?: string;
+  expectedFromEmail?: string;
   subject: string;
   bodyText: string;
   attachments?: Array<{
@@ -1525,6 +1528,19 @@ export async function sendWorkspaceEmail(params: {
   provider?: WorkspaceProvider;
 }): Promise<{ id: string; threadId?: string }> {
   const activeProvider = resolveProvider(params.provider);
+  const expectedEmail = String(params.expectedFromEmail || '').trim().toLowerCase();
+  if (expectedEmail) {
+    const mailbox = await verifyMailboxConnection({
+      accessToken: params.accessToken,
+      provider: activeProvider,
+    }).catch(() => null);
+    const activeEmail = String(mailbox?.emailAddress || '').trim().toLowerCase();
+    if (activeEmail && activeEmail !== expectedEmail) {
+      throw new Error(
+        `Connected mailbox (${activeEmail}) does not match the registered business email (${expectedEmail}). Reconnect ${expectedEmail} before sending.`
+      );
+    }
+  }
 
   if (activeProvider === 'microsoft') {
     if (params.replyToGraphMessageId) {
@@ -1625,7 +1641,14 @@ export async function sendWorkspaceEmail(params: {
     ].join('\r\n');
   });
 
+  const sanitizedFromEmail = String(params.fromEmail || '').replace(/[\r\n<>]/g, '').trim();
+  const sanitizedFromName = String(params.fromName || '').replace(/[\r\n"]/g, '').trim();
+  const fromHeader = sanitizedFromEmail
+    ? `From: ${sanitizedFromName ? `"${sanitizedFromName}" <${sanitizedFromEmail}>` : sanitizedFromEmail}`
+    : '';
+
   const rawHeaders = [
+    ...(fromHeader ? [fromHeader] : []),
     `To: ${params.toEmail}`,
     `Subject: ${encodeRfc2047Subject(normalizedSubject)}`,
     ...(params.inReplyToMessageId ? [`In-Reply-To: ${params.inReplyToMessageId}`] : []),

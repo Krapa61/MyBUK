@@ -35,9 +35,11 @@ import type {
   TaskPriority,
 } from '../lib/businessManagerPure';
 import {
+  clearWorkspaceAccessToken,
   ensureWorkspaceAccessToken,
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
+  getWorkspaceMailLabel,
   getWorkspaceProvider,
 } from '../lib/firebase';
 import { classifyEmailForReply } from '../lib/inboxFilter';
@@ -45,6 +47,7 @@ import {
   listInboxEmails,
   readMyBukAiDriveFolder,
   sendWorkspaceEmail,
+  verifyMailboxConnection,
   type DriveAiFolderReadResult,
   type InboxEmailMessage,
 } from '../lib/workspaceClient';
@@ -74,6 +77,7 @@ export type NavSection =
   | 'reports'
   | 'budgets'
   | 'documents'
+  | 'profile'
   | 'settings';
 
 export function DashboardView({
@@ -588,6 +592,7 @@ function FormattedAssistantMessage({ content }: { content: string }) {
 
 export function AiAccountantView({
   org,
+  registeredEmail,
   onJournalPosted,
   screenContext,
   startWithNewChat,
@@ -599,8 +604,10 @@ export function AiAccountantView({
   sharedInboxEmails,
   onRefreshInbox,
   draftEmailSignal,
+  onEmailSent,
 }: {
   org: Organization;
+  registeredEmail?: string;
   onJournalPosted: () => void;
   screenContext: AiScreenContext;
   startWithNewChat: boolean;
@@ -611,7 +618,18 @@ export function AiAccountantView({
   invoices?: any[];
   sharedInboxEmails?: InboxEmailMessage[];
   onRefreshInbox?: (silent?: boolean) => Promise<InboxEmailMessage[] | null>;
-  draftEmailSignal?: { email: InboxEmailMessage; seq: number } | null;
+  draftEmailSignal?: {
+    email: InboxEmailMessage;
+    seq: number;
+    conversationId?: number | null;
+    preloadedDraft?: any;
+    openSendModal?: boolean;
+  } | null;
+  onEmailSent?: (info: {
+    sentMessageId?: string;
+    threadId?: string;
+    originalMessageId?: string;
+  }) => void;
 }) {
   const [conversations, setConversations] = useState<any[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
@@ -625,6 +643,7 @@ export function AiAccountantView({
   const [savingDraftTask, setSavingDraftTask] = useState(false);
   const [savedTaskKeys, setSavedTaskKeys] = useState<Record<string, boolean>>({});
   const [pendingDraftEmail, setPendingDraftEmail] = useState<{
+    fromEmail?: string;
     toEmail: string;
     recipientName?: string;
     subject: string;
@@ -662,6 +681,9 @@ export function AiAccountantView({
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const suppressAutoSelectConvRef = useRef(false);
+  const lastHandledDraftSeqRef = useRef(0);
+  const [connectingMailbox, setConnectingMailbox] = useState(false);
   const contextualPageLabel = screenContext.viewLabel
     || screenContext.moduleLabel.replace(/\s+Control$/i, '');
 
@@ -721,7 +743,12 @@ export function AiAccountantView({
     try {
       const res = await mybukApi.getAiConversations(org.id);
       setConversations(res.conversations);
-      if (selectLatest && !activeConvId && res.conversations.length > 0) {
+      if (
+        selectLatest &&
+        !suppressAutoSelectConvRef.current &&
+        !activeConvId &&
+        res.conversations.length > 0
+      ) {
         setActiveConvId(res.conversations[0].id);
       }
     } catch (err: any) {
@@ -730,11 +757,15 @@ export function AiAccountantView({
   };
 
   useEffect(() => {
+    const hasPendingDraftSignal = Boolean(
+      draftEmailSignal && draftEmailSignal.seq > lastHandledDraftSeqRef.current
+    );
+    suppressAutoSelectConvRef.current = hasPendingDraftSignal;
     setActiveConvId(null);
     setOptimisticUserMsg(null);
     setQuestion('');
     setError('');
-    void loadConversations(!startWithNewChat);
+    void loadConversations(!startWithNewChat && !hasPendingDraftSignal);
     if (getWorkspaceAccessToken()) {
       void syncMyBukAiDrive();
       if (!onRefreshInbox) {
@@ -752,15 +783,46 @@ export function AiAccountantView({
     if (onRefreshInbox || !getWorkspaceAccessToken()) return;
     const timer = window.setInterval(() => {
       void syncCustomerInbox(true);
-    }, 15000);
+    }, 10000);
     return () => window.clearInterval(timer);
   }, [org.id, driveConnected, onRefreshInbox]);
 
-  const lastHandledDraftSeqRef = useRef(0);
   useEffect(() => {
     if (draftEmailSignal && draftEmailSignal.seq > lastHandledDraftSeqRef.current) {
       lastHandledDraftSeqRef.current = draftEmailSignal.seq;
-      handleDraftReplyForInboxEmail(draftEmailSignal.email);
+      suppressAutoSelectConvRef.current = true;
+      if (draftEmailSignal.preloadedDraft && draftEmailSignal.conversationId) {
+        void loadConversations(false);
+        setActiveConvId(draftEmailSignal.conversationId);
+        if (draftEmailSignal.openSendModal) {
+          const d = draftEmailSignal.preloadedDraft;
+          setPendingDraftEmail({
+            fromEmail:
+              resolvedRegisteredEmail ||
+              String(d.fromEmail || '').trim().toLowerCase() ||
+              undefined,
+            toEmail: String(d.toEmail || draftEmailSignal.email.fromEmail || ''),
+            recipientName: String(d.recipientName || draftEmailSignal.email.fromName || ''),
+            subject: String(d.subject || `Re: ${draftEmailSignal.email.subject || ''}`),
+            bodyText: String(d.bodyText || ''),
+            replyToMessageId: d.replyToMessageId
+              ? String(d.replyToMessageId)
+              : draftEmailSignal.email.id,
+            replyToThreadId: d.replyToThreadId
+              ? String(d.replyToThreadId)
+              : draftEmailSignal.email.threadId,
+            inReplyToHeader: d.inReplyToHeader
+              ? String(d.inReplyToHeader)
+              : draftEmailSignal.email.internetMessageId,
+            referencesHeader: d.referencesHeader
+              ? String(d.referencesHeader)
+              : draftEmailSignal.email.references,
+            key: `${draftEmailSignal.conversationId}:auto:${d.subject || 'email'}`,
+          });
+        }
+      } else {
+        handleDraftReplyForInboxEmail(draftEmailSignal.email);
+      }
     }
   }, [draftEmailSignal?.seq]);
 
@@ -780,9 +842,18 @@ export function AiAccountantView({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [question]);
 
-  const handleSend = async (promptText?: string, overrideInbox?: InboxEmailMessage[] | null) => {
+  const handleSend = async (
+    promptText?: string,
+    overrideInbox?: InboxEmailMessage[] | null,
+    options?: { forceNewConversation?: boolean }
+  ) => {
     const q = (promptText ?? question).trim();
     if (!q || busy) return;
+    suppressAutoSelectConvRef.current = true;
+    const targetConvId = options?.forceNewConversation ? null : activeConvId;
+    if (options?.forceNewConversation) {
+      setActiveConvId(null);
+    }
     setBusy(true);
     setError('');
     if (!promptText) setQuestion('');
@@ -799,11 +870,11 @@ export function AiAccountantView({
           overrideInbox ? Promise.resolve(overrideInbox) : syncCustomerInbox(),
         ]);
         freshDriveContext = driveSnap || driveAiSnapshot;
-        freshInboxContext = inboxSnap || inboxEmails;
+        freshInboxContext = inboxSnap || overrideInbox || inboxEmails;
       }
       const res = await mybukApi.sendAiChat(org.id, {
         question: q,
-        conversationId: activeConvId,
+        conversationId: targetConvId,
         screenContext,
         driveAiContext: freshDriveContext,
         inboxEmailsContext: freshInboxContext,
@@ -994,15 +1065,27 @@ export function AiAccountantView({
     }
   };
 
+  const resolvedRegisteredEmail = String(
+    registeredEmail || org.driveConnectedEmail || ''
+  )
+    .trim()
+    .toLowerCase();
+
   const handleCopyEmail = async (emailDraft: any, idx: number) => {
     try {
+      const fromLineEmail = String(
+        resolvedRegisteredEmail || emailDraft.fromEmail || ''
+      )
+        .trim()
+        .toLowerCase();
       const text = [
+        fromLineEmail ? `From: ${fromLineEmail}` : '',
         emailDraft.toEmail ? `To: ${emailDraft.toEmail}` : '',
         `Subject: ${emailDraft.subject || ''}`,
         '',
         emailDraft.bodyText || '',
       ]
-        .filter((line, i) => i > 0 || Boolean(line))
+        .filter((line, i) => i > 1 || Boolean(line))
         .join('\n');
       await navigator.clipboard.writeText(text);
       setCopiedEmailIdx(idx);
@@ -1112,7 +1195,29 @@ export function AiAccountantView({
       `Subject: ${email.subject}`,
       `Body:\n${email.bodyText || email.snippet}`,
     ].join('\n');
-    void handleSend(prompt, inboxEmails);
+    const mergedInbox = [email, ...inboxEmails.filter((m) => m.id !== email.id)];
+    void handleSend(prompt, mergedInbox, { forceNewConversation: true });
+  };
+
+  const handleConnectMailboxAndSync = async () => {
+    if (connectingMailbox) return;
+    setConnectingMailbox(true);
+    setError('');
+    try {
+      if (onConnectDrive) {
+        await Promise.resolve(onConnectDrive());
+      } else {
+        await ensureWorkspaceAccessToken(true, resolvedRegisteredEmail || undefined);
+      }
+      await syncCustomerInbox(false);
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          `Could not connect ${getWorkspaceMailLabel()} to read emails.`
+      );
+    } finally {
+      setConnectingMailbox(false);
+    }
   };
 
   const handleSendDraftEmail = async (e: React.FormEvent) => {
@@ -1142,36 +1247,57 @@ export function AiAccountantView({
       setError('Jasper does not reply to subscriptions, newsletters, or generic automated emails.');
       return;
     }
+    const expectedFromEmail = String(
+      resolvedRegisteredEmail || pendingDraftEmail.fromEmail || ''
+    )
+      .trim()
+      .toLowerCase();
     const provider = getWorkspaceProvider();
     const providerLabel = provider === 'microsoft' ? 'Outlook' : 'Gmail';
     let token = getWorkspaceAccessToken();
+    if (token && expectedFromEmail) {
+      const activeMailbox = await verifyMailboxConnection({
+        accessToken: token,
+        provider,
+      });
+      const activeEmail = String(activeMailbox?.emailAddress || '').trim().toLowerCase();
+      if (!activeEmail || activeEmail !== expectedFromEmail) {
+        clearWorkspaceAccessToken();
+        token = null;
+      }
+    }
     if (!token) {
       try {
         if (onConnectDrive) {
           await Promise.resolve(onConnectDrive());
           token = getWorkspaceAccessToken();
         } else {
-          token = await ensureWorkspaceAccessToken(true);
+          token = await ensureWorkspaceAccessToken(true, expectedFromEmail || undefined);
         }
       } catch (err: any) {
         setError(
           err?.message ||
-            `Could not connect to your ${providerLabel} mailbox to send this reply.`
+            `Could not connect to your ${providerLabel} mailbox${expectedFromEmail ? ` (${expectedFromEmail})` : ''} to send this reply.`
         );
         return;
       }
     }
     if (!token) {
-      setError(`Could not connect to your ${providerLabel} mailbox to send this reply. Please try again.`);
+      setError(
+        `Could not connect to your ${providerLabel} mailbox${expectedFromEmail ? ` (${expectedFromEmail})` : ''} to send this reply. Please try again.`
+      );
       return;
     }
     setSendingDraftEmail(true);
     setError('');
     setActionNotice('');
     try {
-      await sendWorkspaceEmail({
+      const sendResult = await sendWorkspaceEmail({
         accessToken: token,
         toEmail,
+        fromEmail: expectedFromEmail || undefined,
+        fromName: org.name || undefined,
+        expectedFromEmail: expectedFromEmail || undefined,
         subject,
         bodyText,
         threadId: pendingDraftEmail.replyToThreadId || undefined,
@@ -1180,6 +1306,11 @@ export function AiAccountantView({
         replyToGraphMessageId:
           provider === 'microsoft' ? pendingDraftEmail.replyToMessageId || undefined : undefined,
         provider,
+      });
+      onEmailSent?.({
+        sentMessageId: sendResult?.id,
+        threadId: sendResult?.threadId || pendingDraftEmail.replyToThreadId,
+        originalMessageId: pendingDraftEmail.replyToMessageId,
       });
       if (pendingDraftEmail.approvedSalesDocId) {
         try {
@@ -1195,10 +1326,11 @@ export function AiAccountantView({
       }
       setSentEmailKeys((prev) => ({ ...prev, [pendingDraftEmail.key]: true }));
       void syncCustomerInbox(true);
+      const fromSummary = expectedFromEmail || providerLabel;
       setActionNotice(
         pendingDraftEmail.approvedSalesDocNumber
-          ? `Sent ${pendingDraftEmail.approvedSalesDocNumber} in reply to ${toEmail} via ${providerLabel}.`
-          : `Reply sent in thread to ${toEmail} via ${providerLabel}.`
+          ? `Sent ${pendingDraftEmail.approvedSalesDocNumber} from ${fromSummary} in reply to ${toEmail}.`
+          : `Reply sent from ${fromSummary} in thread to ${toEmail}.`
       );
       setPendingDraftEmail(null);
     } catch (err: any) {
@@ -1780,6 +1912,14 @@ export function AiAccountantView({
                                 </span>
                               </div>
                               <div className="space-y-1 text-[11px] text-gray-400">
+                                {(resolvedRegisteredEmail || draftEmail.fromEmail) && (
+                                  <div>
+                                    From:{' '}
+                                    <span className="text-gray-200">
+                                      {resolvedRegisteredEmail || draftEmail.fromEmail}
+                                    </span>
+                                  </div>
+                                )}
                                 {(draftEmail.recipientName || draftEmail.toEmail) && (
                                   <div>
                                     To:{' '}
@@ -1832,6 +1972,10 @@ export function AiAccountantView({
                                   disabled={Boolean(sendGateMessage)}
                                   onClick={() =>
                                     setPendingDraftEmail({
+                                      fromEmail:
+                                        resolvedRegisteredEmail ||
+                                        String(draftEmail.fromEmail || '').trim().toLowerCase() ||
+                                        undefined,
                                       toEmail: String(draftEmail.toEmail || ''),
                                       recipientName: String(draftEmail.recipientName || ''),
                                       subject: String(draftEmail.subject || ''),
@@ -1911,6 +2055,23 @@ export function AiAccountantView({
 
         <div className="border-t border-gray-700/60 bg-[#1e2126] px-4 pb-4 pt-3 sm:px-7">
           <div className="mx-auto max-w-4xl space-y-2">
+            {!getWorkspaceAccessToken() && (
+              <div className="bg-amber-950/40 border border-amber-800/70 text-amber-200 text-xs rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Connect {getWorkspaceMailLabel()}
+                  {resolvedRegisteredEmail ? ` (${resolvedRegisteredEmail})` : ''} so Jasper can check new emails and reply.
+                </span>
+                <button
+                  type="button"
+                  disabled={connectingMailbox}
+                  onClick={() => void handleConnectMailboxAndSync()}
+                  className="px-3 py-1.5 rounded-lg bg-[#f5a623] hover:bg-[#ffb638] disabled:opacity-40 text-gray-950 font-bold whitespace-nowrap transition"
+                >
+                  {connectingMailbox ? 'Connecting...' : `Connect ${getWorkspaceMailLabel()}`}
+                </button>
+              </div>
+            )}
+
             {actionNotice && (
               <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-200 text-xs rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3">
                 <span>{actionNotice}</span>
@@ -2104,8 +2265,22 @@ export function AiAccountantView({
         {pendingDraftEmail && (
           <form onSubmit={handleSendDraftEmail} className="space-y-4 text-xs">
             <div className="rounded-xl border border-gray-700 bg-[#1b1e23] px-3 py-2 text-[11px] text-gray-300">
-              Replying directly inside the incoming email thread.
+              Replying directly inside the incoming email thread
+              {pendingDraftEmail.fromEmail ? ` from ${pendingDraftEmail.fromEmail}.` : '.'}
             </div>
+            {pendingDraftEmail.fromEmail && (
+              <div>
+                <label className="block text-gray-300 font-medium mb-1">
+                  From Email (Registered Email)
+                </label>
+                <input
+                  type="email"
+                  readOnly
+                  value={pendingDraftEmail.fromEmail}
+                  className="w-full rounded-lg border border-gray-700 bg-[#15171c] px-3 py-2 text-sm text-gray-300 outline-none"
+                />
+              </div>
+            )}
             <div>
               <label className="block text-gray-300 font-medium mb-1">
                 Recipient Email (Locked to Incoming Sender)
