@@ -50,6 +50,7 @@ export interface Organization {
   name: string;
   legalName: string;
   tinNumber: string;
+  entityType?: 'business' | 'company';
   gstRegistered: boolean;
   country: string;
   currency: string;
@@ -220,6 +221,7 @@ export const mybukApi = {
     name: string;
     legalName?: string;
     tinNumber?: string;
+    entityType?: 'business' | 'company';
     gstRegistered?: boolean;
     country?: string;
     currency?: string;

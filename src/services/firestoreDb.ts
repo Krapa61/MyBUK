@@ -890,6 +890,7 @@ export const firestoreDbApi = {
     name: string;
     legalName?: string;
     tinNumber?: string;
+    entityType?: 'business' | 'company';
     gstRegistered?: boolean;
     country?: string;
     currency?: string;
@@ -921,6 +922,7 @@ export const firestoreDbApi = {
     }
     const legalName = String(body?.legalName || name).trim();
     const tinNumber = String(body?.tinNumber || '').trim();
+    const entityType = body?.entityType === 'company' ? 'company' : 'business';
     const gstRegistered = Boolean(body?.gstRegistered);
     const country = String(body?.country || 'Papua New Guinea').trim();
     const currency = (String(body?.currency || 'PGK').trim().toUpperCase() || 'PGK').slice(0, 3);
@@ -944,6 +946,7 @@ export const firestoreDbApi = {
       name,
       legalName,
       tinNumber,
+      entityType,
       gstRegistered,
       country,
       currency,
@@ -3289,7 +3292,7 @@ export const firestoreDbApi = {
       tinNumber: String(body?.tinNumber || '').trim(),
       taxResidency: body?.taxResidency === 'non_resident' ? 'non_resident' : 'resident',
       dependantCount: Math.max(0, Math.min(20, Math.trunc(Number(body?.dependantCount ?? 0)))),
-      s3DeclarationFileName: String(body?.s3DeclarationFileName || '').trim(),
+      s1DeclarationFileName: String(body?.s1DeclarationFileName || '').trim(),
       status: 'active',
       createdAt: serverTimestamp(),
     };
@@ -4489,6 +4492,15 @@ export const firestoreDbApi = {
       id: filingId,
       organizationId: Math.trunc(orgId),
       taxType,
+      formCode: taxType === 'income_tax'
+        ? ((org as any).entityType === 'company' ? 'FORM C' : 'FORM I')
+        : taxType === 'gst'
+          ? 'FORM G1'
+          : taxType === 'paye'
+            ? 'FORM S2'
+            : taxType === 'paye_s6'
+              ? 'FORM S6'
+              : taxType,
       periodLabel: String(body?.periodLabel || `${startDate} to ${endDate}`),
       startDate,
       endDate,

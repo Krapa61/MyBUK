@@ -366,6 +366,7 @@ export function BusinessOnboardingForm({
   const [legalName, setLegalName] = useState('');
   const [industrySelections, setIndustrySelections] = useState<IndustryId[]>([]);
   const [tinNumber, setTinNumber] = useState('');
+  const [entityType, setEntityType] = useState<'business' | 'company'>('business');
   const [country, setCountry] = useState('Papua New Guinea');
   const [currency, setCurrency] = useState('PGK');
   const [accountingBasis, setAccountingBasis] = useState<'accrual' | 'cash'>('accrual');
@@ -399,6 +400,7 @@ export function BusinessOnboardingForm({
         name: name.trim(),
         legalName: legalName.trim() || name.trim(),
         tinNumber: tinNumber.trim(),
+        entityType,
         gstRegistered,
         country,
         currency,
@@ -444,6 +446,20 @@ export function BusinessOnboardingForm({
       )}
 
       <div className="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-xs font-medium text-gray-300 mb-1">
+            Registration Type *
+          </label>
+          <select
+            required
+            value={entityType}
+            onChange={(e) => setEntityType(e.target.value as 'business' | 'company')}
+            className={inputCls}
+          >
+            <option value="business">Business / Sole Trader — IRC Form I</option>
+            <option value="company">Company — IRC Form C</option>
+          </select>
+        </div>
         <div>
           <label className="block text-xs font-medium text-gray-300 mb-1">
             Business Trading Name *
