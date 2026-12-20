@@ -1604,6 +1604,10 @@ export function TaxationView({
           entityType: org.entityType === 'company' ? 'company' : 'business',
           orgName: org.legalName || org.name,
           tinNumber: (org.tinNumber || taxTinNumber || '').trim(),
+          emailAddress: org.driveConnectedEmail || '',
+          phoneNumber: (org as any).phone || '',
+          province: (org as any).province || '',
+          country: org.country || 'Papua New Guinea',
           filing: previewFiling,
           eSignatureDataUrl: org.eSignatureDataUrl || '',
           commonSealDataUrl: org.commonSealDataUrl || '',
@@ -1895,6 +1899,10 @@ export function TaxationView({
               entityType: org.entityType === 'company' ? 'company' : 'business',
               orgName: org.legalName || org.name,
               tinNumber: resolvedTin,
+              emailAddress: org.driveConnectedEmail || '',
+              phoneNumber: (org as any).phone || '',
+              province: (org as any).province || '',
+              country: org.country || 'Papua New Guinea',
               filing,
               eSignatureDataUrl: org.eSignatureDataUrl || '',
               commonSealDataUrl: org.commonSealDataUrl || '',
@@ -2429,13 +2437,28 @@ export function TaxationView({
                       <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || taxTinNumber.trim() || '—'}</div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
-                    <div className="p-2"><b>TAX PERIOD:</b> {previewFiling.startDate.slice(0, 7)} to {previewFiling.endDate.slice(0, 7)}</div>
+                  <div className="grid grid-cols-[1fr_240px] border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2 overflow-hidden">
+                      <b>NAME OF TAXPAYER:</b>
+                      <div className="mt-0.5 max-w-full truncate whitespace-nowrap text-[10px]">{org.legalName || org.name}</div>
+                    </div>
+                    <div className="grid grid-cols-2 divide-x divide-gray-400">
+                      <div className="px-2 py-2"><b>FROM:</b> <span className="font-ledger">{previewFiling.startDate.slice(0, 7)}</span></div>
+                      <div className="px-2 py-2"><b>TO:</b> <span className="font-ledger">{previewFiling.endDate.slice(0, 7)}</span></div>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
                     <div className="border-r border-gray-700 p-2"><b>TIN:</b> {org.tinNumber || taxTinNumber.trim() || '—'}</div>
-                    <div className="p-2"><b>E-MAIL / CONTACT:</b> {org.driveConnectedEmail || '—'} · {(org as any).phone || '—'}</div>
+                    <div className="grid grid-cols-2 gap-2 p-2">
+                      <div className="min-w-0">
+                        <b>E-MAIL:</b>
+                        <div className="mt-0.5 max-w-full truncate whitespace-nowrap text-[9px] leading-tight">{org.driveConnectedEmail || '—'}</div>
+                      </div>
+                      <div className="min-w-0 border-l border-gray-300 pl-2">
+                        <b>CONTACT:</b>
+                        <div className="mt-0.5 break-words text-[10px] leading-tight">{(org as any).phone || '—'}</div>
+                      </div>
+                    </div>
                   </div>
                   <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">BLOCK 1 — CALCULATION OF OUTPUT DEBITS</div>
                   <table className="w-full border-collapse text-xs">
@@ -2517,9 +2540,15 @@ export function TaxationView({
                       <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || taxTinNumber.trim() || '—'}</div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
-                    <div className="p-2"><b>FOR THE MONTH OF:</b> {previewFiling.endDate.slice(0, 7)} <b>YEAR:</b> {previewFiling.endDate.slice(0, 4)}</div>
+                  <div className="grid grid-cols-[1fr_240px] border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2 overflow-hidden">
+                      <b>NAME OF TAXPAYER:</b>
+                      <div className="mt-0.5 max-w-full truncate whitespace-nowrap text-[10px]">{org.legalName || org.name}</div>
+                    </div>
+                    <div className="grid grid-cols-2 divide-x divide-gray-400">
+                      <div className="px-2 py-2"><b>MONTH:</b> <span className="font-ledger">{previewFiling.endDate.slice(5, 7)}</span></div>
+                      <div className="px-2 py-2"><b>YEAR:</b> <span className="font-ledger">{previewFiling.endDate.slice(0, 4)}</span></div>
+                    </div>
                   </div>
                   <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">INSTALMENT DEDUCTIONS</div>
                   <table className="w-full border-collapse text-xs">
@@ -2588,7 +2617,10 @@ export function TaxationView({
                     </div>
                   </div>
                   <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="border-r border-gray-700 p-2 overflow-hidden">
+                      <b>NAME OF TAXPAYER:</b>
+                      <div className="mt-0.5 max-w-full truncate whitespace-nowrap text-[10px]">{org.legalName || org.name}</div>
+                    </div>
                     <div className="p-2"><b>DEDUCTION PERIOD:</b> 1 January to 31 December {previewFiling.endDate.slice(0, 4)}</div>
                   </div>
                   <table className="w-full border-collapse text-xs">

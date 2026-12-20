@@ -254,6 +254,10 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
   entityType?: IrcEntityType;
   orgName: string;
   tinNumber: string;
+  emailAddress?: string;
+  phoneNumber?: string;
+  province?: string;
+  country?: string;
   filing: {
     startDate?: string;
     endDate?: string;
@@ -287,12 +291,28 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     if (!page) return;
     page.drawText(String(text || ''), { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
   };
+  const drawFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, preferredSize = 8) => {
+    if (!page) return;
+    let value = String(text || '');
+    let size = preferredSize;
+    while (value.length > 0 && font.widthOfTextAtSize(value, size) > maxWidth) {
+      value = value.slice(0, -1);
+    }
+    while (size > 4.5 && font.widthOfTextAtSize(value, size) > maxWidth) {
+      size -= 0.5;
+    }
+    page.drawText(value, { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
+  };
 
   if (params.taxType === 'gst') {
-    draw(first, name, 180, 657, 9);
+    drawFit(first, name, 180, 657, 300, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.gst, font);
-    draw(first, periodStart.slice(5, 7), 205, 447, 9);
-    draw(first, periodEnd.slice(0, 4), 420, 447, 9);
+    drawFit(first, params.emailAddress || '', 180, 502, 390, 8);
+    drawFit(first, params.phoneNumber || '', 180, 621, 170, 8);
+    drawFit(first, params.country || 'Papua New Guinea', 180, 368, 190, 8);
+    drawFit(first, params.province || previewData.province || '', 400, 368, 155, 8);
+    drawFit(first, periodStart.slice(5, 7), 205, 447, 42, 9);
+    drawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 9);
     draw(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 8);
     draw(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 8);
     draw(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 8);
@@ -313,11 +333,11 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     }
     if (pages[2]) draw(pages[2], name, 180, 657, 9);
   } else if (params.taxType === 'paye') {
-    draw(first, name, 175, 638, 9);
+    drawFit(first, name, 175, 638, 300, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye, font);
-    draw(first, previewData.establishment || 'Head Office', 315, 452, 8);
-    draw(first, periodEnd.slice(5, 7), 245, 427, 9);
-    draw(first, periodEnd.slice(0, 4), 455, 427, 9);
+    drawFit(first, previewData.establishment || 'Head Office', 315, 452, 180, 8);
+    drawFit(first, periodEnd.slice(5, 7), 245, 427, 42, 9);
+    drawFit(first, periodEnd.slice(0, 4), 455, 427, 80, 9);
     draw(first, String(previewData.employeeCount || 0), 365, 393, 9);
     draw(first, pgk(previewData.totalGrossCents || 0), 390, 375, 9);
     draw(first, String(previewData.employeesWithPayeCount || 0), 365, 353, 9);
@@ -335,7 +355,7 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
       draw(pages[1], pgk(previewData.payeDeductionsCents || params.filing.estimatedLiabilityCents || 0), 390, 282, 9);
     }
   } else if (params.taxType === 'paye_s6') {
-    draw(first, name, 180, 610, 9);
+    drawFit(first, name, 180, 610, 300, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye_s6, font);
     draw(first, '1 January', 245, 430, 8);
     draw(first, `31 December ${periodEnd.slice(0, 4)}`, 400, 430, 8);
@@ -353,15 +373,15 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     draw(first, pgk(previewData.totalDeductionsCents || params.filing.estimatedLiabilityCents || 0), 445, 214, 9);
   } else if (params.taxType === 'income_tax') {
     const isFormI = resolveIndividualFormI(pdf, params.entityType);
-    draw(first, name, 172, isFormI ? 614 : 606, 9);
+    drawFit(first, name, 172, isFormI ? 614 : 606, 260, 9);
     drawTinDigitsInBoxes(
       first,
       tin,
       isFormI ? IRC_TIN_BOX_SPECS.income_tax_business : IRC_TIN_BOX_SPECS.income_tax_company,
       font
     );
-    draw(first, periodStart, 175, isFormI ? 376 : 381, 8);
-    draw(first, periodEnd, 428, isFormI ? 376 : 381, 8);
+    drawFit(first, periodStart, 175, isFormI ? 376 : 381, 100, 8);
+    drawFit(first, periodEnd, 428, isFormI ? 376 : 381, 100, 8);
   }
 
   await stampComputationDateOnPdf({
