@@ -1597,12 +1597,27 @@ export function TaxationView({
         const draw = (page: typeof first, text: string, x: number, y: number, size = 8) => {
           page.drawText(String(text || ''), { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
         };
+        const drawFit = (
+          page: typeof first,
+          text: string,
+          x: number,
+          y: number,
+          maxWidth: number,
+          preferredSize = 8
+        ) => {
+          const value = String(text || '');
+          let size = preferredSize;
+          while (size > 5.5 && font.widthOfTextAtSize(value, size) > maxWidth) {
+            size -= 0.5;
+          }
+          page.drawText(value, { x, y, size, font, color: rgb(0.05, 0.05, 0.05) });
+        };
 
         if (String(previewFiling.taxType) === 'gst') {
-          draw(first, name, 180, 657, 9);
-          draw(first, tin, 508, 750, 9);
-          draw(first, periodStart.slice(5, 7), 205, 447, 9);
-          draw(first, periodEnd.slice(0, 4), 420, 447, 9);
+          drawFit(first, name, 180, 657, 300, 9);
+          drawFit(first, tin, 508, 750, 88, 9);
+          drawFit(first, periodStart.slice(5, 7), 205, 447, 42, 9);
+          drawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 9);
           draw(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 8);
           draw(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 8);
           draw(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 8);
@@ -1623,21 +1638,21 @@ export function TaxationView({
           }
           if (pages[2]) draw(pages[2], name, 180, 657, 9);
         } else if (String(previewFiling.taxType) === 'paye') {
-          draw(first, name, 175, 638, 9);
-          draw(first, tin, 508, 708, 9);
-          draw(first, previewData.establishment || 'Head Office', 175, 450, 8);
-          draw(first, periodEnd.slice(5, 7), 245, 427, 9);
-          draw(first, periodEnd.slice(0, 4), 455, 427, 9);
+          drawFit(first, name, 175, 638, 300, 9);
+          drawFit(first, tin, 508, 708, 88, 9);
+          drawFit(first, previewData.establishment || 'Head Office', 175, 450, 180, 8);
+          drawFit(first, periodEnd.slice(5, 7), 245, 427, 42, 9);
+          drawFit(first, periodEnd.slice(0, 4), 455, 427, 80, 9);
           draw(first, String(previewData.employeeCount || 0), 365, 393, 9);
           draw(first, pgk(previewData.totalGrossCents || 0), 390, 375, 9);
           draw(first, String(previewData.employeesWithPayeCount || 0), 365, 353, 9);
           draw(first, pgk(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0), 390, 313, 9);
           draw(first, pgk(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 390, 282, 9);
           if (pages[1]) {
-            draw(pages[1], name, 175, 638, 9);
-            draw(pages[1], tin, 508, 708, 9);
-            draw(pages[1], periodEnd.slice(5, 7), 245, 427, 9);
-            draw(pages[1], periodEnd.slice(0, 4), 455, 427, 9);
+            drawFit(pages[1], name, 175, 638, 300, 9);
+            drawFit(pages[1], tin, 508, 708, 88, 9);
+            drawFit(pages[1], periodEnd.slice(5, 7), 245, 427, 42, 9);
+            drawFit(pages[1], periodEnd.slice(0, 4), 455, 427, 80, 9);
             draw(pages[1], String(previewData.employeeCount || 0), 365, 393, 9);
             draw(pages[1], pgk(previewData.totalGrossCents || 0), 390, 375, 9);
             draw(pages[1], String(previewData.employeesWithPayeCount || 0), 365, 353, 9);
@@ -1645,8 +1660,8 @@ export function TaxationView({
             draw(pages[1], pgk(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 390, 282, 9);
           }
         } else if (String(previewFiling.taxType) === 'paye_s6') {
-          draw(first, name, 180, 610, 9);
-          draw(first, tin, 500, 760, 9);
+          drawFit(first, name, 180, 610, 300, 9);
+          drawFit(first, tin, 500, 760, 88, 9);
           draw(first, '1 January', 245, 430, 8);
           draw(first, `31 December ${periodEnd.slice(0, 4)}`, 400, 430, 8);
           draw(first, periodEnd.slice(0, 4), 500, 430, 8);
@@ -1663,10 +1678,10 @@ export function TaxationView({
           draw(first, pgk(previewData.totalDeductionsCents || previewFiling.estimatedLiabilityCents || 0), 445, 214, 9);
           draw(first, new Date().toISOString().slice(0, 10), 400, 90, 8);
         } else if (String(previewFiling.taxType) === 'income_tax') {
-          draw(first, name, 180, 720, 9);
-          draw(first, tin, 470, 720, 9);
-          draw(first, periodStart, 180, 695, 8);
-          draw(first, periodEnd, 470, 695, 8);
+          drawFit(first, name, 180, 720, 260, 9);
+          drawFit(first, tin, 470, 720, 100, 9);
+          drawFit(first, periodStart, 180, 695, 100, 8);
+          drawFit(first, periodEnd, 470, 695, 100, 8);
           draw(first, pgk(previewData.assessableIncomeCents || previewFiling.outputTaxCents || 0), 470, 650, 9);
           draw(first, pgk(previewData.allowableDeductionsCents || previewFiling.inputTaxCents || 0), 470, 625, 9);
           draw(first, pgk(previewData.taxableProfitCents || 0), 470, 600, 9);
@@ -2343,13 +2358,25 @@ export function TaxationView({
                       <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
-                    <div className="p-2"><b>TAX PERIOD:</b> {previewFiling.startDate.slice(0, 7)} to {previewFiling.endDate.slice(0, 7)}</div>
+                  <div className="grid grid-cols-[1fr_240px] border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2 break-words"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="grid grid-cols-2 divide-x divide-gray-400">
+                      <div className="px-2 py-2"><b>FROM:</b> <span className="font-ledger">{previewFiling.startDate.slice(0, 7)}</span></div>
+                      <div className="px-2 py-2"><b>TO:</b> <span className="font-ledger">{previewFiling.endDate.slice(0, 7)}</span></div>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
                     <div className="border-r border-gray-700 p-2"><b>TIN:</b> {org.tinNumber || '—'}</div>
-                    <div className="p-2"><b>E-MAIL / CONTACT:</b> {org.driveConnectedEmail || '—'} · {(org as any).phone || '—'}</div>
+                    <div className="grid grid-cols-2 gap-2 p-2">
+                      <div className="min-w-0">
+                        <b>E-MAIL:</b>
+                        <div className="mt-0.5 break-all text-[10px] leading-tight">{org.driveConnectedEmail || '—'}</div>
+                      </div>
+                      <div className="min-w-0 border-l border-gray-300 pl-2">
+                        <b>CONTACT:</b>
+                        <div className="mt-0.5 break-words text-[10px] leading-tight">{(org as any).phone || '—'}</div>
+                      </div>
+                    </div>
                   </div>
                   <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">BLOCK 1 — CALCULATION OF OUTPUT DEBITS</div>
                   <table className="w-full border-collapse text-xs">
@@ -2430,9 +2457,12 @@ export function TaxationView({
                       <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
-                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
-                    <div className="p-2"><b>FOR THE MONTH OF:</b> {previewFiling.endDate.slice(0, 7)} <b>YEAR:</b> {previewFiling.endDate.slice(0, 4)}</div>
+                  <div className="grid grid-cols-[1fr_240px] border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2 break-words"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="grid grid-cols-2 divide-x divide-gray-400">
+                      <div className="px-2 py-2"><b>MONTH:</b> <span className="font-ledger">{previewFiling.endDate.slice(5, 7)}</span></div>
+                      <div className="px-2 py-2"><b>YEAR:</b> <span className="font-ledger">{previewFiling.endDate.slice(0, 4)}</span></div>
+                    </div>
                   </div>
                   <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">INSTALMENT DEDUCTIONS</div>
                   <table className="w-full border-collapse text-xs">
