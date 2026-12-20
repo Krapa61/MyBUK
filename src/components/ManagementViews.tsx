@@ -1584,7 +1584,7 @@ export function TaxationView({
     e.preventDefault();
     setBusy(true);
     try {
-      await mybukApi.createTaxFiling(org.id, {
+      const result = await mybukApi.createTaxFiling(org.id, {
         taxType: filingType,
         periodLabel,
         startDate,
@@ -1595,6 +1595,14 @@ export function TaxationView({
         uploadedFormFileName: '',
         mappedFormFields: buildMappedFormFields(filingType),
       });
+      if (result?.filing) {
+        setPreviewFiling(result.filing);
+        setFilingMessage(
+          result.filing.status === 'approved_for_filing'
+            ? 'Tax return calculated and approved. Review the official preview before submission.'
+            : 'Tax return calculated and saved as estimated. Review the official preview.'
+        );
+      }
       void syncDriveFolderInteraction({
         org,
         folderPath: ['Tax Records', (endDate || new Date().toISOString()).slice(0, 4)],
