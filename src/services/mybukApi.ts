@@ -371,6 +371,7 @@ export const mybukApi = {
     firestoreDbApi.recordInventoryMovement(orgId, itemId, body),
 
   getTaxation: (orgId: number) => firestoreDbApi.getTaxation(orgId),
+  seedDemoData: (orgId: number) => firestoreDbApi.seedDemoData(orgId),
   saveTaxConfig: (orgId: number, body: any) => firestoreDbApi.saveTaxConfig(orgId, body),
   createTaxFiling: (orgId: number, body: any) => firestoreDbApi.createTaxFiling(orgId, body),
   markTaxFilingSubmitted: (orgId: number, filingId: number, body: any) =>

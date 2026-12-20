@@ -16,6 +16,7 @@ import {
   CornerLeftUp,
   Trash2,
   Pencil,
+  Database,
 } from 'lucide-react';
 import {
   mybukApi,
@@ -2189,6 +2190,7 @@ export function SettingsAndAuditView({
   onSelectOrg,
   onOrgCreated,
   onOrgUpdated,
+  onRefresh,
 }: {
   org: Organization;
   organizations: Organization[];
@@ -2196,6 +2198,7 @@ export function SettingsAndAuditView({
   onSelectOrg: (orgId: number) => void;
   onOrgCreated: (org: Organization) => void;
   onOrgUpdated: (org: Organization) => void;
+  onRefresh?: () => void;
 }) {
   const [name, setName] = useState(org.name);
   const [tinNumber, setTinNumber] = useState(org.tinNumber);
@@ -2214,6 +2217,27 @@ export function SettingsAndAuditView({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const handleSeedDemoData = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await mybukApi.seedDemoData(org.id);
+      setNotice(
+        result.seededCount
+          ? `Populated ${result.seededCount} demo records across MyBUK.`
+          : 'Demo records are already populated; no duplicates were added.'
+      );
+      await loadExtra();
+      onRefresh?.();
+    } catch (err: any) {
+      setError(err?.message || 'Could not populate demo data.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const loadExtra = async () => {
     try {
@@ -2306,13 +2330,24 @@ export function SettingsAndAuditView({
             Entity profile, subscription tier, role-based access control (RBAC), and immutable audit history
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowNewBiz(true)}
-          className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
-        >
-          <Plus className="w-4 h-4" /> Create Additional Business
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleSeedDemoData()}
+            disabled={busy}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-amber-400 hover:bg-amber-300 rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition disabled:opacity-50"
+          >
+            <Database className="w-4 h-4" />
+            {busy ? 'Populating...' : 'Populate Demo Data'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowNewBiz(true)}
+            className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <Plus className="w-4 h-4" /> Create Additional Business
+          </button>
+        </div>
       </div>
 
       {notice && <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 text-xs rounded-xl p-3">{notice}</div>}

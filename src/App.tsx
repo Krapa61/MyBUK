@@ -1771,6 +1771,7 @@ export default function App() {
                 setActiveOrgId(created.id);
               }}
               onOrgUpdated={handleOrgUpdated}
+              onRefresh={refreshAll}
             />
           )}
         </main>

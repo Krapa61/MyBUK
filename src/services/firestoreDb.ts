@@ -4023,6 +4023,325 @@ export const firestoreDbApi = {
     return { config: { ...data, createdAt: new Date().toISOString() } };
   },
 
+  seedDemoData: async (orgId: number): Promise<{ seededCount: number }> => {
+    const { dbUser, orgDocId, org } = await getOrgAccess(orgId, APPROVE_ROLES);
+    const [existingContacts, existingInvoices, existingEmployees, existingPayroll, existingAssets,
+      existingLiabilities, existingInventory, existingTasks, existingCompliance, existingFilings,
+      existingJournals, accounts] = await Promise.all([
+      fetchOrgSubcollection<any>(orgDocId, 'contacts').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'invoices').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'employees').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'fixedAssets').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'liabilities').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'inventoryItems').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'businessTasks').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'complianceItems').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'taxFilings').catch(() => []),
+      fetchOrgSubcollection<any>(orgDocId, 'journals').catch(() => []),
+      fetchOrgSubcollection<Account>(orgDocId, 'accounts').catch(() => []),
+    ]);
+
+    const existingDemo = new Set([
+      ...existingContacts.map((r: any) => String(r.name || '').toLowerCase()),
+      ...existingInvoices.map((r: any) => String(r.reference || '').toLowerCase()),
+      ...existingTasks.map((r: any) => String(r.title || '').toLowerCase()),
+      ...existingCompliance.map((r: any) => String(r.referenceNumber || '').toLowerCase()),
+      ...existingFilings.map((r: any) => String(r.periodLabel || '').toLowerCase()),
+      ...existingEmployees.map((r: any) => String(r.employeeCode || '').toLowerCase()),
+      ...existingAssets.map((r: any) => String(r.assetCode || '').toLowerCase()),
+      ...existingLiabilities.map((r: any) => String(r.lenderName || '').toLowerCase()),
+      ...existingInventory.map((r: any) => String(r.sku || '').toLowerCase()),
+    ]);
+
+    const batch = writeBatch(db);
+    let seededCount = 0;
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const today = now.toISOString().slice(0, 10);
+    const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+    const date = (monthOffset: number, day = 15) => {
+      const d = new Date(Date.UTC(year, now.getUTCMonth() + monthOffset, day));
+      return d.toISOString().slice(0, 10);
+    };
+    const addIfMissing = (collection: string, id: number, key: string, data: Record<string, any>) => {
+      if (existingDemo.has(key.toLowerCase())) return;
+      batch.set(doc(db, 'organizations', orgDocId, collection, String(id)), data);
+      existingDemo.add(key.toLowerCase());
+      seededCount += 1;
+    };
+
+    const contacts = [
+      { name: 'Demo PNG Customer Ltd', contactType: 'customer', email: 'accounts@demo-customer.pg', phone: '+675 7000 1001', address: 'Port Moresby, PNG', tinNumber: 'DEMO-TIN-001' },
+      { name: 'Demo Highlands Trading', contactType: 'both', email: 'office@demo-highlands.pg', phone: '+675 7000 1002', address: 'Lae, PNG', tinNumber: 'DEMO-TIN-002' },
+      { name: 'Demo Supplies PNG', contactType: 'supplier', email: 'sales@demo-supplies.pg', phone: '+675 7000 1003', address: 'Kokopo, PNG', tinNumber: 'DEMO-TIN-003' },
+    ];
+    for (const contact of contacts) {
+      const id = nextNumericId();
+      addIfMissing('contacts', id, contact.name, {
+        id, organizationId: orgId, contactType: contact.contactType, name: contact.name,
+        email: contact.email, phone: contact.phone, address: contact.address,
+        tinNumber: contact.tinNumber, paymentTermsDays: 30, notes: 'Demo seed data',
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    const revenueAcc = accounts.find((a) => a.code === '4000') || accounts.find((a) => a.accountType === 'revenue');
+    const expenseAcc = accounts.find((a) => a.code === '6000') || accounts.find((a) => a.accountType === 'expense');
+    const arAcc = accounts.find((a) => a.code === '1100');
+    const apAcc = accounts.find((a) => a.code === '2000');
+    const gstOutAcc = accounts.find((a) => a.code === '2100');
+    const gstInAcc = accounts.find((a) => a.code === '1300');
+    const salesContactId = existingContacts.length ? existingContacts[0]?.id : nextNumericId();
+
+    const sales = [
+      { ref: 'DEMO-INV-001', name: 'Demo PNG Customer Ltd', subtotal: 550000, tax: 55000, status: 'sent' },
+      { ref: 'DEMO-INV-002', name: 'Demo Highlands Trading', subtotal: 330000, tax: 33000, status: 'paid' },
+      { ref: 'DEMO-BILL-001', name: 'Demo Supplies PNG', subtotal: 220000, tax: 22000, status: 'approved' },
+      { ref: 'DEMO-BILL-002', name: 'Demo Highlands Trading', subtotal: 110000, tax: 11000, status: 'approved' },
+    ];
+    for (const [index, invoice] of sales.entries()) {
+      const id = nextNumericId();
+      const isSales = invoice.ref.includes('INV');
+      const lines = [{
+        accountId: isSales ? revenueAcc?.id || 4000 : expenseAcc?.id || 6000,
+        description: isSales ? 'Demo consulting services' : 'Demo operating supplies',
+        quantity: 1,
+        unitPriceCents: invoice.subtotal,
+        discountCents: 0,
+        taxRatePercent: org.gstRegistered ? 10 : 0,
+        taxCents: org.gstRegistered ? invoice.tax : 0,
+        netCents: invoice.subtotal,
+        lineTotalCents: invoice.subtotal + (org.gstRegistered ? invoice.tax : 0),
+      }];
+      addIfMissing('invoices', id, invoice.ref, {
+        id, organizationId: orgId, direction: isSales ? 'sales' : 'purchase',
+        docKind: isSales ? 'invoice' : 'bill', invoiceNumber: invoice.ref, reference: invoice.ref,
+        taxMode: org.gstRegistered ? 'exclusive' : 'no_tax', contactId: salesContactId,
+        contactName: invoice.name, issueDate: date(-index), dueDate: date(-index + 1),
+        status: invoice.status, subtotalCents: invoice.subtotal,
+        taxCents: org.gstRegistered ? invoice.tax : 0,
+        totalCents: invoice.subtotal + (org.gstRegistered ? invoice.tax : 0),
+        paidCents: invoice.status === 'paid' ? invoice.subtotal + (org.gstRegistered ? invoice.tax : 0) : 0,
+        currency: org.currency, linesJson: lines, notes: 'Demo seed data',
+        journalId: null, documentId: null, sourceQuoteId: null, convertedInvoiceId: null,
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+    }
+
+    const cashAcc = accounts.find((a) => a.code === '1010') || accounts.find((a) => a.subType === 'cash_bank');
+    if (existingInvoices.length === 0) {
+      const journalId = nextNumericId();
+      const total = 605000;
+      batch.set(doc(db, 'organizations', orgDocId, 'journals', String(journalId)), {
+        id: journalId, organizationId: orgId, journalNumber: `JNL-${year}-9001`,
+        entryDate: today, description: 'Demo opening sales', reference: 'DEMO-JNL-001',
+        entryType: 'standard', sourceModule: 'seed', sourceRecordId: null,
+        status: 'posted', totalDebitCents: total, totalCreditCents: total,
+        documentId: null, reversedJournalId: null, createdByUserId: dbUser.id,
+        approvedByUserId: dbUser.id, postedAt: serverTimestamp(),
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+      if (arAcc && revenueAcc && gstOutAcc) {
+        const arLineId = nextNumericId();
+        batch.set(doc(db, 'organizations', orgDocId, 'journalLines', String(arLineId)),
+          { id: arLineId, organizationId: orgId, journalId, accountId: arAcc.id, description: 'Demo accounts receivable',
+            debitCents: total, creditCents: 0, taxAmountCents: 0, taxCode: 'NONE', contactId: null, lineOrder: 1 });
+        const lineId = nextNumericId();
+        batch.set(doc(db, 'organizations', orgDocId, 'journalLines', String(lineId)),
+          { id: lineId, organizationId: orgId, journalId, accountId: revenueAcc.id, description: 'Demo sales revenue',
+            debitCents: 0, creditCents: 550000, taxAmountCents: 0, taxCode: 'GST_10', contactId: null, lineOrder: 2 });
+        const gstLineId = nextNumericId();
+        batch.set(doc(db, 'organizations', orgDocId, 'journalLines', String(gstLineId)),
+          { id: gstLineId, organizationId: orgId, journalId, accountId: gstOutAcc.id, description: 'Demo GST output',
+            debitCents: 0, creditCents: 55000, taxAmountCents: 55000, taxCode: 'GST_10', contactId: null, lineOrder: 3 });
+        seededCount += 1;
+      }
+    }
+
+    if (existingEmployees.length === 0) {
+      const employees = [
+        ['EMP-DEMO-001', 'Demo Anna Kora', 'Accounts Officer', 420000, 50000, 2],
+        ['EMP-DEMO-002', 'Demo Peter Wane', 'Sales Manager', 650000, 75000, 3],
+        ['EMP-DEMO-003', 'Demo Grace Momo', 'Operations Assistant', 280000, 30000, 1],
+        ['EMP-DEMO-004', 'Demo John Raka', 'Field Coordinator', 350000, 40000, 0],
+      ];
+      for (const [code, name, position, salary, allowance, dependants] of employees) {
+        const id = nextNumericId();
+        batch.set(doc(db, 'organizations', orgDocId, 'employees', String(id)), {
+          id, organizationId: orgId, employeeCode: code, fullName: name,
+          email: `${String(name).toLowerCase().replace(/[^a-z]/g, '.')}@demo.pg`,
+          employmentType: 'full_time', position, department: 'Operations',
+          baseSalaryCents: salary, allowancesCents: allowance, payFrequency: 'fortnightly',
+          tinNumber: `DEMO-${code}`, superFundName: 'NASFUND', superContributing: true,
+          taxResidency: 'resident', dependantCount: dependants, employerSuperRateBps: 840,
+          employeeSuperRateBps: 600, status: 'active', createdAt: serverTimestamp(),
+        });
+        seededCount += 1;
+      }
+    }
+
+    if (existingPayroll.length === 0) {
+      for (let index = 0; index < 3; index += 1) {
+        const gross = 1700000 + index * 50000;
+        const paye = 240000 + index * 12000;
+        const employerSuper = Math.round(gross * 0.084);
+        const employeeSuper = Math.round(gross * 0.06);
+        const id = nextNumericId();
+        batch.set(doc(db, 'organizations', orgDocId, 'payrollRuns', String(id)), {
+          id, organizationId: orgId, payPeriodStart: date(-index - 1, 1),
+          payPeriodEnd: date(-index, 0), payDate: date(-index, 0),
+          status: 'approved', totalGrossCents: gross, totalPayeCents: paye,
+          totalSuperEmployerCents: employerSuper, totalSuperEmployeeCents: employeeSuper,
+          totalNetCents: gross - paye - employeeSuper,
+          payslipsJson: [
+            { employeeId: 9001, employeeCode: 'EMP-DEMO-001', fullName: 'Demo Anna Kora', grossCents: gross / 4, payeCents: paye / 4 },
+            { employeeId: 9002, employeeCode: 'EMP-DEMO-002', fullName: 'Demo Peter Wane', grossCents: gross / 4, payeCents: paye / 4 },
+            { employeeId: 9003, employeeCode: 'EMP-DEMO-003', fullName: 'Demo Grace Momo', grossCents: gross / 4, payeCents: paye / 4 },
+            { employeeId: 9004, employeeCode: 'EMP-DEMO-004', fullName: 'Demo John Raka', grossCents: gross / 4, payeCents: paye / 4 },
+          ],
+          approvedByUserId: dbUser.id, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        });
+        seededCount += 1;
+      }
+    }
+
+    const assetDefs = [
+      ['AST-DEMO-001', 'Demo Delivery Vehicle', 8500000, 'vehicle'],
+      ['AST-DEMO-002', 'Demo Office Computers', 1200000, 'equipment'],
+    ];
+    for (const [code, name, cost, category] of assetDefs) {
+      const id = nextNumericId();
+      addIfMissing('fixedAssets', id, String(code), {
+        id, organizationId: orgId, assetCode: code, name, category,
+        purchaseDate: date(-12), purchaseCostCents: cost, residualValueCents: 50000,
+        usefulLifeYears: category === 'vehicle' ? 5 : 3, depreciationMethod: 'straight_line',
+        accumulatedDepCents: 0, supplierName: 'Demo Asset Supplier', status: 'active',
+        assetAccountId: accounts.find((a) => a.code === '1500')?.id || null,
+        depExpenseAccountId: accounts.find((a) => a.code === '6950')?.id || null,
+        accumDepAccountId: accounts.find((a) => a.code === '1510')?.id || null,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    const liabilityDefs = [
+      ['Demo PNG Bank', 'bank_loan', 25000000],
+      ['Demo Development Finance', 'term_loan', 12000000],
+    ];
+    for (const [lender, type, principal] of liabilityDefs) {
+      const id = nextNumericId();
+      addIfMissing('liabilities', id, String(lender), {
+        id, organizationId: orgId, lenderName: lender, liabilityType: type,
+        principalCents: principal, outstandingCents: principal, interestRateBps: 850,
+        startDate: date(-12), maturityDate: date(36), repaymentFrequency: 'monthly',
+        status: 'active', accountId: accounts.find((a) => a.code === '2300')?.id || null,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    const inventoryDefs = [
+      ['DEMO-SKU-001', 'Demo Product A', 50, 18000, 27500],
+      ['DEMO-SKU-002', 'Demo Product B', 35, 26000, 39000],
+      ['DEMO-SKU-003', 'Demo Service Kit', 20, 12000, 22000],
+    ];
+    for (const [sku, name, qty, cost, selling] of inventoryDefs) {
+      const id = nextNumericId();
+      addIfMissing('inventoryItems', id, String(sku), {
+        id, organizationId: orgId, sku, name, valuationMethod: 'weighted_average',
+        quantityOnHand: qty, unitCostCents: cost, sellingPriceCents: selling,
+        inventoryAccountId: accounts.find((a) => a.code === '1200')?.id || null,
+        cogsAccountId: accounts.find((a) => a.code === '5000')?.id || null,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    for (let monthIndex = 1; monthIndex <= 12; monthIndex += 1) {
+      const id = nextNumericId();
+      const key = `demo-budget-${year}-${monthIndex}`;
+      addIfMissing('budgets', id, key, {
+        id, organizationId: orgId, name: `Demo FY ${year} Revenue Budget`,
+        fiscalYear: year, periodType: 'monthly', department: 'Sales',
+        accountId: revenueAcc?.id || 4000, monthIndex,
+        budgetCents: 500000 + monthIndex * 25000, createdAt: serverTimestamp(),
+      });
+    }
+
+    const tasks = [
+      ['Prepare GST G1 review', 'compliance', 'high', 'todo'],
+      ['Review monthly bank reconciliation', 'finance', 'high', 'in_progress'],
+      ['Complete employee tax declarations', 'people', 'medium', 'todo'],
+      ['Follow up demo customer invoice', 'sales', 'medium', 'todo'],
+      ['Inspect rental portfolio records', 'property', 'low', 'todo'],
+    ];
+    for (const [title, category, priority, status] of tasks) {
+      const id = nextNumericId();
+      addIfMissing('businessTasks', id, String(title), {
+        id, organizationId: orgId, title, category, priority, status,
+        dueDate: date(1), assignedToName: 'Demo Administrator',
+        linkedModule: category === 'compliance' ? 'taxation' : category,
+        notes: 'Demo seed data', createdByUserId: dbUser.id,
+        completedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+    }
+
+    const compliance = [
+      ['DEMO-CMP-001', 'Monthly GST Return', 'IRC', 'tax', 'monthly'],
+      ['DEMO-CMP-002', 'S2 Salary and Wages Remittance', 'IRC', 'payroll', 'monthly'],
+      ['DEMO-CMP-003', 'Annual IPA Return', 'IPA', 'corporate', 'annual'],
+      ['DEMO-CMP-004', 'Business License Renewal', 'Provincial Authority', 'licensing', 'annual'],
+    ];
+    for (const [reference, title, authority, category, frequency] of compliance) {
+      const id = nextNumericId();
+      addIfMissing('complianceItems', id, reference, {
+        id, organizationId: orgId, title, authority, category, frequency,
+        dueDate: date(1), status: 'upcoming', referenceNumber: reference,
+        notes: 'Demo seed compliance reminder', reminderEmail: org.driveConnectedEmail || dbUser.email,
+        reminderDays: 30, reminderSentAt: null, createdByUserId: dbUser.id,
+        completedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+    }
+
+    const filings: Array<[string, string, number, number]> = [
+      ['gst', 'Demo GST G1 Filing', 55000, 22000],
+      ['paye', 'Demo PAYE S2 Remittance', 240000, 0],
+      ['paye_s6', 'Demo S6 Annual Reconciliation', 240000, 0],
+      ['income_tax', 'Demo Income Tax Return', 165000, 0],
+    ];
+    for (const [taxType, label, liability, input] of filings) {
+      const id = nextNumericId();
+      addIfMissing('taxFilings', id, label, {
+        id, organizationId: orgId, taxType, periodLabel: label,
+        startDate: date(-1, 1), endDate: date(0, 0),
+        outputTaxCents: liability, inputTaxCents: input,
+        estimatedLiabilityCents: Math.max(0, liability - input),
+        assessedLiabilityCents: 0, submissionEmail: 'lodgements@irc.gov.pg',
+        remittanceFileName: '', uploadedFormFileName: '', preparationMode: 'tax_return',
+        status: 'estimated', submittedAt: null, submittedToEmail: '',
+        previewData: taxType === 'gst'
+          ? { totalSalesCents: 550000, taxableSalesCents: 550000, exemptSalesCents: 0, zeroRatedSalesCents: 0,
+              gstPaidOnInputsCents: input, gstPaidExemptSalesCents: 0, gstPaidPrivatePurposesCents: 0,
+              section65aCreditCents: 0 }
+          : taxType === 'paye'
+            ? { establishment: 'Head Office', month: month, year: String(year), employeeCount: 4,
+                totalGrossCents: 1700000, employeesWithPayeCount: 4, totalSalaryWithPayeCents: 1700000,
+                payeDeductionsCents: liability }
+            : {},
+        mappedFormFields: [{ fieldName: 'Name of Taxpayer', value: org.legalName || org.name, confidence: 'mapped' }],
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+    }
+
+    addAuditLogToBatch(batch, orgDocId, {
+      organizationId: orgId, entityType: 'organization', entityId: orgDocId,
+      action: 'demo_data_seeded', requestedByUserId: dbUser.id,
+      approvedByUserId: dbUser.id, afterJson: { seededCount },
+      outcome: `Populated MyBUK demo records (${seededCount} items)`,
+    });
+
+    await wrapFs(OperationType.CREATE, `organizations/${orgDocId}/demoSeed`, () => batch.commit());
+    return { seededCount };
+  },
+
   createTaxFiling: async (orgId: number, body: any) => {
     const { dbUser, orgDocId, org } = await getOrgAccess(orgId, APPROVE_ROLES);
     const startDate = normalizeDateStr(body?.startDate || `${new Date().getUTCFullYear()}-01-01`);
