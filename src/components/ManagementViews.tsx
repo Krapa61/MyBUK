@@ -1610,7 +1610,7 @@ export function TaxationView({
       taxType === 'gst'
         ? `GST Return ${new Date().toISOString().slice(0, 7)}`
         : taxType === 'paye'
-          ? `PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
+          ? `IRC S2 - SWT / PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
           : taxType === 'paye_s6'
             ? `S6 Annual Salary and Wages Reconciliation ${new Date().getUTCFullYear()}`
             : taxType === 'income_tax'
@@ -1848,7 +1848,7 @@ export function TaxationView({
           <div className="text-[11px] text-gray-500 mt-0.5">Estimate pending IRC return</div>
         </div>
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
-          <div className="text-xs text-gray-400">Salary & Wages PAYE (2200)</div>
+          <div className="text-xs text-gray-400">IRC S2 — SWT / PAYE Remittance (2200)</div>
           <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
             {formatMoney(liveEstimates?.payePayableCents || 0, org.currency)}
           </div>
@@ -1925,7 +1925,7 @@ export function TaxationView({
                 className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
               >
                 <option value="gst">IRC GST Return</option>
-                <option value="paye">IRC PAYE / SWT Remittance</option>
+                <option value="paye">IRC S2 — SWT / PAYE Remittance</option>
                 <option value="paye_s6">IRC S6 Annual Reconciliation</option>
                 <option value="income_tax">IRC Income Tax Return</option>
                 <option value="ipa">IPA Annual Return</option>
@@ -2028,7 +2028,9 @@ export function TaxationView({
                   <tr key={f.id} className="hover:bg-[#1c1f24]/60 transition">
                     <td className="px-4 py-2.5 font-medium text-white">{f.periodLabel}</td>
                     <td className="px-4 py-2.5 text-gray-300">
-                      {String(f.taxType || 'gst').toUpperCase()}
+                      {String(f.taxType || 'gst').toLowerCase() === 'paye'
+                        ? 'IRC S2 — SWT / PAYE'
+                        : String(f.taxType || 'gst').toUpperCase()}
                     </td>
                     <td className="px-4 py-2.5 font-ledger text-gray-300 tabular-nums">{f.startDate} to {f.endDate}</td>
                     <td className="px-4 py-2.5 text-right font-ledger text-gray-200 tabular-nums">{formatMoney(f.outputTaxCents, org.currency)}</td>

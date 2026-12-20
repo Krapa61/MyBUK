@@ -4447,14 +4447,16 @@ export const firestoreDbApi = {
     } else if (taxType === 'paye' || taxType === 'paye_s2') {
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns');
       const matchingRuns = payrollRuns.filter((run) =>
-        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
-        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
+        String(run.payPeriodStart || '').slice(0, 10) <= endDate &&
+        String(run.payPeriodEnd || run.payDate || '').slice(0, 10) >= startDate
       );
       const totalGrossCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalGrossCents || 0)), 0);
       const totalPayeCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)), 0);
+      const glPayeCents = Math.trunc(Number(byCode.get('2200')?.periodCreditCents || 0));
+      const glWagesCents = Math.trunc(Number(byCode.get('6000')?.periodDebitCents || 0));
       outputTaxCents =
         totalPayeCents ||
-        Math.trunc(Number(byCode.get('2200')?.periodCreditCents || 0));
+        glPayeCents;
       inputTaxCents = 0;
       estimatedLiabilityCents = outputTaxCents;
       const employeeIds = new Set<string>();
@@ -4473,18 +4475,28 @@ export const firestoreDbApi = {
           }
         }
       }
-      const employeeCount = employeeIds.size || matchingRuns.reduce((sum, run) =>
-        sum + (Array.isArray(run.payslipsJson) ? run.payslipsJson.length : 0), 0);
-      const employeesWithPayeCount = payeEmployeeIds.size;
+      let employeesWithPayeCount = payeEmployeeIds.size;
       if (totalSalaryWithPayeCents === 0 && employeesWithPayeCount === 0) {
-        totalSalaryWithPayeCents = totalPayeCents > 0 ? totalGrossCents : 0;
+        totalSalaryWithPayeCents = totalPayeCents > 0
+          ? (totalGrossCents || glWagesCents)
+          : glWagesCents;
       }
+      let employeeCount = employeeIds.size || matchingRuns.reduce((sum, run) =>
+        sum + (Array.isArray(run.payslipsJson) ? run.payslipsJson.length : 0), 0);
+      if (employeeCount === 0) {
+        const employees = await fetchOrgSubcollection<any>(orgDocId, 'employees').catch(() => [] as any[]);
+        employeeCount = employees.filter((employee) => employee.status === 'active').length;
+      }
+      if (employeesWithPayeCount === 0 && outputTaxCents > 0) {
+        employeesWithPayeCount = employeeCount;
+      }
+      const effectiveTotalGrossCents = totalGrossCents || glWagesCents;
       previewData = {
         establishment: '',
         month: endDate.slice(5, 7),
         year: endDate.slice(0, 4),
         employeeCount,
-        totalGrossCents,
+        totalGrossCents: effectiveTotalGrossCents,
         employeesWithPayeCount,
         totalSalaryWithPayeCents,
         payeDeductionsCents: totalPayeCents || outputTaxCents,
