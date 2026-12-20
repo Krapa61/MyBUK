@@ -4035,15 +4035,53 @@ export const firestoreDbApi = {
     let outputTaxCents = 0;
     let inputTaxCents = 0;
     let estimatedLiabilityCents = 0;
+    let previewData: Record<string, any> = {};
 
     if (taxType === 'gst') {
       outputTaxCents = byCode.get('2100')?.periodCreditCents || 0;
       inputTaxCents = byCode.get('1300')?.periodDebitCents || 0;
       estimatedLiabilityCents = outputTaxCents - inputTaxCents;
+      const taxableSalesCents = outputTaxCents > 0
+        ? Math.round(outputTaxCents * 11)
+        : 0;
+      previewData = {
+        taxableSalesCents,
+        totalSalesCents: taxableSalesCents,
+        exemptSalesCents: 0,
+        zeroRatedSalesCents: 0,
+        deferredImportLiabilitiesCents: 0,
+        gstPaidOnInputsCents: inputTaxCents,
+        gstPaidExemptSalesCents: 0,
+        gstPaidPrivatePurposesCents: 0,
+        section65aCreditCents: 0,
+      };
     } else if (taxType === 'paye') {
       outputTaxCents = byCode.get('2200')?.periodCreditCents || 0;
       inputTaxCents = 0;
       estimatedLiabilityCents = outputTaxCents;
+      const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns');
+      const matchingRuns = payrollRuns.filter((run) =>
+        String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
+        String(run.payPeriodEnd || '').slice(0, 10) <= endDate
+      );
+      const totalGrossCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalGrossCents || 0)), 0);
+      const totalPayeCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)), 0);
+      const employeeCount = matchingRuns.reduce((sum, run) =>
+        sum + (Array.isArray(run.payslipsJson) ? run.payslipsJson.length : 0), 0);
+      const employeesWithPayeCount = matchingRuns.reduce((sum, run) => {
+        if (!Array.isArray(run.payslipsJson)) return sum;
+        return sum + run.payslipsJson.filter((payslip: any) => Number(payslip.payeCents || 0) > 0).length;
+      }, 0);
+      previewData = {
+        establishment: '',
+        month: endDate.slice(5, 7),
+        year: endDate.slice(0, 4),
+        employeeCount,
+        totalGrossCents,
+        employeesWithPayeCount,
+        totalSalaryWithPayeCents: totalGrossCents,
+        payeDeductionsCents: totalPayeCents || outputTaxCents,
+      };
     } else if (taxType === 'income_tax') {
       const revenueCents = tb.rows
         .filter((row) => row.accountType === 'revenue')
@@ -4055,6 +4093,12 @@ export const firestoreDbApi = {
       outputTaxCents = revenueCents;
       inputTaxCents = expenseCents;
       estimatedLiabilityCents = Math.round(taxableProfitCents * 0.30);
+      previewData = {
+        assessableIncomeCents: revenueCents,
+        allowableDeductionsCents: expenseCents,
+        taxableProfitCents,
+        incomeTaxPayableCents: estimatedLiabilityCents,
+      };
     } else if (taxType === 'super') {
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns');
       const matchingRuns = payrollRuns.filter((run) =>
@@ -4088,6 +4132,7 @@ export const firestoreDbApi = {
       remittanceFileName: String(body?.remittanceFileName || '').trim(),
       uploadedFormFileName: String(body?.uploadedFormFileName || '').trim(),
       preparationMode: body?.preparationMode === 'super_fund' ? 'super_fund' : 'tax_return',
+      previewData,
       mappedFormFields: Array.isArray(body?.mappedFormFields)
         ? body.mappedFormFields
             .filter((field: any) => String(field?.fieldName || '').trim())

@@ -1467,8 +1467,7 @@ export function TaxationView({
   const [periodLabel, setPeriodLabel] = useState(`GST Return ${new Date().toISOString().slice(0, 7)}`);
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'income_tax' | 'super' | 'ipa'>('gst');
-  const [preparationMode, setPreparationMode] = useState<'tax_return' | 'super_fund'>('tax_return');
+  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'income_tax' | 'ipa'>('gst');
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1477,7 +1476,6 @@ export function TaxationView({
 
   const getSubmissionRecipient = (taxType: string) => {
     if (taxType === 'ipa') return 'ipaonline@ipa.gov.pg';
-    if (taxType === 'super') return 'help@nasfund.com.pg';
     if (taxType === 'paye') return 'lodgements@irc.gov.pg';
     return 'lodgements@irc.gov.pg';
   };
@@ -1492,23 +1490,8 @@ export function TaxationView({
           ? `PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
           : taxType === 'income_tax'
             ? `Income Tax Return ${new Date().getUTCFullYear()}`
-            : taxType === 'super'
-              ? `Superannuation Return ${new Date().toISOString().slice(0, 7)}`
-              : `IPA Annual Return ${new Date().getUTCFullYear()}`
+            : `IPA Annual Return ${new Date().getUTCFullYear()}`
     );
-  };
-
-  const handlePreparationModeChange = (mode: 'tax_return' | 'super_fund') => {
-    setPreparationMode(mode);
-    if (mode === 'super_fund') {
-      setFilingType('super');
-      setSubmissionEmail('help@nasfund.com.pg');
-      setPeriodLabel(`Superannuation Return ${new Date().toISOString().slice(0, 7)}`);
-    } else {
-      setFilingType('gst');
-      setSubmissionEmail('lodgements@irc.gov.pg');
-      setPeriodLabel(`GST Return ${new Date().toISOString().slice(0, 7)}`);
-    }
   };
 
   const buildMappedFormFields = (taxType: typeof filingType) => {
@@ -1516,9 +1499,7 @@ export function TaxationView({
       ? liveEstimates?.netGstEstimatedCents || 0
       : taxType === 'paye'
         ? liveEstimates?.payePayableCents || 0
-        : taxType === 'super'
-          ? liveEstimates?.superLiabilityCents || 0
-          : 0;
+        : 0;
     const common = [
       { fieldName: 'Name of Taxpayer', value: org.legalName || org.name, confidence: 'mapped' },
       { fieldName: 'Taxpayer Identification Number (TIN)', value: org.tinNumber || '', confidence: org.tinNumber ? 'mapped' : 'review' },
@@ -1543,13 +1524,6 @@ export function TaxationView({
         ...common,
         { fieldName: 'FORM S2 - SWT / PAYE Remittance Amount', value: (liability / 100).toFixed(2), confidence: 'calculated' },
         { fieldName: 'FORM S2 - Remittance Period Month', value: endDate.slice(0, 7), confidence: 'mapped' },
-      ];
-    }
-    if (taxType === 'super') {
-      return [
-        ...common,
-        { fieldName: 'Super Fund', value: preparationMode === 'super_fund' ? 'Selected in MyBUK payroll / fund settings' : '', confidence: 'review' },
-        { fieldName: 'Employer Super Liability', value: (liability / 100).toFixed(2), confidence: 'calculated' },
       ];
     }
     if (taxType === 'ipa') {
@@ -1588,7 +1562,6 @@ export function TaxationView({
         submissionEmail: submissionEmail.trim(),
         remittanceFileName: remittanceFile?.name || '',
         uploadedFormFileName: '',
-        preparationMode,
         mappedFormFields: buildMappedFormFields(filingType),
       });
       void syncDriveFolderInteraction({
@@ -1625,9 +1598,7 @@ export function TaxationView({
       const recipientLabel =
         taxType === 'ipa'
           ? 'Investment Promotion Authority (IPA)'
-          : taxType === 'super'
-            ? 'Superannuation Fund'
-            : 'Internal Revenue Commission (IRC)';
+          : 'Internal Revenue Commission (IRC)';
       const liability = Number(filing.estimatedLiabilityCents || 0) / 100;
       const attachments: Array<{ fileName: string; mimeType?: string; base64: string }> = [];
       const submittedMappedFields = Array.isArray(filing.mappedFormFields)
@@ -1787,29 +1758,8 @@ export function TaxationView({
               </p>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => handlePreparationModeChange('tax_return')}
-              className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
-                preparationMode === 'tax_return'
-                  ? 'border-[#f5a623] bg-[#f5a623] text-gray-950'
-                  : 'border-gray-700 bg-[#1c1f24] text-gray-300 hover:border-[#f5a623]'
-              }`}
-            >
-              Prepare Tax Return
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePreparationModeChange('super_fund')}
-              className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
-                preparationMode === 'super_fund'
-                  ? 'border-[#f5a623] bg-[#f5a623] text-gray-950'
-                  : 'border-gray-700 bg-[#1c1f24] text-gray-300 hover:border-[#f5a623]'
-              }`}
-            >
-              Prepare Super Fund
-            </button>
+          <div className="rounded-xl border border-gray-700 bg-[#1c1f24] px-3 py-2.5 text-xs font-semibold text-white">
+            Prepare Tax Return
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-300 mb-1">Return Period Label</label>
@@ -1823,16 +1773,10 @@ export function TaxationView({
                 onChange={(e) => handleFilingTypeChange(e.target.value as typeof filingType)}
                 className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
               >
-                {preparationMode === 'tax_return' ? (
-                  <>
-                    <option value="gst">IRC GST Return</option>
-                    <option value="paye">IRC PAYE / SWT Remittance</option>
-                    <option value="income_tax">IRC Income Tax Return</option>
-                    <option value="ipa">IPA Annual Return</option>
-                  </>
-                ) : (
-                  <option value="super">Superannuation Fund Return</option>
-                )}
+                <option value="gst">IRC GST Return</option>
+                <option value="paye">IRC PAYE / SWT Remittance</option>
+                <option value="income_tax">IRC Income Tax Return</option>
+                <option value="ipa">IPA Annual Return</option>
               </select>
             </div>
             <div>
@@ -1846,10 +1790,10 @@ export function TaxationView({
               />
             </div>
           </div>
-          {(filingType === 'gst' || filingType === 'paye' || filingType === 'income_tax' || filingType === 'super') && (
+          {(filingType === 'gst' || filingType === 'paye' || filingType === 'income_tax') && (
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">
-                {filingType === 'super' ? 'Super Remittance / Contribution Proof' : 'Tax Payment Remittance'}
+                Tax Payment Remittance
               </label>
               <input
                 type="file"
@@ -1987,50 +1931,139 @@ export function TaxationView({
       >
         {previewFiling && (() => {
           const previewFields = Array.isArray(previewFiling.mappedFormFields) ? previewFiling.mappedFormFields : [];
-          const formName =
-            previewFiling.taxType === 'gst'
-              ? 'IRC FORM G1 - GOODS AND SERVICES TAX RETURN'
-              : previewFiling.taxType === 'paye'
-                ? 'IRC FORM S2 - REMITTANCE BY GROUP EMPLOYER'
-                : previewFiling.taxType === 'income_tax'
-                  ? 'IRC INCOME TAX RETURN'
-                  : previewFiling.taxType === 'super'
-                    ? 'SUPERANNUATION RETURN'
-                    : 'IPA ANNUAL RETURN';
+          const previewData = previewFiling.previewData || {};
+          const money = (cents: number) => formatMoney(Math.trunc(Number(cents) || 0), org.currency);
+          const fieldValue = (name: string) => previewFields.find((field: any) =>
+            String(field.fieldName || '').toLowerCase().includes(name.toLowerCase())
+          )?.value || '';
           return (
             <div className="space-y-4 printable-modal-content">
-              <div className="rounded-xl border border-gray-700 bg-[#1c1f24] p-4">
-                <div className="text-sm font-bold text-white">{formName}</div>
-                <div className="mt-1 text-xs text-gray-400">
-                  {org.legalName || org.name} · TIN: {org.tinNumber || 'Not provided'} · {previewFiling.startDate} to {previewFiling.endDate}
+              {previewFiling.taxType === 'gst' ? (
+                <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
+                  <div className="grid grid-cols-[1fr_220px] border-b-2 border-gray-700">
+                    <div className="p-4">
+                      <div className="text-2xl font-bold">FORM G1</div>
+                      <div className="mt-1 text-sm font-semibold">PAPUA NEW GUINEA INTERNAL REVENUE COMMISSION</div>
+                      <div className="mt-1 text-sm">GOODS AND SERVICES TAX RETURN</div>
+                    </div>
+                    <div className="border-l border-gray-500 p-3 text-xs">
+                      <div className="font-semibold">IRC OFFICE USE ONLY</div>
+                      <div className="mt-3">Taxpayer Identification Number (TIN)</div>
+                      <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="p-2"><b>TAX PERIOD:</b> {previewFiling.startDate.slice(0, 7)} to {previewFiling.endDate.slice(0, 7)}</div>
+                  </div>
+                  <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">BLOCK 1 — CALCULATION OF OUTPUT DEBITS</div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      {[
+                        ['10', 'Total Sales', Number(previewData.totalSalesCents || previewData.taxableSalesCents || 0)],
+                        ['20', 'Less Exempt Sales', Number(previewData.exemptSalesCents || 0)],
+                        ['30', 'Zero Rated Sales', Number(previewData.zeroRatedSalesCents || 0)],
+                        ['40', 'Add lines 20 and 30', Number(previewData.exemptSalesCents || 0) + Number(previewData.zeroRatedSalesCents || 0)],
+                        ['50', 'Total GST Taxable Sales', Number(previewData.taxableSalesCents || 0)],
+                        ['60', 'Output Debits — taxable sales divided by eleven', Number(previewFiling.outputTaxCents || 0)],
+                        ['70', 'Deferred Import Liabilities', Number(previewData.deferredImportLiabilitiesCents || 0)],
+                      ].map(([line, label, cents]) => (
+                        <tr key={String(line)} className="border-b border-gray-400">
+                          <td className="w-12 border-r border-gray-400 px-2 py-1.5 font-bold">{line}</td>
+                          <td className="px-2 py-1.5">{label}</td>
+                          <td className="w-36 border-l border-gray-400 px-2 py-1.5 text-right font-ledger">K {money(Number(cents))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="border-y border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">BLOCK 2 — CALCULATION OF INPUT CREDITS</div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      {[
+                        ['80', 'GST paid on business inputs', Number(previewData.gstPaidOnInputsCents || previewFiling.inputTaxCents || 0)],
+                        ['90', 'Less GST paid for exempt sales', Number(previewData.gstPaidExemptSalesCents || 0)],
+                        ['100', 'GST paid for private purposes', Number(previewData.gstPaidPrivatePurposesCents || 0)],
+                        ['110', 'Add lines 90 and 100', Number(previewData.gstPaidExemptSalesCents || 0) + Number(previewData.gstPaidPrivatePurposesCents || 0)],
+                        ['120', 'Input Credits', Number(previewFiling.inputTaxCents || 0)],
+                      ].map(([line, label, cents]) => (
+                        <tr key={String(line)} className="border-b border-gray-400">
+                          <td className="w-12 border-r border-gray-400 px-2 py-1.5 font-bold">{line}</td>
+                          <td className="px-2 py-1.5">{label}</td>
+                          <td className="w-36 border-l border-gray-400 px-2 py-1.5 text-right font-ledger">K {money(Number(cents))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="border-y border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">BLOCK 3 — GST PAYABLE OR REFUNDABLE</div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      <tr className="border-b border-gray-400"><td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">130</td><td>Output Debits</td><td className="w-36 border-l border-gray-400 px-2 py-2 text-right font-ledger">K {money(previewFiling.outputTaxCents)}</td></tr>
+                      <tr className="border-b border-gray-400"><td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">140</td><td>Deduct Input Credits</td><td className="w-36 border-l border-gray-400 px-2 py-2 text-right font-ledger">K {money(previewFiling.inputTaxCents)}</td></tr>
+                      <tr className="border-b-2 border-gray-700"><td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">150/160</td><td className="font-bold">GST Payable (remittance enclosed) or Refundable</td><td className="w-36 border-l border-gray-400 px-2 py-2 text-right font-ledger font-bold">K {money(previewFiling.estimatedLiabilityCents)}</td></tr>
+                      <tr><td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">16</td><td>GST Section 65A Credit Allowable</td><td className="w-36 border-l border-gray-400 px-2 py-2 text-right font-ledger">K {money(previewData.section65aCreditCents)}</td></tr>
+                    </tbody>
+                  </table>
                 </div>
-              </div>
-              <div className="overflow-hidden rounded-xl border border-gray-700">
-                <table className="w-full text-xs">
-                  <thead className="bg-[#1c1f24] text-gray-400">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Mapped Form Field</th>
-                      <th className="px-3 py-2 text-left">Value</th>
-                      <th className="px-3 py-2 text-left">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-700">
-                    {previewFields.length > 0 ? previewFields.map((field: any, index: number) => (
-                      <tr key={`${field.fieldName}-${index}`}>
-                        <td className="px-3 py-2 text-gray-300">{String(field.fieldName || '')}</td>
-                        <td className="px-3 py-2 font-ledger text-white">{String(field.value || '—')}</td>
-                        <td className="px-3 py-2 text-gray-400">{String(field.confidence || 'review')}</td>
-                      </tr>
-                    )) : (
-                      <>
-                        <tr><td className="px-3 py-2 text-gray-300">Name of Taxpayer</td><td className="px-3 py-2 text-white">{org.legalName || org.name}</td><td className="px-3 py-2 text-gray-400">mapped</td></tr>
-                        <tr><td className="px-3 py-2 text-gray-300">TIN</td><td className="px-3 py-2 text-white">{org.tinNumber || '—'}</td><td className="px-3 py-2 text-gray-400">{org.tinNumber ? 'mapped' : 'review'}</td></tr>
-                        <tr><td className="px-3 py-2 text-gray-300">Calculated Liability</td><td className="px-3 py-2 text-white">{formatMoney(previewFiling.estimatedLiabilityCents, org.currency)}</td><td className="px-3 py-2 text-gray-400">calculated</td></tr>
-                      </>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              ) : previewFiling.taxType === 'paye' ? (
+                <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
+                  <div className="grid grid-cols-[1fr_220px] border-b-2 border-gray-700">
+                    <div className="p-4">
+                      <div className="text-2xl font-bold">FORM S2</div>
+                      <div className="mt-1 text-sm font-semibold">PAPUA NEW GUINEA INTERNAL REVENUE COMMISSION</div>
+                      <div className="mt-1 text-sm">REMITTANCE BY GROUP EMPLOYER — SALARY AND WAGES WITHHOLDING TAX</div>
+                    </div>
+                    <div className="border-l border-gray-500 p-3 text-xs">
+                      <div className="font-semibold">IRC OFFICE USE ONLY</div>
+                      <div className="mt-3">Taxpayer Identification Number (TIN)</div>
+                      <div className="mt-1 border-b border-gray-700 px-1 font-ledger">{org.tinNumber || '—'}</div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 border-b border-gray-700 text-xs">
+                    <div className="border-r border-gray-700 p-2"><b>NAME OF TAXPAYER:</b> {org.legalName || org.name}</div>
+                    <div className="p-2"><b>FOR THE MONTH OF:</b> {previewFiling.endDate.slice(0, 7)} <b>YEAR:</b> {previewFiling.endDate.slice(0, 4)}</div>
+                  </div>
+                  <div className="border-b border-gray-700 bg-gray-100 px-3 py-2 text-xs font-bold">INSTALMENT DEDUCTIONS</div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      {[
+                        ['1', 'Establishment / payroll location', String(previewData.establishment || 'Head Office')],
+                        ['2', 'Number of employees on payroll at month end', String(previewData.employeeCount || 0)],
+                        ['3', 'Total salary and wages paid to all employees', money(previewData.totalGrossCents || 0)],
+                        ['4', 'Number of employees for whom SWT was deducted', String(previewData.employeesWithPayeCount || 0)],
+                        ['5', 'Total salary and wages paid to employees for whom SWT was deducted', money(previewData.totalSalaryWithPayeCents || previewData.totalGrossCents || 0)],
+                        ['6', 'Total salary and wages tax deductions made', money(previewData.payeDeductionsCents || previewFiling.estimatedLiabilityCents || 0)],
+                      ].map(([line, label, value]) => (
+                        <tr key={String(line)} className="border-b border-gray-400">
+                          <td className="w-12 border-r border-gray-400 px-2 py-2 font-bold">{line}</td>
+                          <td className="px-2 py-2">{label}</td>
+                          <td className="w-44 border-l border-gray-400 px-2 py-2 text-right font-ledger">{value}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="px-3 py-3 text-xs">
+                    <b>DECLARATION:</b> I declare that the information provided is true and complete. The remittance must be forwarded to the Commissioner General in accordance with IRC requirements.
+                  </div>
+                </div>
+              ) : (
+                <div className="overflow-hidden border-2 border-gray-500 bg-white text-gray-950">
+                  <div className="border-b-2 border-gray-700 p-4">
+                    <div className="text-xl font-bold">{previewFiling.taxType === 'ipa' ? 'IPA ANNUAL RETURN' : 'IRC INCOME TAX RETURN'}</div>
+                    <div className="mt-2 text-xs"><b>Name:</b> {org.legalName || org.name}</div>
+                    <div className="text-xs"><b>TIN:</b> {org.tinNumber || '—'} <b className="ml-4">Period:</b> {previewFiling.startDate} to {previewFiling.endDate}</div>
+                  </div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      {previewFields.map((field: any, index: number) => (
+                        <tr key={`${field.fieldName}-${index}`} className="border-b border-gray-400">
+                          <td className="px-3 py-2">{String(field.fieldName || '')}</td>
+                          <td className="w-44 border-l border-gray-400 px-3 py-2 text-right font-ledger">{String(field.value || '—')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <div className="flex justify-end gap-2 no-print">
                 <button type="button" onClick={() => triggerPrint({ modalOnly: true })} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-xs font-semibold text-gray-200 hover:border-[#f5a623]">
                   <Printer className="h-3.5 w-3.5" /> Print / Save Preview
