@@ -1590,6 +1590,9 @@ export function TaxationView({
             : 'Internal Revenue Commission (IRC)';
       const liability = Number(filing.estimatedLiabilityCents || 0) / 100;
       const attachments: Array<{ fileName: string; mimeType?: string; base64: string }> = [];
+      const submittedMappedFields = mappedFormFields.length > 0
+        ? mappedFormFields
+        : (Array.isArray(filing.mappedFormFields) ? filing.mappedFormFields : []);
 
       if (uploadedTaxForm) {
         attachments.push({
@@ -1618,7 +1621,13 @@ export function TaxationView({
         ['Output tax', ((Number(filing.outputTaxCents) || 0) / 100).toFixed(2)],
         ['Input tax / credits', ((Number(filing.inputTaxCents) || 0) / 100).toFixed(2)],
         ['Assessed liability', liability.toFixed(2)],
-      ].map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+        ...submittedMappedFields
+          .filter((field: any) => String(field?.fieldName || '').trim())
+          .map((field: any) => [
+            `Mapped: ${String(field.fieldName).trim()}`,
+            String(field.value ?? '').trim(),
+          ]),
+      ].map((row: string[]) => row.map((cell: string) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
       attachments.push({
         fileName: `MyBUK-${taxType}-return-${filing.endDate}.csv`,
         mimeType: 'text/csv',
@@ -1647,7 +1656,7 @@ export function TaxationView({
         submittedToEmail: toEmail,
         remittanceFileName: remittanceFile?.name || filing.remittanceFileName || '',
         uploadedFormFileName: uploadedTaxForm?.name || filing.uploadedFormFileName || '',
-        mappedFormFields: mappedFormFields,
+        mappedFormFields: submittedMappedFields,
       });
       setFilingMessage(`Return submitted to ${toEmail}.`);
       onRefresh();

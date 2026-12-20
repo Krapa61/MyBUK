@@ -596,8 +596,33 @@ async function extractDocumentWithGemini(params) {
       textPreview = "";
     }
   }
+  const lowerFileName = params.fileName.toLowerCase();
+  let ircFormGuide = "";
+  if (lowerFileName.includes("s6") || lowerFileName.includes("annual reconciliation")) {
+    ircFormGuide = `This is the IRC FORM S6 Group Employer Reconciliation Statement.
+Map these fields where visible: Employer/Taxpayer Name, Contact/Representative, Phone, Email, Mailing Address, Section/Lot/Street/Suburb/District/PO Box/Province/City/Country/Care of, TIN, Deduction Period (January to December), Year, Monthly group remittance amount for January through December, Total (1), and Total (2). Preserve blank fields as an empty value.`;
+  } else if (lowerFileName.includes("s3") || lowerFileName.includes("wages declaration")) {
+    ircFormGuide = `This is the IRC FORM S3 Salary or Wages Declaration.
+Map these fields where visible: Employer TIN, Employee Name, Contact/Representative, Phone, Email, Mailing Address, Resident of PNG (Yes/No), Type of Work, Employer Name, Employer Business Address, Full-time/Part-time, Another Employer (Yes/No), Employment From Date, Employment To Date, spouse/dependant names, dependant dates of birth, wholly maintained status, invalid relative/parent details, Housing Allowance, Housing Cost, Motor Vehicle With/Without Fuel, Meals, Entertainment, Telephone, and signature/date fields. Preserve blank fields as an empty value.`;
+  } else if (lowerFileName.includes("s2") || lowerFileName.includes("remittance")) {
+    ircFormGuide = `This is the IRC FORM S2 Remittance by Group Employer.
+Map these fields where visible: Employer/Taxpayer Name, Contact/Representative, Phone, Email, Mailing Address, TIN, Establishment, Month, Year, number of employees on payroll, total salary and wages paid, number of employees for whom SWT was deducted, taxable salary and wages subject to SWT, total SWT deductions made, and signature/date. Preserve blank fields as an empty value.`;
+  } else if (lowerFileName.includes("g1") || lowerFileName.includes("gst")) {
+    ircFormGuide = `This is the IRC FORM G1 GST Return.
+Map line-numbered fields exactly: G1 10 Total Sales, 20 Less Exempt Sales, 30 Zero Rated Sales, 40 Add lines 2 and 3, 50 Total GST Taxable Sales, 60 Output Debits (Taxable Sales / 11), 70 Deferred Import Liabilities, 80 GST Paid on Business Inputs, 90 Less GST Paid for Exempt Sales, 100 GST Paid for Private Purposes, 110 Add lines 9 and 10, 120 Input Credits, 130 Output Debits, 140 Deduct Input Credits, 150/160 GST Payable or Refundable, 16 GST Section 65A Credit, Taxpayer Name, TIN, Tax Period Month/Year, and Sales/GST by Province. Preserve blank fields as an empty value.`;
+  } else {
+    ircFormGuide = `If the document is an IRC form, identify the form code from the header.
+For FORM S6: map annual reconciliation period, year, employer TIN and identity, mailing address, each monthly group remittance amount, Total (1), and Total (2).
+For FORM S3: map employee identity/address, resident status, work/employer details, employment period, dependant details, allowances/benefits, and signature/date fields.
+For FORM S2: map employer identity/address/TIN, establishment, month/year, payroll employee counts and totals, SWT deduction count and total, and signature/date.
+For FORM G1: map taxpayer identity/TIN, tax period, lines 10 through 16, and sales/GST by province.
+Preserve blank fields as an empty value.`;
+  }
   const prompt = `Analyze this business financial document (${params.fileName}) for a ${params.currency} SME accounting system.
 Extract the factual details visible on the document. Do not invent numbers that are not present.
+If this is a PNG tax, GST, PAYE, income tax, IPA, superannuation or contribution form, extract every visible form field with its exact label and value into formFields. Include TIN, taxpayer name, period, periods, gross salary, taxable income, GST collected, GST credits, PAYE, employer super, employee super, employer name, membership number and return dates when visible.
+${ircFormGuide}
+For blank handwritten or printed fields, use an empty string and confidence "review". Do not infer values from labels, instructions, examples, or the notes pages.
 Choose the closest matching account code from this Chart of Accounts:
 ${coaSummary}${textPreview ? `
 
@@ -637,7 +662,19 @@ ${textPreview}` : ""}`;
             totalAmount: { type: Type.NUMBER },
             description: { type: Type.STRING },
             suggestedAccountCode: { type: Type.STRING },
-            confidenceNotes: { type: Type.STRING }
+            confidenceNotes: { type: Type.STRING },
+            formFields: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  fieldName: { type: Type.STRING },
+                  value: { type: Type.STRING },
+                  confidence: { type: Type.STRING }
+                }
+              },
+              description: "For tax, GST, PAYE, IPA or superannuation forms, map visible labels and values to reviewable field names."
+            }
           }
         }
       }
