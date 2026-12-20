@@ -4086,6 +4086,8 @@ export const firestoreDbApi = {
       assessedLiabilityCents: approved ? Math.trunc(estimatedLiabilityCents) : 0,
       submissionEmail: String(body?.submissionEmail || '').trim().toLowerCase(),
       remittanceFileName: String(body?.remittanceFileName || '').trim(),
+      uploadedFormFileName: String(body?.uploadedFormFileName || '').trim(),
+      preparationMode: body?.preparationMode === 'super_fund' ? 'super_fund' : 'tax_return',
       status,
       approvedByUserId: approved ? Math.trunc(dbUser.id) : null,
       createdAt: serverTimestamp(),
@@ -4124,6 +4126,7 @@ export const firestoreDbApi = {
       submittedByUserId: Math.trunc(dbUser.id),
       submittedToEmail: String(body?.submittedToEmail || existing.submissionEmail || '').trim().toLowerCase(),
       remittanceFileName: String(body?.remittanceFileName || existing.remittanceFileName || '').trim(),
+      uploadedFormFileName: String(body?.uploadedFormFileName || existing.uploadedFormFileName || '').trim(),
       updatedAt: serverTimestamp(),
     };
     await wrapFs(OperationType.UPDATE, filingPath, () => updateDoc(filingRef, patch));

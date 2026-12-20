@@ -31,6 +31,7 @@ export function PayrollView({
   const [employmentType, setEmploymentType] = useState<'full_time' | 'part_time' | 'casual' | 'trainee' | 'contractor'>('full_time');
   const [tinNumber, setTinNumber] = useState('');
   const [superFundName, setSuperFundName] = useState('NASFUND');
+  const [superFundChoice, setSuperFundChoice] = useState('NASFUND');
   const [superContributing, setSuperContributing] = useState(true);
   const [taxResidency, setTaxResidency] = useState<'resident' | 'non_resident'>('resident');
   const [dependantCount, setDependantCount] = useState('0');
@@ -409,13 +410,30 @@ export function PayrollView({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">Superannuation Fund</label>
-              <input
-                type="text"
-                value={superFundName}
+              <select
+                value={superFundChoice}
                 disabled={!superContributing}
-                onChange={(e) => setSuperFundName(e.target.value)}
+                onChange={(e) => {
+                  const nextChoice = e.target.value;
+                  setSuperFundChoice(nextChoice);
+                  setSuperFundName(nextChoice === 'Other' ? '' : nextChoice);
+                }}
                 className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-              />
+              >
+                <option value="NASFUND">NASFUND</option>
+                <option value="Nambawan Super">Nambawan Super</option>
+                <option value="Other">Other PNG Super Fund</option>
+              </select>
+              {superFundChoice === 'Other' && (
+                <input
+                  type="text"
+                  required
+                  value={superFundName}
+                  onChange={(e) => setSuperFundName(e.target.value)}
+                  placeholder="Enter super fund name"
+                  className="mt-2 w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+                />
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">Employee TIN</label>
@@ -1450,6 +1468,8 @@ export function TaxationView({
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [filingType, setFilingType] = useState<'gst' | 'paye' | 'income_tax' | 'super' | 'ipa'>('gst');
+  const [preparationMode, setPreparationMode] = useState<'tax_return' | 'super_fund'>('tax_return');
+  const [uploadedTaxForm, setUploadedTaxForm] = useState<File | null>(null);
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1478,6 +1498,19 @@ export function TaxationView({
     );
   };
 
+  const handlePreparationModeChange = (mode: 'tax_return' | 'super_fund') => {
+    setPreparationMode(mode);
+    if (mode === 'super_fund') {
+      setFilingType('super');
+      setSubmissionEmail('help@nasfund.com.pg');
+      setPeriodLabel(`Superannuation Return ${new Date().toISOString().slice(0, 7)}`);
+    } else {
+      setFilingType('gst');
+      setSubmissionEmail('lodgements@irc.gov.pg');
+      setPeriodLabel(`GST Return ${new Date().toISOString().slice(0, 7)}`);
+    }
+  };
+
   const handleToggleRule = async (cfg: any) => {
     await mybukApi.saveTaxConfig(org.id, {
       id: cfg.id,
@@ -1490,6 +1523,14 @@ export function TaxationView({
 
   const handleCreateFiling = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!uploadedTaxForm) {
+      setFilingMessage(
+        preparationMode === 'super_fund'
+          ? 'Upload the super fund form before preparing this return.'
+          : 'Upload the tax or IPA form before preparing this return.'
+      );
+      return;
+    }
     setBusy(true);
     try {
       await mybukApi.createTaxFiling(org.id, {
@@ -1500,6 +1541,8 @@ export function TaxationView({
         approveReturn,
         submissionEmail: submissionEmail.trim(),
         remittanceFileName: remittanceFile?.name || '',
+        uploadedFormFileName: uploadedTaxForm.name,
+        preparationMode,
       });
       void syncDriveFolderInteraction({
         org,
@@ -1524,6 +1567,10 @@ export function TaxationView({
       setFilingMessage('Upload the payment or remittance proof before submitting this return.');
       return;
     }
+    if (!uploadedTaxForm && !filing.uploadedFormFileName) {
+      setFilingMessage('Upload the tax or super fund form before submitting.');
+      return;
+    }
     setSubmissionBusyId(Number(filing.id));
     setFilingMessage('');
     try {
@@ -1540,6 +1587,14 @@ export function TaxationView({
             : 'Internal Revenue Commission (IRC)';
       const liability = Number(filing.estimatedLiabilityCents || 0) / 100;
       const attachments: Array<{ fileName: string; mimeType?: string; base64: string }> = [];
+
+      if (uploadedTaxForm) {
+        attachments.push({
+          fileName: uploadedTaxForm.name,
+          mimeType: uploadedTaxForm.type || 'application/octet-stream',
+          base64: await fileToBase64(uploadedTaxForm),
+        });
+      }
 
       if (remittanceFile) {
         attachments.push({
@@ -1588,6 +1643,7 @@ export function TaxationView({
       await mybukApi.markTaxFilingSubmitted(org.id, Number(filing.id), {
         submittedToEmail: toEmail,
         remittanceFileName: remittanceFile?.name || filing.remittanceFileName || '',
+        uploadedFormFileName: uploadedTaxForm?.name || filing.uploadedFormFileName || '',
       });
       setFilingMessage(`Return submitted to ${toEmail}.`);
       onRefresh();
@@ -1685,6 +1741,30 @@ export function TaxationView({
               </p>
             </div>
           </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handlePreparationModeChange('tax_return')}
+              className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                preparationMode === 'tax_return'
+                  ? 'border-[#f5a623] bg-[#f5a623] text-gray-950'
+                  : 'border-gray-700 bg-[#1c1f24] text-gray-300 hover:border-[#f5a623]'
+              }`}
+            >
+              Prepare Tax Return
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePreparationModeChange('super_fund')}
+              className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                preparationMode === 'super_fund'
+                  ? 'border-[#f5a623] bg-[#f5a623] text-gray-950'
+                  : 'border-gray-700 bg-[#1c1f24] text-gray-300 hover:border-[#f5a623]'
+              }`}
+            >
+              Prepare Super Fund
+            </button>
+          </div>
           <div>
             <label className="block text-xs font-medium text-gray-300 mb-1">Return Period Label</label>
             <input type="text" required value={periodLabel} onChange={(e) => setPeriodLabel(e.target.value)} className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none" />
@@ -1697,11 +1777,16 @@ export function TaxationView({
                 onChange={(e) => handleFilingTypeChange(e.target.value as typeof filingType)}
                 className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
               >
-                <option value="gst">IRC GST Return</option>
-                <option value="paye">IRC PAYE / SWT Remittance</option>
-                <option value="income_tax">IRC Income Tax Return</option>
-                <option value="super">Superannuation Return</option>
-                <option value="ipa">IPA Annual Return</option>
+                {preparationMode === 'tax_return' ? (
+                  <>
+                    <option value="gst">IRC GST Return</option>
+                    <option value="paye">IRC PAYE / SWT Remittance</option>
+                    <option value="income_tax">IRC Income Tax Return</option>
+                    <option value="ipa">IPA Annual Return</option>
+                  </>
+                ) : (
+                  <option value="super">Superannuation Fund Return</option>
+                )}
               </select>
             </div>
             <div>
@@ -1714,6 +1799,23 @@ export function TaxationView({
                 className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
               />
             </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">
+              {preparationMode === 'super_fund'
+                ? 'Uploaded Super Fund Form'
+                : 'Uploaded Tax / IPA Form'}
+            </label>
+            <input
+              type="file"
+              required
+              accept=".pdf,.jpg,.jpeg,.png,.xls,.xlsx,.doc,.docx"
+              onChange={(e) => setUploadedTaxForm(e.target.files?.[0] || null)}
+              className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
+            />
+            {uploadedTaxForm && (
+              <div className="mt-1 text-[11px] text-emerald-300">Form loaded: {uploadedTaxForm.name}</div>
+            )}
           </div>
           {(filingType === 'gst' || filingType === 'paye' || filingType === 'income_tax' || filingType === 'super') && (
             <div>
