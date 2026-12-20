@@ -1458,7 +1458,15 @@ export function TaxationView({
   org: Organization;
   configs: any[];
   filings: any[];
-  liveEstimates: { gstOutputCents: number; gstInputCents: number; netGstEstimatedCents: number; payePayableCents: number; superLiabilityCents?: number } | null;
+  liveEstimates: {
+    gstOutputCents: number;
+    gstInputCents: number;
+    netGstEstimatedCents: number;
+    payePayableCents: number;
+    superLiabilityCents?: number;
+    incomeTaxEstimatedCents?: number;
+    taxableProfitCents?: number;
+  } | null;
   onRefresh: () => void;
   onOrgUpdated?: (org: Organization) => void;
 }) {
@@ -1503,7 +1511,11 @@ export function TaxationView({
       ? liveEstimates?.netGstEstimatedCents || 0
       : taxType === 'paye'
         ? liveEstimates?.payePayableCents || 0
-        : 0;
+        : taxType === 'paye_s6'
+          ? liveEstimates?.payePayableCents || 0
+          : taxType === 'income_tax'
+            ? liveEstimates?.incomeTaxEstimatedCents || 0
+            : 0;
     const common = [
       { fieldName: 'Name of Taxpayer', value: org.legalName || org.name, confidence: 'mapped' },
       { fieldName: 'Taxpayer Identification Number (TIN)', value: org.tinNumber || '', confidence: org.tinNumber ? 'mapped' : 'review' },
@@ -1553,6 +1565,7 @@ export function TaxationView({
     }
     return [
       ...common,
+      { fieldName: 'Income Tax - Taxable Profit', value: (((liveEstimates?.taxableProfitCents || 0) / 100).toFixed(2)), confidence: 'calculated' },
       { fieldName: 'Income Tax Liability', value: (liability / 100).toFixed(2), confidence: 'calculated' },
     ];
   };
@@ -1698,7 +1711,7 @@ export function TaxationView({
         </p>
       </div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
           <div className="text-xs text-gray-400">Output GST Collected (2100)</div>
           <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
@@ -1733,6 +1746,15 @@ export function TaxationView({
             {formatMoney(liveEstimates?.superLiabilityCents || 0, org.currency)}
           </div>
           <div className="text-[11px] text-gray-500 mt-0.5">Employer contributions from payroll</div>
+        </div>
+        <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4">
+          <div className="text-xs text-gray-400">Estimated Corporate Income Tax</div>
+          <div className="font-ledger text-lg font-semibold text-white mt-1 tabular-nums">
+            {formatMoney(liveEstimates?.incomeTaxEstimatedCents || 0, org.currency)}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-0.5">
+            30% of taxable profit {formatMoney(liveEstimates?.taxableProfitCents || 0, org.currency)}
+          </div>
         </div>
       </div>
 

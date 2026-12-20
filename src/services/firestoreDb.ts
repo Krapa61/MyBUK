@@ -3966,12 +3966,28 @@ export const firestoreDbApi = {
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
     const gstOutputCents = byCode.get('2100')?.periodCreditCents || 0;
     const gstInputCents = byCode.get('1300')?.periodDebitCents || 0;
-    const payePayableCents = byCode.get('2200')?.periodCreditCents || 0;
-    const netGstEstimatedCents = gstOutputCents - gstInputCents;
-    const superLiabilityCents = payrollRuns.reduce(
-      (sum, run) => sum + Math.trunc(Number(run.totalEmployerSuperCents || 0)),
+    const payrollPayeCents = payrollRuns.reduce(
+      (sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)),
       0
     );
+    const payePayableCents =
+      Math.trunc(Number(byCode.get('2200')?.periodCreditCents || 0)) ||
+      payrollPayeCents;
+    const netGstEstimatedCents = gstOutputCents - gstInputCents;
+    const superLiabilityCents = payrollRuns.reduce(
+      (sum, run) => sum + Math.trunc(Number(
+        run.totalEmployerSuperCents ?? run.totalSuperEmployerCents ?? 0
+      )),
+      0
+    );
+    const revenueCents = tb.rows
+      .filter((row) => row.accountType === 'revenue')
+      .reduce((sum, row) => sum + Math.max(0, row.periodCreditCents - row.periodDebitCents), 0);
+    const expenseCents = tb.rows
+      .filter((row) => row.accountType === 'expense' || row.accountType === 'cogs')
+      .reduce((sum, row) => sum + Math.max(0, row.periodDebitCents - row.periodCreditCents), 0);
+    const taxableProfitCents = Math.max(0, revenueCents - expenseCents);
+    const incomeTaxEstimatedCents = Math.round(taxableProfitCents * 0.30);
 
     return {
       configs,
@@ -3982,6 +3998,8 @@ export const firestoreDbApi = {
         netGstEstimatedCents,
         payePayableCents,
         superLiabilityCents,
+        incomeTaxEstimatedCents,
+        taxableProfitCents,
       },
     };
   },
@@ -4348,8 +4366,9 @@ export const firestoreDbApi = {
     const endDate = normalizeDateStr(body?.endDate);
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
-    const taxType = ['gst', 'paye', 'paye_s3', 'paye_s6', 'income_tax', 'super', 'ipa'].includes(String(body?.taxType))
-      ? String(body.taxType)
+    const requestedTaxType = String(body?.taxType || 'gst');
+    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s3', 'paye_s6', 'income_tax', 'super', 'ipa'].includes(requestedTaxType)
+      ? (requestedTaxType === 'paye_s2' || requestedTaxType === 'swt' ? 'paye' : requestedTaxType)
       : 'gst';
     let outputTaxCents = 0;
     let inputTaxCents = 0;
@@ -4425,9 +4444,6 @@ export const firestoreDbApi = {
         provinceGstCents: outputTaxCents,
       };
     } else if (taxType === 'paye' || taxType === 'paye_s2') {
-      outputTaxCents = byCode.get('2200')?.periodCreditCents || 0;
-      inputTaxCents = 0;
-      estimatedLiabilityCents = outputTaxCents;
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns');
       const matchingRuns = payrollRuns.filter((run) =>
         String(run.payPeriodEnd || '').slice(0, 10) >= startDate &&
@@ -4435,6 +4451,11 @@ export const firestoreDbApi = {
       );
       const totalGrossCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalGrossCents || 0)), 0);
       const totalPayeCents = matchingRuns.reduce((sum, run) => sum + Math.trunc(Number(run.totalPayeCents || 0)), 0);
+      outputTaxCents =
+        totalPayeCents ||
+        Math.trunc(Number(byCode.get('2200')?.periodCreditCents || 0));
+      inputTaxCents = 0;
+      estimatedLiabilityCents = outputTaxCents;
       const employeeIds = new Set<string>();
       const payeEmployeeIds = new Set<string>();
       let totalSalaryWithPayeCents = 0;
