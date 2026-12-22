@@ -1860,9 +1860,9 @@ export default function App() {
           }}
           title={`Ask Jasper about ${activeModuleLabel}`}
           aria-label={`Ask Jasper about ${activeModuleLabel}`}
-          className="fixed bottom-5 right-5 z-20 inline-flex h-14 w-14 items-center justify-center rounded-full border border-[#f5a623]/60 bg-[#f5a623] text-gray-950 shadow-xl shadow-black/30 transition hover:scale-105 hover:bg-[#ffb638]"
+          className="fixed bottom-3 right-3 z-20 inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#f5a623]/60 bg-[#f5a623] text-gray-950 shadow-lg shadow-black/30 transition hover:scale-105 hover:bg-[#ffb638] sm:bottom-4 sm:right-4"
         >
-          <BrainCircuit className="h-6 w-6" aria-hidden="true" />
+          <BrainCircuit className="h-5 w-5" aria-hidden="true" />
         </button>
       )}
 
