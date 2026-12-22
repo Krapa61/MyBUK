@@ -84,70 +84,67 @@ export function SignInScreen({
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-6 py-12 grid lg:grid-cols-12 gap-10 items-center flex-1">
-        <div className="lg:col-span-7 space-y-6">
+      <main className="max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 sm:py-10 lg:py-12 grid lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-10 items-center flex-1">
+        <div className="lg:col-span-7 space-y-5 sm:space-y-6">
           <div className="text-xs font-semibold uppercase tracking-wider text-[#f5a623]">
             Business Management Platform
           </div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-white leading-tight">
-            Run operations, compliance, files, and full financials from one command center.
+          <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold text-white leading-tight">
+            Run your whole business from one command center.
           </h1>
-          <p className="text-gray-300 text-base leading-relaxed max-w-2xl">
-            Manage daily tasks, operational alerts, PNG compliance deadlines, payroll, inventory, invoicing, and double-entry accounting, with a File Manager connected to your Google Drive or Microsoft OneDrive.
+          <p className="text-gray-300 text-sm sm:text-base leading-relaxed max-w-2xl">
+            Operations, PNG compliance, payroll, inventory, invoicing, cloud files, and verified financial reports.
           </p>
 
-          <div className="grid sm:grid-cols-2 gap-4 pt-2">
-            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-4 pt-1 sm:pt-2">
+            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3 sm:p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <BookOpenCheck className="w-4 h-4 text-[#f5a623]" />
                 Operations &amp; Financial Control
               </div>
-              <p className="text-xs text-gray-400 leading-relaxed">
-                Track tasks, overdue collections, and compliance alongside a verified Trial Balance powering Profit &amp; Loss, Balance Sheet, and Cash Flow.
+              <p className="hidden sm:block text-xs text-gray-400 leading-relaxed">
+                Track operations and verified Profit &amp; Loss, Balance Sheet, and Cash Flow.
               </p>
             </div>
-            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
+            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3 sm:p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <FolderSync className="w-4 h-4 text-[#f5a623]" />
                 Auto-Mapped File Manager
               </div>
-              <p className="text-xs text-gray-400 leading-relaxed">
-                Automatically maps your MyBUK folders in Google Drive or OneDrive directly inside File Manager on sign-in.
+              <p className="hidden sm:block text-xs text-gray-400 leading-relaxed">
+                Google Drive or OneDrive folders are mapped automatically on sign-in.
               </p>
             </div>
-            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
+            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3 sm:p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <BrainCircuit className="w-4 h-4 text-[#f5a623]" />
                 Jasper AI Business Manager
               </div>
-              <p className="text-xs text-gray-400 leading-relaxed">
-                Read incoming emails (filtering out subscriptions and automated alerts) and draft quotes, invoices, vacancy replies, tasks, and journals with explicit approval.
+              <p className="hidden sm:block text-xs text-gray-400 leading-relaxed">
+                Draft replies, quotes, invoices, tasks, and journals with approval.
               </p>
             </div>
-            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-4 space-y-1.5">
+            <div className="bg-[#2b2f36] border border-gray-700 rounded-xl p-3 sm:p-4 space-y-1.5">
               <div className="flex items-center gap-2 text-white font-medium text-sm">
                 <ShieldCheck className="w-4 h-4 text-[#f5a623]" />
                 PNG IRC, IPA &amp; Multi-Entity
               </div>
-              <p className="text-xs text-gray-400 leading-relaxed">
-                Pre-configured PGK Chart of Accounts, 10% GST, PAYE payroll, statutory deadlines, and team RBAC.
+              <p className="hidden sm:block text-xs text-gray-400 leading-relaxed">
+                PGK accounts, GST, PAYE, statutory deadlines, and team controls.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="lg:col-span-5">
-          <div className="bg-[#2b2f36] border border-gray-700 rounded-2xl p-7 shadow-2xl space-y-5">
-            <div className="border-b border-gray-700/80 pb-3">
-              <h2 className="font-display text-xl font-bold text-white">
-                {emailMode === 'register' ? 'Create Your Account' : emailMode === 'reset' ? 'Reset Password' : 'Log In to MyBUK'}
-              </h2>
-              <p className="text-xs text-gray-400 mt-0.5">
-                {emailMode === 'register'
-                  ? 'Enter your details to register your workspace'
-                  : emailMode === 'reset'
-                    ? 'Enter your email to receive password reset instructions'
-                    : 'Enter your email and password to access your ledger'}
+        <div className="lg:col-span-5 w-full">
+          <div className="bg-[#2b2f36] border border-gray-700 rounded-2xl p-4 sm:p-6 lg:p-7 shadow-2xl space-y-4 sm:space-y-5">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f5a623]">
+                Workspace Sign-In
+              </div>
+              <h2 className="font-display text-xl font-bold text-white">Sign in to MyBUK</h2>
+              <p className="text-sm text-gray-400 leading-relaxed">
+                Continue with the account used for your business.
               </p>
             </div>
 
@@ -197,21 +194,89 @@ export function SignInScreen({
               </div>
             )}
 
-            {/* Facebook-style primary email/password login & registration form */}
-            <form onSubmit={handleEmailSubmit} className="space-y-3.5">
-              <div>
+            <div className="border-t border-gray-700/80 pt-4 space-y-3">
+              <div className="text-xs font-medium text-gray-400">
+                {emailMode === 'register'
+                  ? 'Choose a workspace to register'
+                  : 'Select a workspace provider'}
+              </div>
+              <div className="space-y-2.5">
+                <GoogleSignInButton
+                  onClick={() => onSignIn('google', { forceConsent: emailMode === 'register' })}
+                  disabled={busy}
+                  label={busyProvider === 'google'
+                    ? 'Signing in with Google...'
+                    : emailMode === 'register'
+                      ? 'Register with Google'
+                      : 'Continue with Google'}
+                  sublabel={busyProvider === 'google'
+                    ? undefined
+                    : emailMode === 'register'
+                      ? 'Gmail · Drive'
+                      : 'Gmail · Drive'}
+                />
+                <MicrosoftSignInButton
+                  onClick={() => onSignIn('microsoft', { forceConsent: emailMode === 'register' })}
+                  disabled={busy}
+                  label={busyProvider === 'microsoft'
+                    ? 'Signing in with Microsoft...'
+                    : emailMode === 'register'
+                      ? 'Register with Microsoft'
+                      : 'Continue with Microsoft'}
+                  sublabel={busyProvider === 'microsoft'
+                    ? undefined
+                    : emailMode === 'register'
+                      ? 'Outlook · OneDrive'
+                      : 'Outlook · OneDrive'}
+                />
+                {emailMode === 'register' && (
+                  <button
+                    type="button"
+                    onClick={() => setEmailMode('signin')}
+                    className="w-full text-xs text-gray-400 hover:text-[#f5a623] transition"
+                  >
+                    Already registered? Sign in with email
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {emailMode !== 'register' && (
+            <div className="border-t border-gray-700/80 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-xs font-medium text-gray-400">Email and password</div>
+                <div className="flex rounded-lg border border-gray-700 bg-[#1c1f24] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmailMode('signin');
+                      setEmailStatus('');
+                    }}
+                    className={`px-2 py-1 text-[11px] rounded-md ${emailMode === 'signin' ? 'bg-[#f5a623] text-gray-950 font-bold' : 'text-gray-400'}`}
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEmailMode('register')}
+                    className="px-2 py-1 text-[11px] rounded-md text-gray-400"
+                  >
+                    Register
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleEmailSubmit} className="space-y-2.5">
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email address or username"
+                  placeholder="Email address"
                   autoComplete="email"
-                  className="w-full px-3.5 py-3 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
+                  className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
                 />
-              </div>
-              {emailMode !== 'reset' && (
-                <div>
+                {emailMode !== 'reset' && (
                   <input
                     type="password"
                     required
@@ -219,32 +284,27 @@ export function SignInScreen({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    autoComplete={emailMode === 'register' ? 'new-password' : 'current-password'}
-                    className="w-full px-3.5 py-3 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
+                    autoComplete="current-password"
+                    className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
                   />
-                </div>
-              )}
-              {emailStatus && (
-                <div className="rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-xs text-gray-300">
-                  {emailStatus}
-                </div>
-              )}
-              <button
-                type="submit"
-                disabled={emailBusy || busy || !email.trim() || (emailMode !== 'reset' && !password)}
-                className="w-full py-3 rounded-xl bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 font-bold text-sm tracking-wide transition shadow-lg shadow-black/20 disabled:opacity-50"
-              >
-                {emailBusy
-                  ? 'Please wait...'
-                  : emailMode === 'register'
-                    ? 'Sign Up'
+                )}
+                {emailStatus && (
+                  <div className="rounded-lg border border-gray-700 bg-[#1c1f24] px-3 py-2 text-[11px] text-gray-300">
+                    {emailStatus}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={emailBusy || busy || !email.trim() || (emailMode !== 'reset' && !password)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 text-sm font-bold transition disabled:opacity-50"
+                >
+                  {emailBusy
+                    ? 'Please wait...'
                     : emailMode === 'reset'
-                      ? 'Send Password Reset Email'
-                      : 'Log In'}
-              </button>
-
-              <div className="flex items-center justify-between text-xs pt-1">
-                {emailMode === 'signin' ? (
+                      ? 'Send reset email'
+                      : 'Sign in with email'}
+                </button>
+                {emailMode === 'signin' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -252,118 +312,30 @@ export function SignInScreen({
                       setPassword('');
                       setEmailStatus('');
                     }}
-                    className="text-gray-400 hover:text-[#f5a623] transition"
+                    className="w-full text-xs text-gray-400 hover:text-[#f5a623] transition"
                   >
                     Forgot password?
                   </button>
-                ) : (
-                  <span className="text-gray-500">By signing up, you agree to secure workspace storage.</span>
                 )}
-                {emailMode === 'reset' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmailMode('signin');
-                      setEmailStatus('');
-                    }}
-                    className="text-[#f5a623] hover:underline"
-                  >
-                    Back to Log In
-                  </button>
-                )}
-              </div>
-            </form>
-
-            {/* Small sign up / log in prompt below */}
-            <div className="pt-1 text-center text-xs text-gray-400">
-              {emailMode === 'signin' ? (
-                <span>
-                  Don't have an account?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmailMode('register');
-                      setEmailStatus('');
-                    }}
-                    className="font-semibold text-[#f5a623] hover:underline"
-                  >
-                    Sign Up
-                  </button>
-                </span>
-              ) : emailMode === 'register' ? (
-                <span>
-                  Already have an account?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmailMode('signin');
-                      setEmailStatus('');
-                    }}
-                    className="font-semibold text-[#f5a623] hover:underline"
-                  >
-                    Log In
-                  </button>
-                </span>
-              ) : null}
+              </form>
             </div>
+            )}
 
-            <div className="relative flex py-1 items-center">
-              <div className="flex-grow border-t border-gray-700"></div>
-              <span className="flex-shrink mx-4 text-xs font-medium text-gray-400">
-                {emailMode === 'register' ? 'or sign up with workspace' : 'or connect with workspace'}
-              </span>
-              <div className="flex-grow border-t border-gray-700"></div>
-            </div>
-
-            {/* Google and Microsoft logo buttons below with background shade fitting */}
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onSignIn('google', { forceConsent: emailMode === 'register' })}
-                className="flex items-center justify-center gap-2.5 py-2.5 px-3 rounded-xl border border-gray-600/80 bg-[#1c1f24] hover:border-[#f5a623] hover:bg-[#242830] transition text-xs font-semibold text-white disabled:opacity-60 shadow-xs"
-              >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#1c1f24] p-0.5 border border-gray-700">
-                  <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" className="h-3.5 w-3.5 block" aria-hidden="true">
-                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-                  </svg>
-                </span>
-                <span>Google</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onSignIn('microsoft', { forceConsent: emailMode === 'register' })}
-                className="flex items-center justify-center gap-2.5 py-2.5 px-3 rounded-xl border border-gray-600/80 bg-[#1c1f24] hover:border-[#f5a623] hover:bg-[#242830] transition text-xs font-semibold text-white disabled:opacity-60 shadow-xs"
-              >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#1c1f24] p-0.5 border border-gray-700">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" className="h-3.5 w-3.5 block" aria-hidden="true">
-                    <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-                    <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-                    <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-                    <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-                  </svg>
-                </span>
-                <span>Microsoft</span>
-              </button>
-            </div>
-
-            <div className="border-t border-gray-700/80 pt-4 flex items-start gap-2.5 text-xs text-gray-400 leading-relaxed">
+            <div className="border-t border-gray-700/80 pt-4 flex items-start gap-2.5 text-[11px] sm:text-xs text-gray-400 leading-relaxed">
               <Lock className="w-3.5 h-3.5 text-[#f5a623] shrink-0 mt-0.5" />
               <span>
-                Your Drive (Google Drive or OneDrive) and inbox (Gmail or Outlook) map automatically on sign-in. Each email uses its own isolated workspace.
+                Google Drive or OneDrive and your inbox are mapped to this workspace automatically.
               </span>
             </div>
           </div>
         </div>
       </main>
 
-      <footer className="border-t border-gray-800 bg-[#2b2f36] py-4 px-6 text-xs text-gray-400 text-center">
-        MyBUK · Business Management · Operations · Finance
+      <footer className="border-t border-gray-800 bg-[#2b2f36] py-3 px-4 text-[11px] sm:text-xs text-gray-400">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-1.5 sm:gap-3 text-center sm:text-left">
+          <span>MyBUK · Business Management · PNG</span>
+          <span>Secure workspace sign-in · Gmail, Outlook, Drive &amp; OneDrive</span>
+        </div>
       </footer>
     </div>
   );

@@ -20,7 +20,7 @@ export function GoogleSignInButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`group flex h-12 w-full items-center justify-between gap-3 rounded-xl border border-gray-600/80 bg-[#1c1f24] px-4 text-left text-sm font-medium text-gray-100 shadow-sm transition hover:border-[#f5a623] hover:bg-[#242830] focus:outline-none focus:ring-2 focus:ring-[#f5a623]/40 disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
+      className={`group flex min-h-12 w-full items-center justify-between gap-2 sm:gap-3 rounded-xl border border-gray-600/80 bg-[#1c1f24] px-3 sm:px-4 py-2.5 text-left text-sm font-medium text-gray-100 shadow-sm transition hover:border-[#f5a623] hover:bg-[#242830] focus:outline-none focus:ring-2 focus:ring-[#f5a623]/40 disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
     >
       <span className="flex min-w-0 items-center gap-3">
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white p-1 shadow-xs">
@@ -49,10 +49,10 @@ export function GoogleSignInButton({
             />
           </svg>
         </span>
-        <span className="truncate font-semibold text-white">{label}</span>
+        <span className="truncate text-xs sm:text-sm font-semibold text-white">{label}</span>
       </span>
       {sublabel && (
-        <span className="shrink-0 text-[11px] font-medium text-gray-400 transition group-hover:text-gray-300">
+        <span className="hidden min-[420px]:inline shrink-0 text-[11px] font-medium text-gray-400 transition group-hover:text-gray-300">
           {sublabel}
         </span>
       )}
