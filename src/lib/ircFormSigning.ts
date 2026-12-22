@@ -326,6 +326,43 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     void maxHeight;
     drawFit(page, text, x, y, maxWidth, preferredSize);
   };
+  const drawInS1Box = (
+    page: typeof first,
+    text: string,
+    x: number,
+    y: number,
+    boxWidth: number,
+    boxHeight: number,
+    preferredSize = 8,
+    align: 'left' | 'right' = 'left'
+  ) => {
+    if (!page) return;
+    const padding = 4;
+    const maxWidth = Math.max(12, boxWidth - padding * 2);
+    let value = String(text || '').trim();
+    let size = preferredSize;
+    while (value.length > 0 && font.widthOfTextAtSize(value, size) > maxWidth) {
+      size -= 0.25;
+      if (size <= 5.5) break;
+    }
+    if (font.widthOfTextAtSize(value, size) > maxWidth) {
+      while (value.length > 0 && font.widthOfTextAtSize(`${value}...`, size) > maxWidth) {
+        value = value.slice(0, -1);
+      }
+      value = `${value}...`;
+    }
+    const textWidth = font.widthOfTextAtSize(value, size);
+    const baselineY = y + Math.max(2, (boxHeight - size) / 2);
+    page.drawText(value, {
+      x: align === 'right'
+        ? x + boxWidth - padding - textWidth
+        : x + padding,
+      y: baselineY,
+      size,
+      font,
+      color: rgb(0.05, 0.05, 0.05),
+    });
+  };
   const drawRightFitInGstBox = (page: typeof first, text: string, x: number, y: number, boxWidth: number, boxHeight: number, preferredSize = 8.5) => {
     if (!page) return;
     const horizontalPadding = 6;
@@ -413,24 +450,23 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     }
   } else if (params.taxType === 'paye_s1') {
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye_s1, font);
-    clearAndDrawFit(first, params.orgName, 180, 638, 320, 18, 9);
-    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 180, 620, 320, 18, 8);
-    clearAndDrawFit(first, params.phoneNumber || '', 180, 602, 220, 18, 8);
-    clearAndDrawFit(first, params.emailAddress || '', 410, 602, 170, 18, 7);
-    clearAndDrawFit(first, params.employeeTin || previewData.tinNumber || '', 180, 562, 180, 18, 8);
-    clearAndDrawFit(first, params.employeeName || previewData.fullName || 'Employee', 180, 545, 320, 18, 9);
-    clearAndDrawFit(first, params.employeeAddress || params.streetAddress || params.mailingAddress || '', 180, 508, 320, 18, 8);
-    clearAndDrawFit(first, params.employeePoBox || params.poBox || '', 410, 508, 170, 18, 8);
-    clearAndDrawFit(first, String(params.dependantCount ?? previewData.dependantCount ?? 0), 365, 490, 55, 18, 8);
-    clearAndDrawFit(first, periodStart.slice(5, 7), 180, 474, 55, 18, 8);
-    clearAndDrawFit(first, periodStart.slice(0, 4), 285, 474, 70, 18, 8);
-    clearAndDrawFit(first, periodEnd.slice(5, 7), 410, 474, 55, 18, 8);
-    clearAndDrawFit(first, periodEnd.slice(0, 4), 500, 474, 70, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.grossCents ?? previewData.grossCents ?? 0)), 440, 382, 120, 18, 9);
-    clearAndDrawFit(first, pgk(Number(params.allowancesCents ?? previewData.allowancesCents ?? 0)), 440, 348, 120, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.benefitsCents ?? previewData.benefitsCents ?? 0)), 440, 314, 120, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.terminationCents ?? previewData.terminationCents ?? 0)), 440, 280, 120, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.payeCents ?? previewData.payeCents ?? 0)), 440, 246, 120, 18, 9);
+    drawInS1Box(first, params.orgName, 212, 626, 390, 24, 8.5);
+    drawInS1Box(first, params.streetAddress || params.mailingAddress || '', 212, 604, 390, 22, 7.5);
+    drawInS1Box(first, params.phoneNumber || '', 212, 578, 390, 20, 7.5);
+    drawInS1Box(first, params.emailAddress || '', 212, 556, 390, 20, 7.5);
+    drawInS1Box(first, params.employeeTin || previewData.tinNumber || '', 212, 528, 390, 20, 8);
+    drawInS1Box(first, params.employeeName || previewData.fullName || 'Employee', 212, 506, 390, 22, 8.5);
+    drawInS1Box(first, params.employeeAddress || params.streetAddress || params.mailingAddress || '', 212, 484, 390, 22, 7.5);
+    drawInS1Box(first, String(params.dependantCount ?? previewData.dependantCount ?? 0), 160, 448, 55, 18, 8);
+    drawInS1Box(first, periodStart.slice(5, 7), 170, 430, 48, 18, 8);
+    drawInS1Box(first, periodStart.slice(0, 4), 300, 430, 72, 18, 8);
+    drawInS1Box(first, periodEnd.slice(5, 7), 405, 430, 48, 18, 8);
+    drawInS1Box(first, periodEnd.slice(0, 4), 500, 430, 72, 18, 8);
+    drawInS1Box(first, pgk(Number(params.grossCents ?? previewData.grossCents ?? 0)), 475, 370, 85, 24, 8.5, 'right');
+    drawInS1Box(first, pgk(Number(params.allowancesCents ?? previewData.allowancesCents ?? 0)), 475, 338, 85, 24, 8.5, 'right');
+    drawInS1Box(first, pgk(Number(params.benefitsCents ?? previewData.benefitsCents ?? 0)), 475, 306, 85, 24, 8.5, 'right');
+    drawInS1Box(first, pgk(Number(params.terminationCents ?? previewData.terminationCents ?? 0)), 475, 274, 85, 24, 8.5, 'right');
+    drawInS1Box(first, pgk(Number(params.payeCents ?? previewData.payeCents ?? 0)), 475, 242, 85, 24, 8.5, 'right');
   } else if (params.taxType === 'paye_s6') {
     clearAndDrawFit(first, name, 180, 610, 300, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye_s6, font);
