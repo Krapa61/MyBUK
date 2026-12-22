@@ -249,6 +249,8 @@ export const employees = pgTable('employees', {
   tinNumber: text('tin_number').notNull().default(''),
   taxResidency: text('tax_residency').notNull().default('resident'),
   dependantCount: integer('dependant_count').notNull().default(0),
+  s3DeclarationFileName: text('s3_declaration_file_name').notNull().default(''),
+  s1DeclarationFileName: text('s1_declaration_file_name').notNull().default(''),
   leaveBalanceDays: integer('leave_balance_days').notNull().default(0),
   status: text('status').notNull().default('active'),
   createdAt: timestamp('created_at').defaultNow().notNull(),

@@ -48,6 +48,7 @@ export function PayrollView({
   const [tinNumber, setTinNumber] = useState('');
   const [taxResidency, setTaxResidency] = useState<'resident' | 'non_resident'>('resident');
   const [dependantCount, setDependantCount] = useState('0');
+  const [s3FormFile, setS3FormFile] = useState<File | null>(null);
   const [s1FormFile, setS1FormFile] = useState<File | null>(null);
   const [showS1, setShowS1] = useState(false);
   const [s1EmployeeId, setS1EmployeeId] = useState('');
@@ -105,8 +106,22 @@ export function PayrollView({
         tinNumber,
         taxResidency,
         dependantCount: Number(dependantCount) || 0,
+        s3DeclarationFileName: s3FormFile?.name || '',
         s1DeclarationFileName: s1FormFile?.name || '',
       });
+      if (s3FormFile) {
+        await mybukApi.registerDocument(org.id, {
+          title: `S3 - ${fullName}`,
+          fileName: s3FormFile.name,
+          docCategory: 'IRC Employee Declaration',
+          fiscalYear: new Date().getUTCFullYear().toString(),
+          mimeType: s3FormFile.type || 'application/pdf',
+          sizeBytes: s3FormFile.size,
+          fileBase64: await fileToBase64(s3FormFile),
+          extractedDataJson: { employeeId: result.employee.id, employeeName: fullName, formCode: 'S3' },
+          extractionStatus: 'extracted',
+        });
+      }
       if (s1FormFile) {
         await mybukApi.registerDocument(org.id, {
           title: `S1 - ${fullName}`,
@@ -129,6 +144,7 @@ export function PayrollView({
       setEmploymentType('full_time');
       setTaxResidency('resident');
       setDependantCount('0');
+      setS3FormFile(null);
       setS1FormFile(null);
       onRefresh();
     } catch (err: any) {
@@ -316,6 +332,7 @@ export function PayrollView({
                 <th className="text-left px-4 py-2.5">Position / Dept</th>
                 <th className="text-left px-4 py-2.5">Frequency</th>
                 <th className="text-left px-4 py-2.5">Tax Status</th>
+                <th className="text-left px-4 py-2.5">IRC Documents</th>
                 <th className="text-right px-4 py-2.5">Gross Pay / Period</th>
               </tr>
             </thead>
@@ -337,6 +354,18 @@ export function PayrollView({
                     <td className="px-4 py-2.5 capitalize text-gray-300">{emp.payFrequency}</td>
                     <td className="px-4 py-2.5 text-gray-300">
                       {emp.taxResidency === 'non_resident' ? 'Non-resident' : 'Resident'}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex flex-wrap gap-1">
+                        <span className={`rounded-md border px-1.5 py-0.5 ${emp.s3DeclarationFileName ? 'border-emerald-700 bg-emerald-950/40 text-emerald-300' : 'border-amber-700 bg-amber-950/40 text-amber-300'}`}>
+                          S3 {emp.s3DeclarationFileName ? 'Uploaded' : 'Required'}
+                        </span>
+                        {emp.s1DeclarationFileName && (
+                          <span className="rounded-md border border-emerald-700 bg-emerald-950/40 px-1.5 py-0.5 text-emerald-300">
+                            S1 Uploaded
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">
                       {formatMoney(Number(emp.baseSalaryCents) + Number(emp.allowancesCents), org.currency)}
@@ -514,7 +543,20 @@ export function PayrollView({
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">Completed IRC Form S1</label>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Completed IRC Form S3 *</label>
+            <input
+              type="file"
+              required
+              accept=".pdf,.jpg,.jpeg,.png"
+              onChange={(e) => setS3FormFile(e.target.files?.[0] || null)}
+              className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
+            />
+            {s3FormFile && (
+              <div className="mt-1 text-[11px] text-emerald-300">Uploaded: {s3FormFile.name}</div>
+            )}
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1">Completed IRC Form S1 (optional)</label>
             <input
               type="file"
               accept=".pdf,.jpg,.jpeg,.png"
@@ -1869,7 +1911,12 @@ export function TaxationView({
       }
     }
     const taxType = String(filing.taxType || 'gst');
-    if (!remittanceFile && !filing.remittanceFileName) {
+    if (
+      !remittanceFile &&
+      !filing.remittanceFileName &&
+      taxType !== 'paye' &&
+      taxType !== 'paye_s6'
+    ) {
       setFilingMessage('Upload the payment or remittance proof before submitting this return.');
       return;
     }
@@ -2052,7 +2099,11 @@ export function TaxationView({
         uploadedFormFileName: '',
         mappedFormFields: submittedMappedFields,
       });
-      setFilingMessage(`Return submitted to ${toEmail}.`);
+      setFilingMessage(
+        taxType === 'paye'
+          ? `S2 return and computed employee S1 statements submitted to ${toEmail}.`
+          : `Return submitted to ${toEmail}.`
+      );
       setPreviewFiling(null);
       onRefresh();
     } catch (err: any) {
