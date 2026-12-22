@@ -3381,7 +3381,6 @@ export const firestoreDbApi = {
       employerSuperRateBps: 0,
       employeeSuperRateBps: 0,
       s3DeclarationFileName: String(body?.s3DeclarationFileName || '').trim(),
-      s1DeclarationFileName: String(body?.s1DeclarationFileName || '').trim(),
       status: 'active',
       createdAt: serverTimestamp(),
     };

@@ -49,9 +49,6 @@ export function PayrollView({
   const [taxResidency, setTaxResidency] = useState<'resident' | 'non_resident'>('resident');
   const [dependantCount, setDependantCount] = useState('0');
   const [s3FormFile, setS3FormFile] = useState<File | null>(null);
-  const [s1FormFile, setS1FormFile] = useState<File | null>(null);
-  const [showS1, setShowS1] = useState(false);
-  const [s1EmployeeId, setS1EmployeeId] = useState('');
 
   const [showRun, setShowRun] = useState(false);
   const [payPeriodStart, setPayPeriodStart] = useState(new Date(Date.now() - 13 * 86400000).toISOString().slice(0, 10));
@@ -107,7 +104,6 @@ export function PayrollView({
         taxResidency,
         dependantCount: Number(dependantCount) || 0,
         s3DeclarationFileName: s3FormFile?.name || '',
-        s1DeclarationFileName: s1FormFile?.name || '',
       });
       if (s3FormFile) {
         await mybukApi.registerDocument(org.id, {
@@ -122,19 +118,6 @@ export function PayrollView({
           extractionStatus: 'extracted',
         });
       }
-      if (s1FormFile) {
-        await mybukApi.registerDocument(org.id, {
-          title: `S1 - ${fullName}`,
-          fileName: s1FormFile.name,
-          docCategory: 'IRC Salary or Wages Declaration',
-          fiscalYear: new Date().getUTCFullYear().toString(),
-          mimeType: s1FormFile.type || 'application/pdf',
-          sizeBytes: s1FormFile.size,
-          fileBase64: await fileToBase64(s1FormFile),
-          extractedDataJson: { employeeId: result.employee.id, employeeName: fullName, formCode: 'S1' },
-          extractionStatus: 'extracted',
-        });
-      }
       setShowAddEmp(false);
       setFullName('');
       setPosition('');
@@ -145,7 +128,6 @@ export function PayrollView({
       setTaxResidency('resident');
       setDependantCount('0');
       setS3FormFile(null);
-      setS1FormFile(null);
       onRefresh();
     } catch (err: any) {
       setError(err?.message || 'Failed to save employee.');
@@ -181,46 +163,6 @@ export function PayrollView({
     }
   };
 
-  const handleUploadS1Declaration = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!s1EmployeeId) {
-      setError('Select an employee before uploading the S1 form.');
-      return;
-    }
-    if (!s1FormFile) {
-      setError('Select the completed IRC S1 form.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const employee = employees.find((item) => String(item.id) === s1EmployeeId);
-      await mybukApi.registerDocument(org.id, {
-        title: `S1 - ${employee?.fullName || 'Employee'}`,
-        fileName: s1FormFile.name,
-        docCategory: 'IRC Salary or Wages Declaration',
-        fiscalYear: new Date().getUTCFullYear().toString(),
-        mimeType: s1FormFile.type || 'application/pdf',
-        sizeBytes: s1FormFile.size,
-        fileBase64: await fileToBase64(s1FormFile),
-        extractedDataJson: {
-          employeeId: Number(s1EmployeeId),
-          employeeName: employee?.fullName || '',
-          formCode: 'S1',
-        },
-        extractionStatus: 'extracted',
-      });
-      setShowS1(false);
-      setS1FormFile(null);
-      setS1EmployeeId('');
-      onRefresh();
-    } catch (err: any) {
-      setError(err?.message || 'Failed to upload the S1 declaration.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -238,13 +180,6 @@ export function PayrollView({
             className="px-3 py-2 text-xs font-medium bg-[#2b2f36] text-gray-200 border border-gray-700 rounded-xl hover:bg-[#343942] flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" /> Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowS1(true)}
-            className="px-3.5 py-2 text-xs font-medium bg-[#1c1f24] text-gray-200 border border-gray-700 rounded-xl hover:border-[#f5a623] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <FileText className="w-3.5 h-3.5" /> IRC S1 Form
           </button>
           <button
             type="button"
@@ -360,11 +295,6 @@ export function PayrollView({
                         <span className={`rounded-md border px-1.5 py-0.5 ${emp.s3DeclarationFileName ? 'border-emerald-700 bg-emerald-950/40 text-emerald-300' : 'border-amber-700 bg-amber-950/40 text-amber-300'}`}>
                           S3 {emp.s3DeclarationFileName ? 'Uploaded' : 'Required'}
                         </span>
-                        {emp.s1DeclarationFileName && (
-                          <span className="rounded-md border border-emerald-700 bg-emerald-950/40 px-1.5 py-0.5 text-emerald-300">
-                            S1 Uploaded
-                          </span>
-                        )}
                       </div>
                     </td>
                     <td className="px-4 py-2.5 text-right font-ledger font-semibold text-white tabular-nums">
@@ -433,44 +363,6 @@ export function PayrollView({
           </table>
         </div>
       </div>
-
-      <Modal isOpen={showS1} onClose={() => setShowS1(false)} title="IRC S1 Salary and Wages Statement">
-        <form onSubmit={handleUploadS1Declaration} className="space-y-3.5">
-          {error && <div className="rounded-lg border border-red-800/80 bg-red-950/60 px-3 py-2 text-xs text-red-300">{error}</div>}
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">Employee *</label>
-            <select
-              required
-              value={s1EmployeeId}
-              onChange={(e) => setS1EmployeeId(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl"
-            >
-              <option value="">Select employee</option>
-              {employees.map((employee) => (
-                <option key={employee.id} value={String(employee.id)}>
-                  {employee.fullName} - {employee.employeeCode}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">Completed S1 Form *</label>
-            <input
-              type="file"
-              required
-              accept=".pdf,.jpg,.jpeg,.png"
-              onChange={(e) => setS1FormFile(e.target.files?.[0] || null)}
-              className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
-            <button type="button" onClick={() => setShowS1(false)} className="px-3.5 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-gray-300 rounded-xl hover:bg-gray-800">Cancel</button>
-            <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl">
-              {busy ? 'Uploading...' : 'Upload S1 Form'}
-            </button>
-          </div>
-        </form>
-      </Modal>
 
       <Modal isOpen={showAddEmp} onClose={() => setShowAddEmp(false)} title="Add Employee">
         <form onSubmit={handleAddEmployee} className="space-y-3.5">
@@ -553,18 +445,6 @@ export function PayrollView({
             />
             {s3FormFile && (
               <div className="mt-1 text-[11px] text-emerald-300">Uploaded: {s3FormFile.name}</div>
-            )}
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-300 mb-1">Completed IRC Form S1 (optional)</label>
-            <input
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png"
-              onChange={(e) => setS1FormFile(e.target.files?.[0] || null)}
-              className="w-full text-xs text-gray-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[#f5a623] file:px-3 file:py-2 file:text-xs file:font-bold file:text-gray-950"
-            />
-            {s1FormFile && (
-              <div className="mt-1 text-[11px] text-emerald-300">Uploaded: {s1FormFile.name}</div>
             )}
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-gray-700">
