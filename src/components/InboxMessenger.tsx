@@ -85,7 +85,7 @@ export function MessengerInboxControl({
         }
         aria-expanded={isOpen}
         aria-controls="messenger-inbox-popover"
-        className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition whitespace-nowrap shrink-0 ${
+        className={`relative flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition whitespace-nowrap shrink-0 ${
           isOpen
             ? 'border-[#f5a623] bg-[#f5a623]/15 text-[#f5a623]'
             : unreadCount > 0
@@ -93,7 +93,7 @@ export function MessengerInboxControl({
               : 'border-gray-600 bg-[#1c1f24] text-gray-200 hover:border-[#f5a623] hover:text-white'
         }`}
       >
-        <MessageCircle className="h-4 w-4" />
+        <MessageCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
         {unreadCount > 0 ? (
           <span
             aria-hidden="true"

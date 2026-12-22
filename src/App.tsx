@@ -1177,12 +1177,12 @@ export default function App() {
   return (
     <div key={signedInUid} className={`${activeNav === 'ai' ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-[#22252a] text-gray-100 flex flex-col app-shell-print-hide`}>
       {/* Top 3-Zone Bar */}
-      <header className="bg-[#2b2f36] border-b border-gray-800 h-16 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
+      <header className="bg-[#2b2f36] border-b border-gray-800 h-14 sm:h-16 px-2 sm:px-4 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-4 sticky top-0 z-30 no-print">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2 rounded-lg text-gray-300 hover:bg-[#1c1f24] hover:text-white"
+            className="lg:hidden flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-300 hover:bg-[#1c1f24] hover:text-white"
             aria-label={mobileMenuOpen ? 'Minimize main menu' : 'Open main menu'}
             title={mobileMenuOpen ? 'Minimize main menu' : 'Open main menu'}
           >
@@ -1202,7 +1202,9 @@ export default function App() {
             )}
           </button>
           <div className="flex items-center gap-2.5 shrink-0">
-            <ClaudiaRingMark size={30} />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 [&>svg]:h-full [&>svg]:w-full">
+              <ClaudiaRingMark size={30} />
+            </div>
             <span className="hidden sm:inline font-display font-bold text-white text-sm tracking-tight whitespace-nowrap">
               MyBUK
             </span>
@@ -1214,7 +1216,7 @@ export default function App() {
             value={activeOrg.id}
             onChange={(e) => setActiveOrgId(Number(e.target.value))}
             aria-label="Select business"
-            className="px-2.5 py-1.5 text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl max-w-[140px] sm:max-w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
+            className="px-2 py-1.5 text-[11px] sm:text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl w-[108px] sm:w-[180px] lg:w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
           >
             {orgList.map((o) => (
               <option key={o.id} value={o.id}>
@@ -1224,7 +1226,7 @@ export default function App() {
           </select>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {(() => {
             const unreadCount = inboxEmails.filter(
               (m) => m.isUnread && !openedEmailIds[m.id]
@@ -1312,7 +1314,7 @@ export default function App() {
               title="Notifications"
               aria-label="Open notifications"
               aria-expanded={notificationPopoverOpen}
-              className="relative flex h-9 w-9 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-gray-300 transition hover:border-[#f5a623] hover:text-white"
+              className="relative flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-gray-300 transition hover:border-[#f5a623] hover:text-white"
             >
               <Bell className="h-4 w-4" />
               {notificationItems.length > 0 && (
@@ -1383,7 +1385,7 @@ export default function App() {
               aria-label="Open account menu"
               aria-expanded={accountMenuOpen}
               aria-controls="account-menu"
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-sm font-bold text-white transition hover:border-[#f5a623] hover:bg-gray-800"
+              className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-xs sm:text-sm font-bold text-white transition hover:border-[#f5a623] hover:bg-gray-800"
             >
               {accountInitial}
             </button>
@@ -1860,9 +1862,9 @@ export default function App() {
           }}
           title={`Ask Jasper about ${activeModuleLabel}`}
           aria-label={`Ask Jasper about ${activeModuleLabel}`}
-          className="fixed bottom-3 right-3 z-20 inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#f5a623]/60 bg-[#f5a623] text-gray-950 shadow-lg shadow-black/30 transition hover:scale-105 hover:bg-[#ffb638] sm:bottom-4 sm:right-4"
+          className="fixed bottom-3 right-3 z-20 inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full border border-[#f5a623]/60 bg-[#f5a623] text-gray-950 shadow-lg shadow-black/30 transition hover:scale-105 hover:bg-[#ffb638] sm:bottom-4 sm:right-4"
         >
-          <BrainCircuit className="h-5 w-5" aria-hidden="true" />
+          <BrainCircuit className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
         </button>
       )}
 
