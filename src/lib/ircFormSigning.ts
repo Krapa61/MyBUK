@@ -376,10 +376,6 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     drawRightFitInGstBox(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 18);
     drawRightFitInGstBox(first, liability, 445, 94, 108, 18);
     drawRightFitInGstBox(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 18);
-    if (pages[1]) {
-      drawRightFitInGstBox(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18);
-      drawRightFitInGstBox(pages[1], liability, 445, 394, 108, 18);
-    }
   } else if (params.taxType === 'paye') {
     clearAndDrawFit(first, name, 212, 638, 390, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye, font);
