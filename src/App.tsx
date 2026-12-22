@@ -1804,6 +1804,7 @@ export default function App() {
               org={activeOrg}
               configs={taxConfigs}
               filings={taxFilings}
+              employees={employees}
               liveEstimates={taxLive}
               onRefresh={refreshAll}
               onOrgUpdated={handleOrgUpdated}

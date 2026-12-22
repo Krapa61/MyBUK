@@ -1438,6 +1438,7 @@ export function TaxationView({
   org,
   configs,
   filings,
+  employees,
   liveEstimates,
   onRefresh,
   onOrgUpdated,
@@ -1447,6 +1448,7 @@ export function TaxationView({
   org: Organization;
   configs: any[];
   filings: any[];
+  employees?: any[];
   liveEstimates: {
     gstOutputCents: number;
     gstInputCents: number;
@@ -1466,6 +1468,7 @@ export function TaxationView({
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s1' | 'paye_s6' | 'income_tax'>('gst');
+  const [selectedS1EmployeeId, setSelectedS1EmployeeId] = useState('');
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1603,6 +1606,7 @@ export function TaxationView({
 
   const handleFilingTypeChange = (taxType: typeof filingType) => {
     setFilingType(taxType);
+    if (taxType !== 'paye_s1') setSelectedS1EmployeeId('');
     setSubmissionEmail(getSubmissionRecipient(taxType));
     setPeriodLabel(
       taxType === 'gst'
@@ -1711,6 +1715,9 @@ export function TaxationView({
     setFilingMessage('');
     try {
       if (filingType === 'paye_s1') {
+        const selectedEmployee = (employees || []).find((employee) =>
+          String(employee.id) === selectedS1EmployeeId
+        );
         const aggregate = await mybukApi.createTaxFiling(org.id, {
           taxType: 'paye',
           periodLabel,
@@ -1723,9 +1730,19 @@ export function TaxationView({
           mappedFormFields: buildMappedFormFields('paye', enteredTin),
           persist: false,
         });
-        const statements = Array.isArray(aggregate?.filing?.previewData?.s1Statements)
+        let statements = Array.isArray(aggregate?.filing?.previewData?.s1Statements)
           ? aggregate.filing.previewData.s1Statements
           : [];
+        if (selectedEmployee) {
+          const employeeId = String(selectedEmployee.id);
+          const employeeCode = String(selectedEmployee.employeeCode || '').trim();
+          const employeeName = String(selectedEmployee.fullName || '').trim();
+          statements = statements.filter((statement: any) =>
+            String(statement.employeeId || '') === employeeId ||
+            (employeeCode && String(statement.employeeCode || '') === employeeCode) ||
+            (employeeName && String(statement.fullName || '').trim() === employeeName)
+          );
+        }
         if (statements.length === 0) {
           setS1PreviewFilings([]);
           setPreviewFiling(null);
@@ -2454,6 +2471,27 @@ export function TaxationView({
               />
             </div>
           </div>
+          {filingType === 'paye_s1' && (
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">
+                Employee for Statement of Earnings
+              </label>
+              <select
+                value={selectedS1EmployeeId}
+                onChange={(e) => setSelectedS1EmployeeId(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-[#1c1f24] border border-gray-700 text-white rounded-xl focus:border-[#f5a623] focus:outline-none"
+              >
+                <option value="">All employees</option>
+                {(employees || [])
+                  .filter((employee) => String(employee.status || 'active') !== 'inactive')
+                  .map((employee) => (
+                    <option key={String(employee.id)} value={String(employee.id)}>
+                      {employee.fullName} - {employee.employeeCode}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
           {(filingType === 'gst' || filingType === 'paye' || filingType === 'paye_s1' || filingType === 'paye_s6' || filingType === 'income_tax') && (
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1">
