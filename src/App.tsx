@@ -355,15 +355,6 @@ export default function App() {
         setAuthReady(true);
         return;
       }
-      if (!initialToken) {
-        await signOutMyBuk();
-        currentUidRef.current = null;
-        setSignedInUid(null);
-        resetAllAccountAndOrgState();
-        setAuthError('Your Gmail or Outlook account is not mapped to this MyBUK session. Sign in again to map your account.');
-        setAuthReady(true);
-        return;
-      }
 
       const uid = user.uid;
       if (currentUidRef.current !== uid) {

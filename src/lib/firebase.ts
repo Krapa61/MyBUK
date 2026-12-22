@@ -471,21 +471,6 @@ export function initFirebaseAuth(
     try {
       const idToken = await user.getIdToken();
       const workspaceToken = getWorkspaceAccessToken();
-      if (!isSigningIn && !workspaceToken) {
-        clearWorkspaceAccessToken();
-        try {
-          await signOut(auth);
-        } catch {
-          // Ignore sign-out failure; the in-memory workspace session is already invalid.
-        }
-        onUserChange(
-          null,
-          null,
-          null,
-          new Error('Your Gmail or Outlook account is not mapped to this MyBUK session. Sign in again to map your account.')
-        );
-        return;
-      }
       if (!cachedWorkspaceProvider) {
         cachedWorkspaceProvider = inferProviderFromUser(user);
       }
