@@ -1234,7 +1234,7 @@ export function AiAccountantView({
       }
     }
     if (!token) {
-      setError('Your workspace account session is unavailable. Sign in again to map your account.');
+      setError('Your workspace account session is unavailable. Please sign in again.');
       return;
     }
     setSendingDraftEmail(true);

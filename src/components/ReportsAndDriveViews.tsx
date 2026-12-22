@@ -981,7 +981,7 @@ export function DocumentsDriveView({
     try {
       const token =
         getWorkspaceAccessToken();
-      if (!token) throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
+      if (!token) throw new Error('Your workspace account session is unavailable. Please sign in again.');
       onDriveConnected();
       clearDriveFolderCache();
       const hierarchy = await ensureMyBukDriveHierarchy(
@@ -1018,7 +1018,7 @@ export function DocumentsDriveView({
     }
     const token = getWorkspaceAccessToken();
     if (!token) {
-      setError('Your workspace account session is unavailable. Sign in again to map your account.');
+      setError('Your workspace account session is unavailable. Please sign in again.');
       return;
     }
     setSearchingDrive(true);
@@ -1042,7 +1042,7 @@ export function DocumentsDriveView({
     if (!selectedFolder || !newFolderName.trim()) return;
     const token = getWorkspaceAccessToken();
     if (!token) {
-      setError('Your workspace account session is unavailable. Sign in again to map your account.');
+      setError('Your workspace account session is unavailable. Please sign in again.');
       return;
     }
     setCreatingFolder(true);
@@ -1076,7 +1076,7 @@ export function DocumentsDriveView({
       const token =
         getWorkspaceAccessToken();
       if (!token) {
-        throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
+        throw new Error('Your workspace account session is unavailable. Please sign in again.');
       }
       const renamed = await renameDriveEntry({
         accessToken: token,
@@ -1262,7 +1262,7 @@ export function DocumentsDriveView({
       const token =
         getWorkspaceAccessToken();
       if (!token) {
-        throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
+        throw new Error('Your workspace account session is unavailable. Please sign in again.');
       }
       onDriveConnected();
       await deleteDriveEntry({

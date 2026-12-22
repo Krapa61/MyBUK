@@ -1877,7 +1877,7 @@ export function TaxationView({
     setFilingMessage('');
     try {
       let token = getWorkspaceAccessToken();
-      if (!token) throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
+      if (!token) throw new Error('Your workspace account session is unavailable. Please sign in again.');
 
       const toEmail = String(filing.submissionEmail || getSubmissionRecipient(taxType)).trim();
       const recipientLabel = 'Internal Revenue Commission (IRC)';

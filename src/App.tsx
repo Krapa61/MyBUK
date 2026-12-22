@@ -346,12 +346,15 @@ export default function App() {
     const unsub = initFirebaseAuth(async (user, idToken, wsToken, redirectError) => {
       if (redirectError) {
         setAuthError(redirectError.message || 'Authentication failed.');
+      } else {
+        setAuthError('');
       }
       const initialToken = wsToken || getWorkspaceAccessToken();
       if (!user || !idToken) {
         currentUidRef.current = null;
         setSignedInUid(null);
         resetAllAccountAndOrgState();
+        setAuthError('');
         setAuthReady(true);
         return;
       }
@@ -391,7 +394,7 @@ export default function App() {
           currentUidRef.current = null;
           setSignedInUid(null);
           resetAllAccountAndOrgState();
-          setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+          setAuthError('Your account session ended because the connection was lost. Please sign in again.');
           setAuthReady(true);
           return;
         }
@@ -587,7 +590,7 @@ export default function App() {
         currentUidRef.current = null;
         setSignedInUid(null);
         resetAllAccountAndOrgState();
-        setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+        setAuthError('Your account session ended because the connection was lost. Please sign in again.');
         setAuthReady(true);
         return;
       }
@@ -644,7 +647,7 @@ export default function App() {
           if (currentUidRef.current !== effectUid) return;
           if (isNetworkOrWorkspaceSessionError(err)) {
             void handleSignOut().finally(() => {
-              setAuthError('Your account session ended because Google/Outlook access was lost. Sign in again to map your account.');
+              setAuthError('Your account session ended because Google/Outlook access was lost. Please sign in again.');
             });
             return;
           }
@@ -722,7 +725,7 @@ export default function App() {
     } catch (err: any) {
       if (isNetworkOrWorkspaceSessionError(err)) {
         void handleSignOut();
-        setAuthError('Your account session ended because Gmail/Outlook access was lost. Sign in again to map your account.');
+        setAuthError('Your account session ended because Gmail/Outlook access was lost. Please sign in again.');
         return null;
       }
       setInboxError(err?.message || 'Could not read inbox emails.');
@@ -804,7 +807,7 @@ export default function App() {
         currentUidRef.current = null;
         setSignedInUid(null);
         resetAllAccountAndOrgState();
-        setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+        setAuthError('Your account session ended because the connection was lost. Please sign in again.');
         setAuthReady(true);
         return [];
       }
@@ -879,7 +882,7 @@ export default function App() {
         currentUidRef.current = null;
         setSignedInUid(null);
         resetAllAccountAndOrgState();
-        setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+        setAuthError('Your account session ended because the connection was lost. Please sign in again.');
         setAuthReady(true);
         return;
       }
@@ -919,7 +922,7 @@ export default function App() {
     if (!signedInUid) return;
     const handleOffline = () => {
       void handleSignOut().finally(() => {
-        setAuthError('Your account session ended because the internet connection was lost. Sign in again to map your account.');
+        setAuthError('Your account session ended because the internet connection was lost. Please sign in again.');
       });
     };
     if (!navigator.onLine) {
@@ -1192,7 +1195,7 @@ export default function App() {
         await signOutMyBuk();
         setSignedInUid(null);
         resetAllAccountAndOrgState();
-        setAuthError('Your account session ended because Google Workspace access is unavailable. Sign in again to map your account.');
+        setAuthError('Your account session ended because Google Workspace access is unavailable. Please sign in again.');
         return;
       }
       let result;
@@ -1212,7 +1215,7 @@ export default function App() {
           await signOutMyBuk();
           setSignedInUid(null);
           resetAllAccountAndOrgState();
-          setAuthError('Your account session ended because Google Tasks access was lost. Sign in again to map your account.');
+          setAuthError('Your account session ended because Google Tasks access was lost. Please sign in again.');
           return;
         } else {
           throw syncError;
@@ -1322,7 +1325,7 @@ export default function App() {
             const handleRefreshMessengerInbox = () => {
               if (!getWorkspaceAccessToken()) {
                 void handleSignOut().finally(() => {
-                  setAuthError('Your account session ended because inbox access is unavailable. Sign in again to map your account.');
+                  setAuthError('Your account session ended because inbox access is unavailable. Please sign in again.');
                 });
                 return;
               }
@@ -1339,7 +1342,7 @@ export default function App() {
                   if (next) {
                     if (!getWorkspaceAccessToken()) {
                       void handleSignOut().finally(() => {
-                        setAuthError('Your account session ended because inbox access is unavailable. Sign in again to map your account.');
+                        setAuthError('Your account session ended because inbox access is unavailable. Please sign in again.');
                       });
                     } else if (inboxError || (inboxEmails.length === 0 && !syncingInbox)) {
                       void syncAppInbox();

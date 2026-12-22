@@ -661,7 +661,7 @@ export function PurchasesInvoicingView({
     try {
       let token = getWorkspaceAccessToken();
       if (!token) {
-        throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
+        throw new Error('Your workspace account session is unavailable. Please sign in again.');
       }
 
       const kindLabel =
