@@ -1146,7 +1146,9 @@ service cloud.firestore {
           && request.resource.data.id == resource.data.id
           && request.resource.data.organizationId == resource.data.organizationId
           && request.resource.data.createdAt == resource.data.createdAt;
-        allow delete: if false;
+        allow delete: if isOrgWriter(orgDocId)
+          && isValidId(filingId)
+          && resource.data.status != 'submitted';
       }
 
       match /budgets/{budgetId} {
