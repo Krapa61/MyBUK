@@ -335,12 +335,6 @@ export function clearWorkspaceAccessToken(): void {
 
 function resolveInitialRedirectOnce(): Promise<Error | null> {
   if (cachedRedirectResultPromise) return cachedRedirectResultPromise;
-  // In embedded preview iframes we never invoke signInWithRedirect; skipping
-  // getRedirectResult prevents stale PopupRedirectResolver consumers.
-  if (typeof window !== 'undefined' && window.self !== window.top) {
-    cachedRedirectResultPromise = Promise.resolve(null);
-    return cachedRedirectResultPromise;
-  }
   cachedRedirectResultPromise = getRedirectResult(auth)
     .then((result) => {
       if (result) {
@@ -655,6 +649,17 @@ export async function signInWithGoogle(
       try {
         result = await signInWithPopup(auth, providerInstance);
       } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code || '')
+            : '';
+        if (
+          code === 'auth/popup-closed-by-user' ||
+          code === 'auth/cancelled-popup-request'
+        ) {
+          await signInWithRedirect(auth, providerInstance);
+          return null;
+        }
         if (
           typeof error !== 'object' ||
           error === null ||
@@ -769,6 +774,17 @@ export async function signInWithMicrosoft(
       try {
         result = await signInWithPopup(auth, providerInstance);
       } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code || '')
+            : '';
+        if (
+          code === 'auth/popup-closed-by-user' ||
+          code === 'auth/cancelled-popup-request'
+        ) {
+          await signInWithRedirect(auth, providerInstance);
+          return null;
+        }
         if (
           typeof error !== 'object' ||
           error === null ||
