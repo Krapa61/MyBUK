@@ -347,6 +347,25 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
       color: rgb(0.05, 0.05, 0.05),
     });
   };
+  const drawGstAmountBoxes = (
+    page: typeof first,
+    baselines: number[] = [402, 382, 362, 323, 303, 283, 249, 229, 209, 169, 138, 118, 94, 69]
+  ) => {
+    if (!page) return;
+    const boxLeft = 445;
+    const boxRight = 553;
+    const boxWidth = boxRight - boxLeft;
+    for (const baseline of baselines) {
+      page.drawRectangle({
+        x: boxLeft,
+        y: baseline - 2,
+        width: boxWidth,
+        height: 18,
+        borderColor: rgb(0.02, 0.02, 0.02),
+        borderWidth: 0.7,
+      });
+    }
+  };
 
   if (params.taxType === 'gst') {
     clearAndDrawFit(first, name, 212, 657, 390, 18, 9);
@@ -381,9 +400,11 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     clearAndDrawRightFit(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 18, 9);
     clearAndDrawRightFit(first, liability, 445, 94, 108, 18, 9);
     clearAndDrawRightFit(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 18, 9);
+    drawGstAmountBoxes(first);
     if (pages[1]) {
       clearAndDrawRightFit(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18, 9);
       clearAndDrawRightFit(pages[1], liability, 445, 394, 108, 18, 9);
+      drawGstAmountBoxes(pages[1], [456, 394]);
     }
     if (pages[2]) clearAndDrawFit(pages[2], name, 180, 657, 300, 18, 9);
   } else if (params.taxType === 'paye') {
