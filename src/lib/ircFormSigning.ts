@@ -317,27 +317,19 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
   };
   const clearAndDrawFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, maxHeight: number, preferredSize = 8) => {
     if (!page) return;
+    const maskHeight = Math.min(maxHeight, 12);
     page.drawRectangle({
       x,
-      y: y - 3,
+      y: y - 2,
       width: maxWidth,
-      height: maxHeight,
+      height: maskHeight,
       color: rgb(1, 1, 1),
       borderWidth: 0,
     });
     drawFit(page, text, x + 2, y, maxWidth - 4, preferredSize);
   };
-  const clearAndDrawRightFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, maxHeight: number, preferredSize = 9) => {
+  const clearAndDrawRightFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, _maxHeight: number, preferredSize = 9) => {
     if (!page) return;
-    page.drawRectangle({
-      x,
-      y: y - 3,
-      width: maxWidth,
-      height: maxHeight,
-      color: rgb(1, 1, 1),
-      borderWidth: 0,
-    });
-
     let value = String(text || '');
     let size = preferredSize;
     while (value.length > 0 && font.widthOfTextAtSize(value, size) > maxWidth - 4) {
@@ -390,8 +382,8 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     clearAndDrawRightFit(first, liability, 445, 94, 108, 18, 9);
     clearAndDrawRightFit(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 18, 9);
     if (pages[1]) {
-      clearAndDrawFit(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18, 8);
-      clearAndDrawFit(pages[1], liability, 445, 394, 108, 18, 9);
+      clearAndDrawRightFit(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18, 9);
+      clearAndDrawRightFit(pages[1], liability, 445, 394, 108, 18, 9);
     }
     if (pages[2]) clearAndDrawFit(pages[2], name, 180, 657, 300, 18, 9);
   } else if (params.taxType === 'paye') {
