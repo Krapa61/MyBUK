@@ -1569,11 +1569,23 @@ export function AiAccountantView({
         {messages.length === 0 && !optimisticUserMsg && (
           <div className={`shrink-0 text-center ${
             layout === 'popup'
-              ? 'border-b border-gray-800/70 px-3 py-1.5'
-              : 'px-4 pt-8'
+              ? 'border-b border-gray-800/70 px-4 py-3'
+              : 'px-4 pt-10 pb-4 max-w-xl mx-auto'
           }`}>
-            <p className="text-xs font-medium leading-snug text-gray-200">
-              How can I help you?
+            <div className={`inline-flex items-center justify-center rounded-full bg-[#f5a623]/15 text-[#f5a623] mb-2.5 ${
+              layout === 'popup' ? 'h-8 w-8' : 'h-12 w-12'
+            }`}>
+              <Sparkles className={layout === 'popup' ? 'h-4 w-4' : 'h-6 w-6'} />
+            </div>
+            <h3 className={`font-bold text-white tracking-tight ${
+              layout === 'popup' ? 'text-xs' : 'text-base sm:text-lg mb-1'
+            }`}>
+              Meet Jasper, Your AI Business Manager
+            </h3>
+            <p className={`text-gray-300 leading-relaxed ${
+              layout === 'popup' ? 'text-[11px] mt-0.5' : 'text-xs sm:text-sm text-gray-400'
+            }`}>
+              How can I help you with your business, accounts, or tax filings today?
             </p>
           </div>
         )}
