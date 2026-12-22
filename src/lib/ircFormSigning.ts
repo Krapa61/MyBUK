@@ -317,16 +317,8 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
   };
   const clearAndDrawFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, maxHeight: number, preferredSize = 8) => {
     if (!page) return;
-    const maskHeight = Math.min(maxHeight, 12);
-    page.drawRectangle({
-      x,
-      y: y - 2,
-      width: maxWidth,
-      height: maskHeight,
-      color: rgb(1, 1, 1),
-      borderWidth: 0,
-    });
-    drawFit(page, text, x + 2, y, maxWidth - 4, preferredSize);
+    void maxHeight;
+    drawFit(page, text, x, y, maxWidth, preferredSize);
   };
   const clearAndDrawRightFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, _maxHeight: number, preferredSize = 9) => {
     if (!page) return;
