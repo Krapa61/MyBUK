@@ -355,6 +355,15 @@ export default function App() {
         setAuthReady(true);
         return;
       }
+      if (!initialToken) {
+        await signOutMyBuk();
+        currentUidRef.current = null;
+        setSignedInUid(null);
+        resetAllAccountAndOrgState();
+        setAuthError('Your Gmail or Outlook account is not mapped to this MyBUK session. Sign in again to map your account.');
+        setAuthReady(true);
+        return;
+      }
 
       const uid = user.uid;
       if (currentUidRef.current !== uid) {
@@ -374,6 +383,20 @@ export default function App() {
           ...org,
           tinNumber: String(org.tinNumber || '').trim(),
         }));
+        const registeredEmail = String(me?.user?.email || '').trim().toLowerCase();
+        const hasMappedEmailMismatch = nextOrgs.some((org) =>
+          String(org.driveConnectedEmail || '').trim() &&
+          String(org.driveConnectedEmail).trim().toLowerCase() !== registeredEmail
+        );
+        if (registeredEmail && hasMappedEmailMismatch) {
+          await signOutMyBuk();
+          currentUidRef.current = null;
+          setSignedInUid(null);
+          resetAllAccountAndOrgState();
+          setAuthError('Your Gmail or Outlook account is not mapped to this MyBUK workspace. Sign in again to map the correct account.');
+          setAuthReady(true);
+          return;
+        }
         setProfileLoadFailed(false);
         setAuthError('');
         setDbUser(me?.user || null);
@@ -841,6 +864,24 @@ export default function App() {
       }
       const loadedOrgs = await loadCurrentUser(uid);
       if (currentUidRef.current !== uid) return;
+      const signedInEmail =
+        res.user.email ||
+        res.user.providerData?.find((p) => p?.email)?.email ||
+        '';
+      const normalizedSignedInEmail = signedInEmail.trim().toLowerCase();
+      const mappedMismatch = loadedOrgs.some((org) =>
+        String(org.driveConnectedEmail || '').trim() &&
+        String(org.driveConnectedEmail).trim().toLowerCase() !== normalizedSignedInEmail
+      );
+      if (normalizedSignedInEmail && mappedMismatch) {
+        await signOutMyBuk();
+        currentUidRef.current = null;
+        setSignedInUid(null);
+        resetAllAccountAndOrgState();
+        setAuthError('The signed-in Gmail or Outlook account does not match this MyBUK workspace. Sign in with the mapped account.');
+        setAuthReady(true);
+        return;
+      }
       setSignedInUid(uid);
       const targetOrg =
         (!uidChanged && loadedOrgs.find((o) => o.id === activeOrgId)) ||
@@ -848,10 +889,6 @@ export default function App() {
         null;
       const token = res.workspaceAccessToken;
       setDriveConnected(Boolean(token));
-      const signedInEmail =
-        res.user.email ||
-        res.user.providerData?.find((p) => p?.email)?.email ||
-        '';
       if (token) {
         try {
           const mapped = await autoMapClientDriveWorkspace({
