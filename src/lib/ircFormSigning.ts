@@ -265,6 +265,12 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
   streetAddress?: string;
   employeeName?: string;
   employeeTin?: string;
+  employeeEmail?: string;
+  employeePhone?: string;
+  employeeAddress?: string;
+  employeePoBox?: string;
+  dependantCount?: number;
+  taxResidency?: 'resident' | 'non_resident';
   grossCents?: number;
   payeCents?: number;
   allowancesCents?: number;
@@ -406,23 +412,25 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
       clearAndDrawFit(pages[1], pgk(previewData.payeDeductionsCents || params.filing.estimatedLiabilityCents || 0), 390, 282, 150, 18, 9);
     }
   } else if (params.taxType === 'paye_s1') {
-    clearAndDrawFit(first, params.orgName, 180, 610, 300, 18, 9);
-    clearAndDrawFit(first, params.employeeName || 'Employee', 180, 575, 300, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye_s1, font);
-    clearAndDrawFit(first, params.employeeTin || '', 180, 540, 180, 18, 8);
-    clearAndDrawFit(first, params.phoneNumber || '', 180, 520, 300, 18, 8);
-    clearAndDrawFit(first, params.emailAddress || '', 180, 502, 300, 18, 8);
-    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 180, 484, 300, 18, 8);
-    clearAndDrawFit(first, params.poBox || '', 180, 466, 300, 18, 8);
-    clearAndDrawFit(first, params.city || '', 180, 448, 180, 18, 8);
-    clearAndDrawFit(first, params.province || previewData.province || '', 410, 448, 150, 18, 8);
-    clearAndDrawFit(first, periodStart, 180, 430, 100, 18, 8);
-    clearAndDrawFit(first, periodEnd, 410, 430, 100, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.grossCents || previewData.grossCents || 0)), 440, 382, 120, 18, 9);
-    clearAndDrawFit(first, pgk(Number(params.allowancesCents || previewData.allowancesCents || 0)), 440, 348, 120, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.benefitsCents || previewData.benefitsCents || 0)), 440, 314, 120, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.terminationCents || previewData.terminationCents || 0)), 440, 280, 120, 18, 8);
-    clearAndDrawFit(first, pgk(Number(params.payeCents || previewData.payeCents || 0)), 440, 246, 120, 18, 9);
+    clearAndDrawFit(first, params.orgName, 180, 638, 320, 18, 9);
+    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 180, 620, 320, 18, 8);
+    clearAndDrawFit(first, params.phoneNumber || '', 180, 602, 220, 18, 8);
+    clearAndDrawFit(first, params.emailAddress || '', 410, 602, 170, 18, 7);
+    clearAndDrawFit(first, params.employeeTin || previewData.tinNumber || '', 180, 562, 180, 18, 8);
+    clearAndDrawFit(first, params.employeeName || previewData.fullName || 'Employee', 180, 545, 320, 18, 9);
+    clearAndDrawFit(first, params.employeeAddress || params.streetAddress || params.mailingAddress || '', 180, 508, 320, 18, 8);
+    clearAndDrawFit(first, params.employeePoBox || params.poBox || '', 410, 508, 170, 18, 8);
+    clearAndDrawFit(first, String(params.dependantCount ?? previewData.dependantCount ?? 0), 365, 490, 55, 18, 8);
+    clearAndDrawFit(first, periodStart.slice(5, 7), 180, 474, 55, 18, 8);
+    clearAndDrawFit(first, periodStart.slice(0, 4), 285, 474, 70, 18, 8);
+    clearAndDrawFit(first, periodEnd.slice(5, 7), 410, 474, 55, 18, 8);
+    clearAndDrawFit(first, periodEnd.slice(0, 4), 500, 474, 70, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.grossCents ?? previewData.grossCents ?? 0)), 440, 382, 120, 18, 9);
+    clearAndDrawFit(first, pgk(Number(params.allowancesCents ?? previewData.allowancesCents ?? 0)), 440, 348, 120, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.benefitsCents ?? previewData.benefitsCents ?? 0)), 440, 314, 120, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.terminationCents ?? previewData.terminationCents ?? 0)), 440, 280, 120, 18, 8);
+    clearAndDrawFit(first, pgk(Number(params.payeCents ?? previewData.payeCents ?? 0)), 440, 246, 120, 18, 9);
   } else if (params.taxType === 'paye_s6') {
     clearAndDrawFit(first, name, 180, 610, 300, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye_s6, font);

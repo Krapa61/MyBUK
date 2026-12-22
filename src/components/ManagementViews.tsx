@@ -1545,6 +1545,21 @@ export function TaxationView({
           employeeTin: taxType === 'paye_s1'
             ? String(previewFiling.previewData?.tinNumber || '')
             : undefined,
+          employeeEmail: taxType === 'paye_s1'
+            ? String(previewFiling.previewData?.email || '')
+            : undefined,
+          employeePhone: taxType === 'paye_s1'
+            ? String(previewFiling.previewData?.phone || '')
+            : undefined,
+          employeeAddress: taxType === 'paye_s1'
+            ? String(previewFiling.previewData?.address || '')
+            : undefined,
+          dependantCount: taxType === 'paye_s1'
+            ? Number(previewFiling.previewData?.dependantCount || 0)
+            : undefined,
+          taxResidency: taxType === 'paye_s1'
+            ? String(previewFiling.previewData?.taxResidency || 'resident') as 'resident' | 'non_resident'
+            : undefined,
           grossCents: taxType === 'paye_s1'
             ? Number(previewFiling.previewData?.grossCents || 0)
             : undefined,
@@ -1991,6 +2006,13 @@ export function TaxationView({
                 ? {
                     employeeName: String(filing.previewData?.fullName || ''),
                     employeeTin: String(filing.previewData?.tinNumber || ''),
+                    employeeEmail: String(filing.previewData?.email || ''),
+                    employeePhone: String(filing.previewData?.phone || ''),
+                    employeeAddress: String(filing.previewData?.address || ''),
+                    dependantCount: Number(filing.previewData?.dependantCount || 0),
+                    taxResidency: filing.previewData?.taxResidency === 'non_resident'
+                      ? 'non_resident'
+                      : 'resident',
                     grossCents: Number(filing.previewData?.grossCents || 0),
                     payeCents: Number(filing.previewData?.payeCents || 0),
                   }
@@ -2035,6 +2057,13 @@ export function TaxationView({
                   country: org.country || 'Papua New Guinea',
                   employeeName: String(statement.fullName || 'Employee'),
                   employeeTin: String(statement.tinNumber || ''),
+                  employeeEmail: String(statement.email || ''),
+                  employeePhone: String(statement.phone || ''),
+                  employeeAddress: String(statement.address || ''),
+                  dependantCount: Number(statement.dependantCount || 0),
+                  taxResidency: statement.taxResidency === 'non_resident'
+                    ? 'non_resident'
+                    : 'resident',
                   grossCents: Number(statement.grossCents || 0),
                   payeCents: Number(statement.payeCents || 0),
                   filing: {

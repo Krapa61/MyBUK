@@ -4562,6 +4562,11 @@ export const firestoreDbApi = {
             employeeCode: String(statement.employeeCode || employee?.employeeCode || '').trim(),
             fullName: String(statement.fullName || employee?.fullName || 'Employee').trim(),
             tinNumber: String(statement.tinNumber || employee?.tinNumber || '').trim(),
+            email: String(statement.email || employee?.email || '').trim(),
+            phone: String(statement.phone || employee?.phone || '').trim(),
+            address: String(statement.address || employee?.address || '').trim(),
+            dependantCount: Math.trunc(Number(statement.dependantCount ?? employee?.dependantCount ?? 0)),
+            taxResidency: String(statement.taxResidency || employee?.taxResidency || 'resident'),
           });
         }
       }
