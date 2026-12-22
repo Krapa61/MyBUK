@@ -684,8 +684,6 @@ export function AiAccountantView({
   const suppressAutoSelectConvRef = useRef(false);
   const lastHandledDraftSeqRef = useRef(0);
   const [connectingMailbox, setConnectingMailbox] = useState(false);
-  const contextualPageLabel = screenContext.viewLabel
-    || screenContext.moduleLabel.replace(/\s+Control$/i, '');
 
   const syncMyBukAiDrive = async (): Promise<DriveAiFolderReadResult | null> => {
     const token = getWorkspaceAccessToken();
@@ -1631,10 +1629,14 @@ export function AiAccountantView({
           </div>
         )}
 
-        {layout === 'popup' && messages.length === 0 && !optimisticUserMsg && (
-          <div className="shrink-0 border-b border-gray-800/70 px-3 py-1.5 text-center">
+        {messages.length === 0 && !optimisticUserMsg && (
+          <div className={`shrink-0 text-center ${
+            layout === 'popup'
+              ? 'border-b border-gray-800/70 px-3 py-1.5'
+              : 'px-4 pt-8'
+          }`}>
             <p className="text-xs font-medium leading-snug text-gray-200">
-              {`How can I help you with ${contextualPageLabel}?`}
+              How can I help you?
             </p>
           </div>
         )}
