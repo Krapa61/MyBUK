@@ -180,7 +180,7 @@ interface StoredPendingAccountLink extends PendingAccountLinkInfo {
   credential: AuthCredential;
 }
 
-// Strictly in-memory OAuth access token (never written to localStorage/sessionStorage)
+// OAuth access token kept in memory and restored for the current browser tab session.
 let cachedWorkspaceAccessToken: string | null = null;
 let cachedWorkspaceTokenExpiresAt = 0;
 let cachedWorkspaceProvider: WorkspaceProvider | null = null;
