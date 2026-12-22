@@ -320,19 +320,22 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     void maxHeight;
     drawFit(page, text, x, y, maxWidth, preferredSize);
   };
-  const clearAndDrawRightFit = (page: typeof first, text: string, x: number, y: number, maxWidth: number, _maxHeight: number, preferredSize = 9) => {
+  const drawRightFitInGstBox = (page: typeof first, text: string, x: number, y: number, boxWidth: number, boxHeight: number, preferredSize = 8.5) => {
     if (!page) return;
+    const horizontalPadding = 6;
+    const maxTextWidth = boxWidth - horizontalPadding * 2;
     let value = String(text || '');
     let size = preferredSize;
-    while (value.length > 0 && font.widthOfTextAtSize(value, size) > maxWidth - 4) {
+    while (value.length > 0 && font.widthOfTextAtSize(value, size) > maxTextWidth) {
       value = value.slice(0, -1);
     }
-    while (size > 5 && font.widthOfTextAtSize(value, size) > maxWidth - 4) {
+    while (size > 6 && font.widthOfTextAtSize(value, size) > maxTextWidth) {
       size -= 0.5;
     }
     const textWidth = font.widthOfTextAtSize(value, size);
+    void boxHeight;
     page.drawText(value, {
-      x: x + maxWidth - 2 - textWidth,
+      x: x + boxWidth - horizontalPadding - textWidth,
       y,
       size,
       font,
@@ -353,29 +356,29 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     drawFit(first, params.postalCode || '', 440, 451, 115, 8);
     drawFit(first, periodStart.slice(5, 7), 205, 447, 42, 9);
     drawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 9);
-    clearAndDrawRightFit(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(previewData.taxableSalesCents || 0), 445, 323, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(params.filing.outputTaxCents || 0), 445, 303, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(previewData.deferredImportLiabilitiesCents || 0), 445, 283, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(previewData.gstPaidOnInputsCents || params.filing.inputTaxCents || 0), 445, 249, 108, 18, 9);
+    drawRightFitInGstBox(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 108, 18);
+    drawRightFitInGstBox(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 108, 18);
+    drawRightFitInGstBox(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 108, 18);
+    drawRightFitInGstBox(first, pgk(previewData.taxableSalesCents || 0), 445, 323, 108, 18);
+    drawRightFitInGstBox(first, pgk(params.filing.outputTaxCents || 0), 445, 303, 108, 18);
+    drawRightFitInGstBox(first, pgk(previewData.deferredImportLiabilitiesCents || 0), 445, 283, 108, 18);
+    drawRightFitInGstBox(first, pgk(previewData.gstPaidOnInputsCents || params.filing.inputTaxCents || 0), 445, 249, 108, 18);
     const gstPaidExemptCents = Number(previewData.gstPaidExemptSalesCents || 0);
     const gstPaidPrivateCents = Number(previewData.gstPaidPrivatePurposesCents || 0);
-    clearAndDrawRightFit(first, pgk(gstPaidExemptCents), 445, 229, 108, 20, 9);
-    clearAndDrawRightFit(first, pgk(gstPaidPrivateCents), 445, 209, 108, 20, 9);
+    drawRightFitInGstBox(first, pgk(gstPaidExemptCents), 445, 229, 108, 20);
+    drawRightFitInGstBox(first, pgk(gstPaidPrivateCents), 445, 209, 108, 20);
     const gstInputCreditsCents = Math.max(
       0,
       Number(params.filing.inputTaxCents || 0) - gstPaidExemptCents - gstPaidPrivateCents
     );
-    clearAndDrawRightFit(first, pgk(gstInputCreditsCents), 445, 169, 108, 20, 9);
-    clearAndDrawRightFit(first, pgk(params.filing.outputTaxCents || 0), 445, 138, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 18, 9);
-    clearAndDrawRightFit(first, liability, 445, 94, 108, 18, 9);
-    clearAndDrawRightFit(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 18, 9);
+    drawRightFitInGstBox(first, pgk(gstInputCreditsCents), 445, 169, 108, 20);
+    drawRightFitInGstBox(first, pgk(params.filing.outputTaxCents || 0), 445, 138, 108, 18);
+    drawRightFitInGstBox(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 18);
+    drawRightFitInGstBox(first, liability, 445, 94, 108, 18);
+    drawRightFitInGstBox(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 18);
     if (pages[1]) {
-      clearAndDrawRightFit(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18, 9);
-      clearAndDrawRightFit(pages[1], liability, 445, 394, 108, 18, 9);
+      drawRightFitInGstBox(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18);
+      drawRightFitInGstBox(pages[1], liability, 445, 394, 108, 18);
     }
   } else if (params.taxType === 'paye') {
     clearAndDrawFit(first, name, 212, 638, 390, 18, 9);
