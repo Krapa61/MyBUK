@@ -2451,11 +2451,24 @@ export function TaxationView({
             <div className="space-y-4 printable-modal-content">
               {officialPdfUrl ? (
                 <div className="official-irc-preview">
-                  <iframe
-                    title={`${String(previewFiling.taxType).toUpperCase()} official IRC form`}
-                    src={`${officialPdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                  <object
+                    key={officialPdfUrl}
+                    data={`${officialPdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                    type="application/pdf"
+                    aria-label={`${String(previewFiling.taxType).toUpperCase()} official IRC form`}
                     className="official-irc-pdf"
-                  />
+                  >
+                    <div className="flex h-full min-h-[760px] items-center justify-center bg-[#52565d] p-6 text-center text-sm text-white">
+                      <a
+                        href={officialPdfUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-[#f5a623] px-4 py-3 font-semibold text-[#f5a623]"
+                      >
+                        Open the official IRC PDF preview
+                      </a>
+                    </div>
+                  </object>
                   <div className="official-irc-filename no-print">
                     Official IRC form with MyBUK-computed values
                     {org.eSignatureDataUrl || org.commonSealDataUrl ? ' (e-Signature / Common Seal applied)' : ''}

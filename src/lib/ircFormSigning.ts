@@ -347,39 +347,20 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
       color: rgb(0.05, 0.05, 0.05),
     });
   };
-  const drawGstAmountBoxes = (
-    page: typeof first,
-    baselines: number[] = [402, 382, 362, 323, 303, 283, 249, 229, 209, 169, 138, 118, 94, 69]
-  ) => {
-    if (!page) return;
-    const boxLeft = 445;
-    const boxRight = 553;
-    const boxWidth = boxRight - boxLeft;
-    for (const baseline of baselines) {
-      page.drawRectangle({
-        x: boxLeft,
-        y: baseline - 2,
-        width: boxWidth,
-        height: 18,
-        borderColor: rgb(0.02, 0.02, 0.02),
-        borderWidth: 0.7,
-      });
-    }
-  };
 
   if (params.taxType === 'gst') {
-    clearAndDrawFit(first, name, 212, 657, 390, 18, 9);
+    drawFit(first, name, 212, 657, 390, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.gst, font);
-    clearAndDrawFit(first, params.phoneNumber || '', 212, 601, 390, 18, 8);
-    clearAndDrawFit(first, params.emailAddress || '', 212, 579, 390, 18, 8);
-    clearAndDrawFit(first, params.streetAddress || params.mailingAddress || '', 212, 544, 390, 18, 8);
-    clearAndDrawFit(first, params.poBox || '', 212, 526, 390, 18, 8);
-    clearAndDrawFit(first, params.country || 'Papua New Guinea', 212, 488, 190, 18, 8);
-    clearAndDrawFit(first, params.province || previewData.province || '', 400, 488, 155, 18, 8);
-    clearAndDrawFit(first, params.city || '', 212, 451, 180, 18, 8);
-    clearAndDrawFit(first, params.postalCode || '', 440, 451, 115, 18, 8);
-    clearAndDrawFit(first, periodStart.slice(5, 7), 205, 447, 42, 18, 9);
-    clearAndDrawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 18, 9);
+    drawFit(first, params.phoneNumber || '', 212, 601, 390, 8);
+    drawFit(first, params.emailAddress || '', 212, 579, 390, 8);
+    drawFit(first, params.streetAddress || params.mailingAddress || '', 212, 544, 390, 8);
+    drawFit(first, params.poBox || '', 212, 526, 390, 8);
+    drawFit(first, params.country || 'Papua New Guinea', 212, 488, 190, 8);
+    drawFit(first, params.province || previewData.province || '', 400, 488, 155, 8);
+    drawFit(first, params.city || '', 212, 451, 180, 8);
+    drawFit(first, params.postalCode || '', 440, 451, 115, 8);
+    drawFit(first, periodStart.slice(5, 7), 205, 447, 42, 9);
+    drawFit(first, periodEnd.slice(0, 4), 420, 447, 80, 9);
     clearAndDrawRightFit(first, pgk(previewData.totalSalesCents || previewData.taxableSalesCents || 0), 445, 402, 108, 18, 9);
     clearAndDrawRightFit(first, pgk(previewData.exemptSalesCents || 0), 445, 382, 108, 18, 9);
     clearAndDrawRightFit(first, pgk(previewData.zeroRatedSalesCents || 0), 445, 362, 108, 18, 9);
@@ -400,13 +381,10 @@ export async function buildFilledOfficialIrcPdfBytes(params: {
     clearAndDrawRightFit(first, pgk(params.filing.inputTaxCents || 0), 445, 118, 108, 18, 9);
     clearAndDrawRightFit(first, liability, 445, 94, 108, 18, 9);
     clearAndDrawRightFit(first, pgk(previewData.section65aCreditCents || 0), 445, 69, 108, 18, 9);
-    drawGstAmountBoxes(first);
     if (pages[1]) {
       clearAndDrawRightFit(pages[1], pgk(previewData.taxableSalesCents || 0), 445, 456, 108, 18, 9);
       clearAndDrawRightFit(pages[1], liability, 445, 394, 108, 18, 9);
-      drawGstAmountBoxes(pages[1], [456, 394]);
     }
-    if (pages[2]) clearAndDrawFit(pages[2], name, 180, 657, 300, 18, 9);
   } else if (params.taxType === 'paye') {
     clearAndDrawFit(first, name, 212, 638, 390, 18, 9);
     drawTinDigitsInBoxes(first, tin, IRC_TIN_BOX_SPECS.paye, font);
