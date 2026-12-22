@@ -2220,7 +2220,7 @@ export function PurchasesInvoicingView({
         onConfirm={handleConfirmSendEmail}
         busy={busy}
         title={`Send ${emailTarget?.invoiceNumber || ''} to Supplier`}
-        description="Confirm the supplier email address below to send this Purchase Order or Remittance summary from your connected email."
+        description="Confirm the supplier email address below to send this Purchase Order or Remittance summary."
         confirmLabel="Send Email"
         details={
           <div className="space-y-2">

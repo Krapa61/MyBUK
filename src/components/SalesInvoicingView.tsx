@@ -2036,7 +2036,7 @@ export function SalesInvoicingView({
         onConfirm={handleConfirmSendEmail}
         busy={busy}
         title={`Send ${emailTarget?.invoiceNumber || ''} by Email`}
-        description="Confirm the recipient email address below to send this document summary from your connected email account."
+        description="Confirm the recipient email address below to send this document summary."
         confirmLabel="Send Email"
         details={
           <div className="space-y-2">

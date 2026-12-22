@@ -1337,9 +1337,7 @@ export async function listInboxEmails(params: {
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
-        throw new Error(
-          'Outlook inbox permission needs verification. Sign in again to allow Jasper to read incoming emails.'
-        );
+        throw new Error('Outlook inbox session is unavailable.');
       }
       throw new Error(json?.error?.message || `Outlook inbox read failed (${res.status})`);
     }
@@ -1536,9 +1534,7 @@ export async function sendWorkspaceEmail(params: {
     }).catch(() => null);
     const activeEmail = String(mailbox?.emailAddress || '').trim().toLowerCase();
     if (activeEmail && activeEmail !== expectedEmail) {
-      throw new Error(
-        `Mailbox (${activeEmail}) does not match the registered business email (${expectedEmail}). Sign in again to remap the account.`
-      );
+      throw new Error(`Mailbox (${activeEmail}) does not match the registered business email (${expectedEmail}).`);
     }
   }
 

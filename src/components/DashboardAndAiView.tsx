@@ -681,7 +681,6 @@ export function AiAccountantView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const suppressAutoSelectConvRef = useRef(false);
   const lastHandledDraftSeqRef = useRef(0);
-  const [connectingMailbox, setConnectingMailbox] = useState(false);
 
   const syncMyBukAiDrive = async (): Promise<DriveAiFolderReadResult | null> => {
     const token = getWorkspaceAccessToken();
@@ -1186,27 +1185,6 @@ export function AiAccountantView({
     ].join('\n');
     const mergedInbox = [email, ...inboxEmails.filter((m) => m.id !== email.id)];
     void handleSend(prompt, mergedInbox, { forceNewConversation: true });
-  };
-
-  const handleConnectMailboxAndSync = async () => {
-    if (connectingMailbox) return;
-    setConnectingMailbox(true);
-    setError('');
-    try {
-      if (!getWorkspaceAccessToken()) {
-        clearWorkspaceAccessToken();
-        setError('Your workspace account session is unavailable. Sign in again to map your account.');
-        return;
-      }
-      await syncCustomerInbox(false);
-    } catch (err: any) {
-      setError(
-        err?.message ||
-          `Could not connect ${getWorkspaceMailLabel()} to read emails.`
-      );
-    } finally {
-      setConnectingMailbox(false);
-    }
   };
 
   const handleSendDraftEmail = async (e: React.FormEvent) => {
