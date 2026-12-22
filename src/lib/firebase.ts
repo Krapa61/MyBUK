@@ -187,6 +187,8 @@ let cachedWorkspaceProvider: WorkspaceProvider | null = null;
 let isSigningIn = false;
 let activeAuthPopupPromise: Promise<WorkspaceSignInResult | null> | null = null;
 let cachedRedirectResultPromise: Promise<Error | null> | null = null;
+
+const WORKSPACE_SESSION_STORAGE_KEY = 'mybuk_workspace_session_v1';
 let pendingAccountLink: StoredPendingAccountLink | null = null;
 
 export function getPendingAccountLink(): PendingAccountLinkInfo | null {
@@ -233,6 +235,20 @@ function setInMemoryWorkspaceToken(
   if (provider) {
     cachedWorkspaceProvider = provider;
   }
+  if (typeof window === 'undefined') return;
+  try {
+    if (!token) {
+      window.sessionStorage.removeItem(WORKSPACE_SESSION_STORAGE_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(WORKSPACE_SESSION_STORAGE_KEY, JSON.stringify({
+      token,
+      expiresAt: cachedWorkspaceTokenExpiresAt,
+      provider: cachedWorkspaceProvider,
+    }));
+  } catch {
+    // Session storage can be unavailable in privacy-restricted browser contexts.
+  }
 }
 
 export function inferProviderFromEmail(email?: string | null): WorkspaceProvider {
@@ -256,6 +272,33 @@ export function inferProviderFromUser(user?: User | null): WorkspaceProvider {
 }
 
 export function getWorkspaceAccessToken(): string | null {
+  if (!cachedWorkspaceAccessToken && typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(WORKSPACE_SESSION_STORAGE_KEY);
+      if (raw) {
+        const stored = JSON.parse(raw) as {
+          token?: unknown;
+          expiresAt?: unknown;
+          provider?: unknown;
+        };
+        const token = typeof stored.token === 'string' ? stored.token : '';
+        const expiresAt = typeof stored.expiresAt === 'number' ? stored.expiresAt : 0;
+        const provider =
+          stored.provider === 'google' || stored.provider === 'microsoft'
+            ? stored.provider
+            : null;
+        if (token && expiresAt > Date.now()) {
+          cachedWorkspaceAccessToken = token;
+          cachedWorkspaceTokenExpiresAt = expiresAt;
+          if (provider) cachedWorkspaceProvider = provider;
+        } else {
+          window.sessionStorage.removeItem(WORKSPACE_SESSION_STORAGE_KEY);
+        }
+      }
+    } catch {
+      // Ignore invalid or unavailable session storage.
+    }
+  }
   if (!cachedWorkspaceAccessToken) return null;
   if (cachedWorkspaceTokenExpiresAt && Date.now() >= cachedWorkspaceTokenExpiresAt) {
     cachedWorkspaceAccessToken = null;
@@ -281,6 +324,13 @@ export function clearWorkspaceAccessToken(): void {
   cachedWorkspaceAccessToken = null;
   cachedWorkspaceTokenExpiresAt = 0;
   cachedWorkspaceProvider = null;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(WORKSPACE_SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore unavailable session storage.
+    }
+  }
 }
 
 function resolveInitialRedirectOnce(): Promise<Error | null> {
