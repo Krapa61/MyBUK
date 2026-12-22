@@ -108,6 +108,30 @@
   }
 }
 
+#root {
+  min-width: 0;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+@media (max-width: 640px) {
+  #root header select,
+  #root input,
+  #root textarea,
+  #root table {
+    min-width: 0;
+  }
+
+  #root table {
+    width: 100%;
+  }
+
+  #root .overflow-x-auto,
+  #root [class*="overflow-x-auto"] {
+    overscroll-behavior-inline: contain;
+  }
+}
+
 .official-irc-preview {
   background: #52565d;
   border-radius: 8px;

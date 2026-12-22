@@ -1178,7 +1178,7 @@ export default function App() {
     <div key={signedInUid} className={`${activeNav === 'ai' ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-[#22252a] text-gray-100 flex flex-col app-shell-print-hide`}>
       {/* Top 3-Zone Bar */}
       <header className="bg-[#2b2f36] border-b border-gray-800 h-14 sm:h-16 px-2 sm:px-4 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-4 sticky top-0 z-30 no-print">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -1216,7 +1216,7 @@ export default function App() {
             value={activeOrg.id}
             onChange={(e) => setActiveOrgId(Number(e.target.value))}
             aria-label="Select business"
-            className="px-2 py-1.5 text-[11px] sm:text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl w-[108px] sm:w-[180px] lg:w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
+            className="min-w-0 px-2 py-1.5 text-[11px] sm:text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl w-[clamp(92px,32vw,108px)] sm:w-[180px] lg:w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
           >
             {orgList.map((o) => (
               <option key={o.id} value={o.id}>
@@ -1475,7 +1475,7 @@ export default function App() {
         <aside
           ref={desktopSidebarRef}
           className={`${
-            mobileMenuOpen ? 'fixed inset-y-16 left-0 z-40 block' : 'hidden'
+            mobileMenuOpen ? 'fixed top-14 bottom-0 left-0 z-40 block sm:top-16' : 'hidden'
           } ${desktopMenuCollapsed ? 'lg:hidden' : 'lg:block'} w-64 shrink-0 bg-[#2b2f36] border-r border-gray-800 overflow-y-auto p-4 space-y-4 no-print`}
         >
           {NAV_GROUPS.map((group) => {

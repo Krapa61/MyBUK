@@ -1352,7 +1352,7 @@ export function AiAccountantView({
       {sidebarOpen && (
         <aside
           className={`relative z-10 flex shrink-0 flex-col border-r border-gray-700/80 bg-[#202328] ${
-            layout === 'popup' ? 'w-40' : 'w-32 sm:w-44 md:w-72'
+            layout === 'popup' ? 'w-32 sm:w-40' : 'w-28 sm:w-44 md:w-72'
           }`}
         >
           <div className="flex h-11 shrink-0 items-center justify-end gap-1 border-b border-gray-700/70 px-2">
@@ -1490,7 +1490,7 @@ export function AiAccountantView({
                             setError('');
                           }}
                           title={fullConversationTitle}
-                          className="flex min-w-0 flex-1 items-start p-2.5 pr-9 text-left group-hover:pr-16"
+                          className="flex min-w-0 flex-1 items-start p-2 pr-8 text-left sm:p-2.5 sm:pr-9 group-hover:pr-12 sm:group-hover:pr-16"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="line-clamp-2 whitespace-normal break-words leading-snug">
@@ -1542,7 +1542,7 @@ export function AiAccountantView({
         {(!sidebarOpen || activeConv || layout === 'page') && (
           <div className={`flex shrink-0 items-center justify-between gap-2 ${
             layout === 'popup'
-              ? 'h-12 bg-[#17191d] px-3'
+              ? 'h-11 bg-[#17191d] px-2 sm:h-12 sm:px-3'
               : 'h-11 border-b border-gray-700/70 bg-[#1e2126] px-2.5'
           }`}>
             {!sidebarOpen ? (
@@ -1557,8 +1557,8 @@ export function AiAccountantView({
                   <PanelLeft className="h-4 w-4" />
                 </button>
                 {layout === 'popup' && (
-                  <div className="flex items-center gap-2 whitespace-nowrap">
-                    <span className="text-sm font-semibold text-gray-100">Jasper</span>
+                  <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                    <span className="text-xs sm:text-sm font-semibold text-gray-100">Jasper</span>
                     <span className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-emerald-400/20" />
                   </div>
                 )}
@@ -2119,7 +2119,7 @@ export function AiAccountantView({
                       : 'Ask a question...'
                   }
                   aria-label="Message Jasper, MyBUK's Business Manager"
-                  className="max-h-[180px] min-h-[28px] flex-1 resize-none bg-transparent text-sm leading-relaxed text-gray-100 placeholder-gray-400 focus:outline-none"
+                  className="max-h-[180px] min-h-[28px] min-w-0 flex-1 resize-none bg-transparent text-sm leading-relaxed text-gray-100 placeholder-gray-400 focus:outline-none"
                 />
                 <button
                   type="submit"
