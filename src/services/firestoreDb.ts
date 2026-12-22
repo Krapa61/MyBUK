@@ -4410,7 +4410,7 @@ export const firestoreDbApi = {
     const tb = await computeTrialBalanceForOrg(orgDocId, { startDate, endDate });
     const byCode = new Map(tb.rows.map((r) => [r.code, r]));
     const requestedTaxType = String(body?.taxType || 'gst');
-    const taxType = ['gst', 'paye', 'paye_s2', 'swt', 'paye_s6', 'income_tax'].includes(requestedTaxType)
+    const taxType = ['gst', 'paye', 'paye_s1', 'paye_s2', 'swt', 'paye_s6', 'income_tax'].includes(requestedTaxType)
       ? (requestedTaxType === 'paye_s2' || requestedTaxType === 'swt' ? 'paye' : requestedTaxType)
       : 'gst';
     let outputTaxCents = 0;
@@ -4486,7 +4486,7 @@ export const firestoreDbApi = {
         provinceSalesCents: taxableSalesCents,
         provinceGstCents: outputTaxCents,
       };
-    } else if (taxType === 'paye' || taxType === 'paye_s2') {
+    } else if (taxType === 'paye' || taxType === 'paye_s1' || taxType === 'paye_s2') {
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns');
       const matchingRuns = payrollRuns.filter((run) =>
         String(run.payPeriodStart || '').slice(0, 10) <= endDate &&
@@ -4593,6 +4593,15 @@ export const firestoreDbApi = {
         payeDeductionsCents: totalPayeCents || outputTaxCents,
         s1Statements: monthlyS1Statements,
       };
+      if (taxType === 'paye_s1' && body?.previewData && typeof body.previewData === 'object') {
+        previewData = {
+          ...body.previewData,
+          s1Statements: [body.previewData],
+        };
+        outputTaxCents = 0;
+        inputTaxCents = 0;
+        estimatedLiabilityCents = 0;
+      }
     } else if (taxType === 'paye_s6') {
       const payrollRuns = await fetchOrgSubcollection<any>(orgDocId, 'payrollRuns').catch(() => [] as any[]);
       const matchingRuns = payrollRuns.filter((run) =>
@@ -4645,9 +4654,11 @@ export const firestoreDbApi = {
           ? 'FORM G1'
           : taxType === 'paye'
             ? 'FORM S2'
-            : taxType === 'paye_s6'
-              ? 'FORM S6'
-              : taxType,
+            : taxType === 'paye_s1'
+              ? 'FORM S1'
+              : taxType === 'paye_s6'
+                ? 'FORM S6'
+                : taxType,
       periodLabel: String(body?.periodLabel || `${startDate} to ${endDate}`),
       startDate,
       endDate,

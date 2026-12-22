@@ -1465,7 +1465,7 @@ export function TaxationView({
   const [periodLabel, setPeriodLabel] = useState(`GST Return ${new Date().toISOString().slice(0, 7)}`);
   const [approveReturn, setApproveReturn] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s6' | 'income_tax'>('gst');
+  const [filingType, setFilingType] = useState<'gst' | 'paye' | 'paye_s1' | 'paye_s6' | 'income_tax'>('gst');
   const [submissionEmail, setSubmissionEmail] = useState('lodgements@irc.gov.pg');
   const [remittanceFile, setRemittanceFile] = useState<File | null>(null);
   const [submissionBusyId, setSubmissionBusyId] = useState<number | null>(null);
@@ -1476,6 +1476,7 @@ export function TaxationView({
   const [officialPdfUrl, setOfficialPdfUrl] = useState('');
   const [previewUnsaved, setPreviewUnsaved] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
+  const [s1PreviewFilings, setS1PreviewFilings] = useState<any[]>([]);
   const [preparedFilings, setPreparedFilings] = useState<any[]>(filings);
 
   useEffect(() => {
@@ -1506,6 +1507,7 @@ export function TaxationView({
       const templateByType: Record<string, string> = {
         gst: '/official-forms/IRC-G1-Goods-and-Services-Tax-Return.pdf',
         paye: '/official-forms/IRC-S2-Salary-Wages-Tax-Remittance.pdf',
+        paye_s1: '/official-forms/IRC-S1-Salary-Wages-Statement.pdf',
         paye_s6: '/official-forms/IRC-S6-Annual-Reconciliation.pdf',
         income_tax: org.entityType === 'company'
           ? '/official-forms/IRC-Form-C-2023.pdf'
@@ -1520,7 +1522,7 @@ export function TaxationView({
       try {
         const response = await fetch(templateUrl);
         if (!response.ok) throw new Error(`Official form not found (${response.status})`);
-        const taxType = String(previewFiling.taxType || '') as 'gst' | 'paye' | 'paye_s6' | 'income_tax';
+        const taxType = String(previewFiling.taxType || '') as 'gst' | 'paye' | 'paye_s1' | 'paye_s6' | 'income_tax';
         const bytes = await buildFilledOfficialIrcPdfBytes({
           templateBytes: await response.arrayBuffer(),
           taxType,
@@ -1537,6 +1539,18 @@ export function TaxationView({
           postalCode: org.postalCode || '',
           country: org.country || 'Papua New Guinea',
           filing: previewFiling,
+          employeeName: taxType === 'paye_s1'
+            ? String(previewFiling.previewData?.fullName || '')
+            : undefined,
+          employeeTin: taxType === 'paye_s1'
+            ? String(previewFiling.previewData?.tinNumber || '')
+            : undefined,
+          grossCents: taxType === 'paye_s1'
+            ? Number(previewFiling.previewData?.grossCents || 0)
+            : undefined,
+          payeCents: taxType === 'paye_s1'
+            ? Number(previewFiling.previewData?.payeCents || 0)
+            : undefined,
           eSignatureDataUrl: org.eSignatureDataUrl || '',
           commonSealDataUrl: org.commonSealDataUrl || '',
         });
@@ -1578,9 +1592,11 @@ export function TaxationView({
         ? `GST Return ${new Date().toISOString().slice(0, 7)}`
         : taxType === 'paye'
           ? `IRC S2 - SWT / PAYE Remittance ${new Date().toISOString().slice(0, 7)}`
-          : taxType === 'paye_s6'
-            ? `S6 Annual Salary and Wages Reconciliation ${new Date().getUTCFullYear()}`
-            : `Income Tax Return ${new Date().getUTCFullYear()}`
+          : taxType === 'paye_s1'
+            ? `IRC S1 - Employee Salary & Wages Statements ${new Date().toISOString().slice(0, 7)}`
+            : taxType === 'paye_s6'
+              ? `S6 Annual Salary and Wages Reconciliation ${new Date().getUTCFullYear()}`
+              : `Income Tax Return ${new Date().getUTCFullYear()}`
     );
   };
 
@@ -1589,7 +1605,9 @@ export function TaxationView({
       ? liveEstimates?.netGstEstimatedCents || 0
       : taxType === 'paye'
         ? liveEstimates?.payePayableCents || 0
-        : taxType === 'paye_s6'
+        : taxType === 'paye_s1'
+          ? 0
+          : taxType === 'paye_s6'
           ? liveEstimates?.payePayableCents || 0
           : taxType === 'income_tax'
             ? liveEstimates?.incomeTaxEstimatedCents || 0
@@ -1618,6 +1636,13 @@ export function TaxationView({
         ...common,
         { fieldName: 'FORM S2 - SWT / PAYE Remittance Amount', value: (liability / 100).toFixed(2), confidence: 'calculated' },
         { fieldName: 'FORM S2 - Remittance Period Month', value: endDate.slice(0, 7), confidence: 'mapped' },
+      ];
+    }
+    if (taxType === 'paye_s1') {
+      return [
+        ...common,
+        { fieldName: 'FORM S1 - Employee Statements', value: 'Computed individually from payroll by employee', confidence: 'calculated' },
+        { fieldName: 'FORM S1 - Income Year', value: endDate.slice(0, 4), confidence: 'mapped' },
       ];
     }
     if (taxType === 'paye_s6') {
@@ -1668,6 +1693,57 @@ export function TaxationView({
     setBusy(true);
     setFilingMessage('');
     try {
+      if (filingType === 'paye_s1') {
+        const aggregate = await mybukApi.createTaxFiling(org.id, {
+          taxType: 'paye',
+          periodLabel,
+          startDate,
+          endDate,
+          approveReturn,
+          submissionEmail: submissionEmail.trim(),
+          remittanceFileName: '',
+          uploadedFormFileName: '',
+          mappedFormFields: buildMappedFormFields('paye', enteredTin),
+          persist: false,
+        });
+        const statements = Array.isArray(aggregate?.filing?.previewData?.s1Statements)
+          ? aggregate.filing.previewData.s1Statements
+          : [];
+        if (statements.length === 0) {
+          setS1PreviewFilings([]);
+          setPreviewFiling(null);
+          setFilingMessage('No payroll employee statements are available for the selected period.');
+          return;
+        }
+        const previews: any[] = [];
+        for (const statement of statements) {
+          const employeeName = String(statement.fullName || 'Employee');
+          const employeeResult = await mybukApi.createTaxFiling(org.id, {
+            taxType: 'paye_s1',
+            periodLabel: `IRC S1 - ${employeeName}`,
+            startDate: String(statement.periodStart || startDate),
+            endDate: String(statement.periodEnd || endDate),
+            approveReturn,
+            submissionEmail: submissionEmail.trim(),
+            remittanceFileName: '',
+            uploadedFormFileName: '',
+            mappedFormFields: [
+              ...buildMappedFormFields('paye_s1', enteredTin),
+              { fieldName: 'Employee Name', value: employeeName, confidence: 'mapped' },
+              { fieldName: 'Employee TIN', value: String(statement.tinNumber || ''), confidence: statement.tinNumber ? 'mapped' : 'review' },
+            ],
+            previewData: statement,
+            persist: false,
+          });
+          if (employeeResult?.filing) previews.push(employeeResult.filing);
+        }
+        setS1PreviewFilings(previews);
+        setPreviewFiling(previews[0] || null);
+        setPreviewUnsaved(true);
+        setFilingMessage(
+          `${previews.length} employee IRC S1 Statement${previews.length === 1 ? '' : 's'} computed. Review and save each statement.`
+        );
+      } else {
       const result = await mybukApi.createTaxFiling(org.id, {
         taxType: filingType,
         periodLabel,
@@ -1686,6 +1762,7 @@ export function TaxationView({
         setFilingMessage(
           'Tax return computed. Review the preview, then choose Save Tax Return.'
         );
+      }
       }
       void syncDriveFolderInteraction({
         org: effectiveOrg,
@@ -1711,6 +1788,42 @@ export function TaxationView({
     setSaveBusy(true);
     setFilingMessage('');
     try {
+      if (
+        previewFiling.taxType === 'paye_s1' &&
+        s1PreviewFilings.length > 0
+      ) {
+        const savedFilings: any[] = [];
+        for (const preview of s1PreviewFilings) {
+          const result = await mybukApi.createTaxFiling(org.id, {
+            taxType: 'paye_s1',
+            periodLabel: preview.periodLabel,
+            startDate: preview.startDate,
+            endDate: preview.endDate,
+            approveReturn,
+            submissionEmail: preview.submissionEmail || submissionEmail.trim(),
+            remittanceFileName: '',
+            uploadedFormFileName: '',
+            mappedFormFields: preview.mappedFormFields || [],
+            previewData: preview.previewData,
+            persist: true,
+          });
+          if (result?.filing) savedFilings.push(result.filing);
+        }
+        if (savedFilings.length > 0) {
+          setPreparedFilings((current) =>
+            [...savedFilings, ...current.filter((filing) =>
+              !savedFilings.some((saved) => Number(saved.id) === Number(filing.id))
+            )].sort((a, b) => String(b.endDate || '').localeCompare(String(a.endDate || '')))
+          );
+          setPreviewFiling(savedFilings[0]);
+          setPreviewUnsaved(false);
+          onFilingCreated?.(savedFilings[0]);
+          setFilingMessage(
+            `${savedFilings.length} employee IRC S1 Statement${savedFilings.length === 1 ? '' : 's'} saved.`
+          );
+        }
+        setS1PreviewFilings([]);
+      } else {
       const result = await mybukApi.createTaxFiling(org.id, {
         taxType: previewFiling.taxType,
         periodLabel: previewFiling.periodLabel,
@@ -1736,6 +1849,7 @@ export function TaxationView({
             ? 'Tax return saved and approved for filing.'
             : 'Tax return saved as estimated.'
         );
+      }
       }
     } catch (err: any) {
       setFilingMessage(err?.message || 'Unable to save the computed tax return.');
@@ -1795,6 +1909,7 @@ export function TaxationView({
       !remittanceFile &&
       !filing.remittanceFileName &&
       taxType !== 'paye' &&
+      taxType !== 'paye_s1' &&
       taxType !== 'paye_s6'
     ) {
       setFilingMessage('Upload the payment or remittance proof before submitting this return.');
@@ -1832,6 +1947,10 @@ export function TaxationView({
           url: '/official-forms/IRC-S2-Salary-Wages-Tax-Remittance.pdf',
           fileName: `IRC-S2-Remittance-${filing.endDate}.pdf`,
         },
+        paye_s1: {
+          url: '/official-forms/IRC-S1-Salary-Wages-Statement.pdf',
+          fileName: `IRC-S1-${String(filing.previewData?.fullName || filing.periodLabel || 'Employee').replace(/[^a-z0-9_-]+/gi, '-')}-${filing.endDate}.pdf`,
+        },
         paye_s6: {
           url: '/official-forms/IRC-S6-Annual-Reconciliation.pdf',
           fileName: `IRC-S6-Reconciliation-${filing.endDate}.pdf`,
@@ -1854,7 +1973,7 @@ export function TaxationView({
           if (response.ok) {
             const officialBytes = await buildFilledOfficialIrcPdfBytes({
               templateBytes: await response.arrayBuffer(),
-              taxType: taxType as 'gst' | 'paye' | 'paye_s6' | 'income_tax',
+              taxType: taxType as 'gst' | 'paye' | 'paye_s1' | 'paye_s6' | 'income_tax',
               entityType: org.entityType === 'company' ? 'company' : 'business',
               orgName: org.legalName || org.name,
               tinNumber: resolvedTin,
@@ -1868,6 +1987,14 @@ export function TaxationView({
               postalCode: org.postalCode || '',
               country: org.country || 'Papua New Guinea',
               filing,
+              ...(taxType === 'paye_s1'
+                ? {
+                    employeeName: String(filing.previewData?.fullName || ''),
+                    employeeTin: String(filing.previewData?.tinNumber || ''),
+                    grossCents: Number(filing.previewData?.grossCents || 0),
+                    payeCents: Number(filing.previewData?.payeCents || 0),
+                  }
+                : {}),
               eSignatureDataUrl: org.eSignatureDataUrl || '',
               commonSealDataUrl: org.commonSealDataUrl || '',
             });
@@ -1982,6 +2109,8 @@ export function TaxationView({
       setFilingMessage(
         taxType === 'paye'
           ? `S2 return and computed employee S1 statements submitted to ${toEmail}.`
+          : taxType === 'paye_s1'
+            ? `Computed employee IRC S1 Statement submitted to ${toEmail}.`
           : `Return submitted to ${toEmail}.`
       );
       setPreviewFiling(null);
@@ -2153,6 +2282,7 @@ export function TaxationView({
               >
                 <option value="gst">IRC GST Return</option>
                 <option value="paye">IRC S2 — SWT / PAYE Remittance</option>
+                <option value="paye_s1">IRC S1 — Employee Salary &amp; Wages Statements</option>
                 <option value="paye_s6">IRC S6 Annual Reconciliation</option>
                 <option value="income_tax">IRC Income Tax Return</option>
               </select>
@@ -2261,6 +2391,8 @@ export function TaxationView({
                     <td className="px-4 py-2.5 text-gray-300">
                       {String(f.taxType || 'gst').toLowerCase() === 'paye'
                         ? 'IRC S2 — SWT / PAYE'
+                        : String(f.taxType || 'gst').toLowerCase() === 'paye_s1'
+                          ? 'IRC S1 — Employee Earnings Statement'
                         : String(f.taxType || 'gst').toLowerCase() === 'paye_s6'
                           ? 'IRC S6 — Annual Reconciliation'
                           : String(f.taxType || 'gst').toLowerCase() === 'income_tax'
@@ -2379,6 +2511,27 @@ export function TaxationView({
           );
           return (
             <div className="space-y-4 printable-modal-content">
+              {previewFiling.taxType === 'paye_s1' && s1PreviewFilings.length > 0 && (
+                <div className="no-print flex flex-wrap gap-2 rounded-xl border border-gray-700 bg-[#25282d] p-3">
+                  <span className="w-full text-xs font-semibold text-gray-300">
+                    Employee S1 Statements
+                  </span>
+                  {s1PreviewFilings.map((s1Preview, index) => (
+                    <button
+                      type="button"
+                      key={`${s1Preview.periodLabel}-${index}`}
+                      onClick={() => setPreviewFiling(s1Preview)}
+                      className={`rounded-lg border px-3 py-2 text-xs transition ${
+                        previewFiling.periodLabel === s1Preview.periodLabel
+                          ? 'border-[#f5a623] bg-[#f5a623]/15 text-[#f5a623]'
+                          : 'border-gray-700 bg-[#1c1f24] text-gray-300 hover:border-gray-500'
+                      }`}
+                    >
+                      {String(s1Preview.previewData?.fullName || s1Preview.periodLabel)}
+                    </button>
+                  ))}
+                </div>
+              )}
               {officialPdfUrl ? (
                 <div className="official-irc-preview">
                   <object
