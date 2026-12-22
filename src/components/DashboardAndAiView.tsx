@@ -17,7 +17,6 @@ import {
   Search,
   Trash2,
   X,
-  FolderOpen,
   ListChecks,
   Mail,
   Send,
@@ -1565,21 +1564,7 @@ export function AiAccountantView({
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2 min-w-0">
-                {driveAiSnapshot ? (
-                  <a
-                    href={driveAiSnapshot.aiFolderUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-700 bg-[#252930] px-2.5 py-1 text-[11px] text-gray-300 transition hover:border-[#f5a623]/50 hover:text-white whitespace-nowrap shrink-0"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5 text-[#f5a623]" />
-                    <span className="tabular-nums">MyBUK AI ({driveAiSnapshot.files.length})</span>
-                  </a>
-                ) : syncingDriveAi ? (
-                  <span className="text-[11px] text-gray-400 truncate">Syncing MyBUK AI...</span>
-                ) : null}
-              </div>
+              null
             )}
             <div className="flex items-center gap-1.5 shrink-0">
               {activeConv && (
