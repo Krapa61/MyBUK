@@ -295,13 +295,11 @@ export function ensureWorkspaceAccessToken(
   const existing = getWorkspaceAccessToken();
   if (existing) return Promise.resolve(existing);
   if (!interactive || !auth.currentUser) return Promise.resolve(null);
-  const targetEmail = expectedEmail || auth.currentUser.email || undefined;
-  const provider = targetEmail
-    ? inferProviderFromUser(auth.currentUser)
-    : getWorkspaceProvider();
-  return signInWithWorkspaceProvider(provider, false, {
-    expectedEmail: targetEmail,
-  }).then((res) => res?.workspaceAccessToken || getWorkspaceAccessToken());
+  void expectedEmail;
+  clearWorkspaceAccessToken();
+  return signOut(auth)
+    .then(() => null)
+    .catch(() => null);
 }
 
 function resolveInitialRedirectOnce(): Promise<Error | null> {

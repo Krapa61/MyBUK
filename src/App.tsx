@@ -102,6 +102,32 @@ import {
   SettingsAndAuditView,
 } from './components/ReportsAndDriveViews';
 
+function isNetworkOrWorkspaceSessionError(error: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const text = error instanceof Error
+    ? `${error.message}\n${code}`
+    : `${code}\n${String(error || '')}`;
+  const normalized = text.toLowerCase();
+  return (
+    normalized.includes('offline') ||
+    normalized.includes('network-request-failed') ||
+    normalized.includes('network error') ||
+    normalized.includes('failed to fetch') ||
+    normalized.includes('could not reach') ||
+    normalized.includes('unavailable') ||
+    normalized.includes('auth/user-token-expired') ||
+    normalized.includes('invalid_grant') ||
+    normalized.includes('401') ||
+    normalized.includes('403') ||
+    normalized.includes('session expired') ||
+    normalized.includes('authorization is required')
+  );
+}
+
 const NAV_GROUPS: Array<{
   heading: string;
   items: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }>;
@@ -361,6 +387,15 @@ export default function App() {
         setSignedInUid(uid);
       } catch (err: any) {
         if (currentUidRef.current !== uid) return;
+        if (isNetworkOrWorkspaceSessionError(err)) {
+          await signOutMyBuk();
+          currentUidRef.current = null;
+          setSignedInUid(null);
+          resetAllAccountAndOrgState();
+          setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+          setAuthReady(true);
+          return;
+        }
         setProfileLoadFailed(true);
         setAuthError(formatWorkspaceAuthError(err));
         setSignedInUid(uid);
@@ -548,6 +583,15 @@ export default function App() {
       setLoadedWorkspaceOrgId(orgId);
     } catch (err: any) {
       if (requestId !== workspaceRequestRef.current) return;
+      if (isNetworkOrWorkspaceSessionError(err)) {
+        await signOutMyBuk();
+        currentUidRef.current = null;
+        setSignedInUid(null);
+        resetAllAccountAndOrgState();
+        setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+        setAuthReady(true);
+        return;
+      }
       setWorkspaceError(err?.message || 'Failed to load financial workspace.');
     } finally {
       if (requestId === workspaceRequestRef.current) setLoadingOrgData(false);
@@ -597,8 +641,14 @@ export default function App() {
             handleOrgUpdated(mapped.updatedOrg);
           }
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (currentUidRef.current !== effectUid) return;
+          if (isNetworkOrWorkspaceSessionError(err)) {
+            void handleSignOut().finally(() => {
+              setAuthError('Your account session ended because Google/Outlook access was lost. Sign in again to map your account.');
+            });
+            return;
+          }
           void syncDriveIndustryStructure({
             org: activeOrg,
             folderNames: [...new Set(
@@ -671,6 +721,11 @@ export default function App() {
       setInboxEmails(msgs);
       return msgs;
     } catch (err: any) {
+      if (isNetworkOrWorkspaceSessionError(err)) {
+        void handleSignOut();
+        setAuthError('Your account session ended because Gmail/Outlook access was lost. Sign in again to map your account.');
+        return null;
+      }
       setInboxError(err?.message || 'Could not read inbox emails.');
       return null;
     } finally {
@@ -745,6 +800,15 @@ export default function App() {
       return nextOrgs;
     } catch (err: any) {
       if (targetUid && currentUidRef.current !== targetUid) return [];
+      if (isNetworkOrWorkspaceSessionError(err)) {
+        await signOutMyBuk();
+        currentUidRef.current = null;
+        setSignedInUid(null);
+        resetAllAccountAndOrgState();
+        setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+        setAuthReady(true);
+        return [];
+      }
       setProfileLoadFailed(true);
       setAuthError(formatWorkspaceAuthError(err));
       return [];
@@ -811,6 +875,15 @@ export default function App() {
         }
       }
     } catch (err: any) {
+      if (isNetworkOrWorkspaceSessionError(err)) {
+        await signOutMyBuk();
+        currentUidRef.current = null;
+        setSignedInUid(null);
+        resetAllAccountAndOrgState();
+        setAuthError('Your account session ended because the connection was lost. Sign in again to map your account.');
+        setAuthReady(true);
+        return;
+      }
       setAuthError(
         err?.message ||
           (provider === 'microsoft'
@@ -842,6 +915,20 @@ export default function App() {
     }
     await handleSignOut();
   };
+
+  useEffect(() => {
+    if (!signedInUid) return;
+    const handleOffline = () => {
+      void handleSignOut().finally(() => {
+        setAuthError('Your account session ended because the internet connection was lost. Sign in again to map your account.');
+      });
+    };
+    if (!navigator.onLine) {
+      handleOffline();
+    }
+    window.addEventListener('offline', handleOffline);
+    return () => window.removeEventListener('offline', handleOffline);
+  }, [signedInUid]);
 
   if (!authReady) {
     return (
