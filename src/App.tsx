@@ -1177,12 +1177,12 @@ export default function App() {
   return (
     <div key={signedInUid} className={`${activeNav === 'ai' ? 'h-screen overflow-hidden' : 'min-h-screen'} bg-[#22252a] text-gray-100 flex flex-col app-shell-print-hide`}>
       {/* Top 3-Zone Bar */}
-      <header className="bg-[#2b2f36] border-b border-gray-800 h-14 sm:h-16 px-2 sm:px-4 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-4 sticky top-0 z-30 no-print">
+      <header className="bg-[#2b2f36] border-b border-gray-800 h-14 sm:h-16 px-1.5 min-[360px]:px-2 sm:px-4 lg:px-6 flex items-center justify-between gap-1 min-[360px]:gap-1.5 sm:gap-4 sticky top-0 z-30 no-print">
         <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-300 hover:bg-[#1c1f24] hover:text-white"
+            className="lg:hidden flex h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 shrink-0 items-center justify-center rounded-lg text-gray-300 hover:bg-[#1c1f24] hover:text-white"
             aria-label={mobileMenuOpen ? 'Minimize main menu' : 'Open main menu'}
             title={mobileMenuOpen ? 'Minimize main menu' : 'Open main menu'}
           >
@@ -1202,7 +1202,7 @@ export default function App() {
             )}
           </button>
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 [&>svg]:h-full [&>svg]:w-full">
+            <div className="hidden min-[360px]:block w-7 h-7 sm:w-8 sm:h-8 shrink-0 [&>svg]:h-full [&>svg]:w-full">
               <ClaudiaRingMark size={30} />
             </div>
             <span className="hidden sm:inline font-display font-bold text-white text-sm tracking-tight whitespace-nowrap">
@@ -1216,7 +1216,7 @@ export default function App() {
             value={activeOrg.id}
             onChange={(e) => setActiveOrgId(Number(e.target.value))}
             aria-label="Select business"
-            className="min-w-0 px-2 py-1.5 text-[11px] sm:text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl w-[clamp(92px,32vw,108px)] sm:w-[180px] lg:w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
+            className="min-w-0 px-1.5 min-[360px]:px-2 py-1.5 text-[10px] min-[360px]:text-[11px] sm:text-xs font-semibold text-gray-100 bg-[#1c1f24] border border-gray-700 rounded-xl w-[72px] min-[360px]:w-[92px] sm:w-[180px] lg:w-[220px] truncate focus:border-[#f5a623] focus:outline-none"
           >
             {orgList.map((o) => (
               <option key={o.id} value={o.id}>
@@ -1226,7 +1226,7 @@ export default function App() {
           </select>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-0.5 min-[360px]:gap-1 sm:gap-2 shrink-0">
           {(() => {
             const unreadCount = inboxEmails.filter(
               (m) => m.isUnread && !openedEmailIds[m.id]
@@ -1314,7 +1314,7 @@ export default function App() {
               title="Notifications"
               aria-label="Open notifications"
               aria-expanded={notificationPopoverOpen}
-              className="relative flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-gray-300 transition hover:border-[#f5a623] hover:text-white"
+              className="relative flex h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-gray-300 transition hover:border-[#f5a623] hover:text-white"
             >
               <Bell className="h-4 w-4" />
               {notificationItems.length > 0 && (
@@ -1385,7 +1385,7 @@ export default function App() {
               aria-label="Open account menu"
               aria-expanded={accountMenuOpen}
               aria-controls="account-menu"
-              className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-xs sm:text-sm font-bold text-white transition hover:border-[#f5a623] hover:bg-gray-800"
+              className="flex h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full border border-gray-600 bg-[#1c1f24] text-[11px] min-[360px]:text-xs sm:text-sm font-bold text-white transition hover:border-[#f5a623] hover:bg-gray-800"
             >
               {accountInitial}
             </button>

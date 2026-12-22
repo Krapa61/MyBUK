@@ -85,7 +85,7 @@ export function MessengerInboxControl({
         }
         aria-expanded={isOpen}
         aria-controls="messenger-inbox-popover"
-        className={`relative flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition whitespace-nowrap shrink-0 ${
+        className={`relative flex h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border transition whitespace-nowrap shrink-0 ${
           isOpen
             ? 'border-[#f5a623] bg-[#f5a623]/15 text-[#f5a623]'
             : unreadCount > 0
