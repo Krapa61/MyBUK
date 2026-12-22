@@ -31,7 +31,7 @@ import {
 import { Modal } from './Modal';
 import { ConfirmActionModal, formatMoney } from './Formatters';
 import type { NavSection } from './DashboardAndAiView';
-import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
+import { getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
 import { sendWorkspaceEmail } from '../lib/workspaceClient';
 
 type ManagerTab = 'tasks' | 'compliance' | 'operations';

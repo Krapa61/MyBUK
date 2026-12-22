@@ -27,9 +27,7 @@ import {
 import {
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
-  getWorkspaceMailLabel,
   getWorkspaceProvider,
-  signInWithWorkspaceProvider,
 } from '../lib/firebase';
 import {
   ensureInteractionFolder,
@@ -486,7 +484,7 @@ export function PurchasesInvoicingView({
       setExtractBanner(
         driveFileId
           ? `Uploaded to ${getWorkspaceDriveLabel()} and extracted fields from ${file.name}. Review all amounts before posting.`
-          : `Extracted fields from ${file.name} (Drive disconnected — saved metadata to Firestore). Review before posting.`
+          : `Extracted fields from ${file.name}. Review all amounts before posting.`
       );
     } catch (err: any) {
       setError(err?.message || 'Document extraction failed.');
@@ -663,11 +661,7 @@ export function PurchasesInvoicingView({
     try {
       let token = getWorkspaceAccessToken();
       if (!token) {
-        await signInWithWorkspaceProvider(getWorkspaceProvider(), true);
-        token = getWorkspaceAccessToken();
-      }
-      if (!token) {
-        throw new Error(`Sign in with your ${getWorkspaceMailLabel()} account to send emails.`);
+        throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
       }
 
       const kindLabel =

@@ -173,22 +173,6 @@ export function SignInScreen({
                     </div>
                   </div>
                 )}
-                {(error.includes('auth/user-cancelled') || error.includes('Microsoft permission')) && (
-                  <div className="border-t border-red-800/60 pt-2 text-[11px] text-red-100/90 space-y-2">
-                    <div>
-                      In Azure Entra → <strong>App registrations</strong>, verify <strong>Microsoft Graph (Delegated)</strong> permissions include{' '}
-                      <span className="font-semibold text-white">User.Read, Files.ReadWrite, Mail.Read, Mail.Send</span> (and grant consent if using a work/school tenant).
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => onSignIn('microsoft', { basicProfileOnly: true })}
-                      className="w-full px-3 py-1.5 rounded-lg border border-red-700/70 bg-[#1c1f24] hover:border-[#f5a623] text-gray-100 font-semibold text-xs transition disabled:opacity-50"
-                    >
-                      Sign in with Microsoft (Account only — skip OneDrive &amp; Outlook)
-                    </button>
-                  </div>
-                )}
                 {pendingLink && (
                   <div className="border-t border-red-800/60 pt-2 space-y-1.5">
                     <button

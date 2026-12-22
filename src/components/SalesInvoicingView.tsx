@@ -26,7 +26,6 @@ import {
 import {
   getWorkspaceAccessToken,
   getWorkspaceProvider,
-  signInWithWorkspaceProvider,
 } from '../lib/firebase';
 import {
   sendWorkspaceEmail,
@@ -570,12 +569,7 @@ export function SalesInvoicingView({
     try {
       let token = getWorkspaceAccessToken();
       if (!token) {
-        const res = await signInWithWorkspaceProvider(provider, true);
-        if (!res) return;
-        token = res.workspaceAccessToken;
-      }
-      if (!token) {
-        throw new Error(`${providerLabel} mail authorization is required to send this ${docLabel.toLowerCase()}.`);
+        throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
       }
 
       const subject = `${docLabel} ${emailTarget.invoiceNumber} from ${org.name}`;

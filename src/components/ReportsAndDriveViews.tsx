@@ -33,7 +33,6 @@ import {
 import { getIndustryIds, getIndustryProfiles, type IndustryId } from '../lib/industryProfiles';
 import { getAnnualReportPeriod, getMonthlyReportPeriod } from '../lib/reportPeriods';
 import {
-  ensureWorkspaceAccessToken,
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
   getWorkspaceMailLabel,
@@ -981,8 +980,8 @@ export function DocumentsDriveView({
     setNotice('');
     try {
       const token =
-        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
-      if (!token) throw new Error(`${cloudLabel} access was not granted.`);
+        getWorkspaceAccessToken();
+      if (!token) throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
       onDriveConnected();
       clearDriveFolderCache();
       const hierarchy = await ensureMyBukDriveHierarchy(
@@ -1019,7 +1018,7 @@ export function DocumentsDriveView({
     }
     const token = getWorkspaceAccessToken();
     if (!token) {
-      setError(`Refresh your ${cloudLabel} session to search your files.`);
+      setError('Your workspace account session is unavailable. Sign in again to map your account.');
       return;
     }
     setSearchingDrive(true);
@@ -1043,7 +1042,7 @@ export function DocumentsDriveView({
     if (!selectedFolder || !newFolderName.trim()) return;
     const token = getWorkspaceAccessToken();
     if (!token) {
-      setError(`Refresh your ${cloudLabel} session to create folders.`);
+      setError('Your workspace account session is unavailable. Sign in again to map your account.');
       return;
     }
     setCreatingFolder(true);
@@ -1075,9 +1074,9 @@ export function DocumentsDriveView({
     setNotice('');
     try {
       const token =
-        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
+        getWorkspaceAccessToken();
       if (!token) {
-        throw new Error(`Refresh your ${cloudLabel} session to rename items.`);
+        throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
       }
       const renamed = await renameDriveEntry({
         accessToken: token,
@@ -1130,7 +1129,7 @@ export function DocumentsDriveView({
     setNotice('');
     try {
       const token =
-        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
+        getWorkspaceAccessToken();
       if (token) {
         onDriveConnected();
       }
@@ -1261,9 +1260,9 @@ export function DocumentsDriveView({
     setNotice('');
     try {
       const token =
-        getWorkspaceAccessToken() || (await ensureWorkspaceAccessToken(true));
+        getWorkspaceAccessToken();
       if (!token) {
-        throw new Error(`Refresh your ${cloudLabel} session to delete items.`);
+        throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
       }
       onDriveConnected();
       await deleteDriveEntry({
@@ -1433,23 +1432,14 @@ export function DocumentsDriveView({
               <span>
                 {effectiveRootId
                   ? `${cloudLabel} MyBUK workspace is mapped to ${org.name}`
-                  : `Connect your ${cloudLabel} folders in File Manager`}
+                  : `${cloudLabel} MyBUK workspace is active`}
               </span>
             </div>
             <p className="text-xs text-gray-400 leading-relaxed">
               Your business files are stored in {cloudLabel} <strong className="text-gray-200">MyBUK</strong>
-              {org.driveConnectedEmail ? ` (${org.driveConnectedEmail})` : ''}. Load the folder browser to view subfolders, search files, or upload directly.
+              {org.driveConnectedEmail ? ` (${org.driveConnectedEmail})` : ''}. The account remains mapped automatically.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={busy || mappingDrive}
-            onClick={handleInitDriveFolders}
-            className="px-4 py-2.5 text-xs font-bold text-gray-950 bg-[#f5a623] hover:bg-[#e0951f] rounded-xl inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition"
-          >
-            <FolderOpen className="w-4 h-4" />
-            {`Load ${cloudLabel} Folders`}
-          </button>
         </div>
       ) : (
         <div className="bg-[#2b2f36] border border-gray-700 rounded-xl overflow-hidden">
@@ -2680,7 +2670,7 @@ export function ProfileView({
                 <span className="text-gray-400">Workspace Connection</span>
                 <div className="flex items-center gap-2 text-right">
                   <span className="text-gray-200">
-                    {getWorkspaceMailLabel()} · {getWorkspaceDriveLabel()} · {hasToken ? 'Connected' : 'Reconnect required'}
+                    {getWorkspaceMailLabel()} · {getWorkspaceDriveLabel()} · {hasToken ? 'Connected' : 'Session unavailable'}
                   </span>
                   {onRefreshConnection && (
                     <button

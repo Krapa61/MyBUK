@@ -57,7 +57,7 @@ export async function syncMyBukGoogleTasks(params: {
         const errorBody = await listResponse.json() as { error?: { message?: string } };
         detail = errorBody?.error?.message ? ` ${errorBody.error.message}` : '';
       } catch {}
-      throw new Error(`Google Tasks permission was denied or is missing. Reconnect Google and grant Tasks access.${detail}`);
+      throw new Error(`Google Tasks permission is unavailable.${detail}`);
     }
     throw new Error(`Could not access Google Tasks (HTTP ${listResponse.status}).`);
   }
@@ -1537,7 +1537,7 @@ export async function sendWorkspaceEmail(params: {
     const activeEmail = String(mailbox?.emailAddress || '').trim().toLowerCase();
     if (activeEmail && activeEmail !== expectedEmail) {
       throw new Error(
-        `Connected mailbox (${activeEmail}) does not match the registered business email (${expectedEmail}). Reconnect ${expectedEmail} before sending.`
+        `Mailbox (${activeEmail}) does not match the registered business email (${expectedEmail}). Sign in again to remap the account.`
       );
     }
   }

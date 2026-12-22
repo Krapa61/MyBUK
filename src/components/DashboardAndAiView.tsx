@@ -35,7 +35,6 @@ import type {
 } from '../lib/businessManagerPure';
 import {
   clearWorkspaceAccessToken,
-  ensureWorkspaceAccessToken,
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
   getWorkspaceMailLabel,
@@ -706,15 +705,8 @@ export function AiAccountantView({
 
   const syncCustomerInbox = async (silent = false, interactive = false): Promise<InboxEmailMessage[] | null> => {
     if (interactive && !getWorkspaceAccessToken()) {
-      try {
-        if (onConnectDrive) {
-          await Promise.resolve(onConnectDrive());
-        } else {
-          await ensureWorkspaceAccessToken(true);
-        }
-      } catch {
-        return null;
-      }
+      clearWorkspaceAccessToken();
+      return null;
     }
     if (onRefreshInbox) {
       return onRefreshInbox(silent);
@@ -1201,10 +1193,10 @@ export function AiAccountantView({
     setConnectingMailbox(true);
     setError('');
     try {
-      if (onConnectDrive) {
-        await Promise.resolve(onConnectDrive());
-      } else {
-        await ensureWorkspaceAccessToken(true, resolvedRegisteredEmail || undefined);
+      if (!getWorkspaceAccessToken()) {
+        clearWorkspaceAccessToken();
+        setError('Your workspace account session is unavailable. Sign in again to map your account.');
+        return;
       }
       await syncCustomerInbox(false);
     } catch (err: any) {
@@ -1264,25 +1256,7 @@ export function AiAccountantView({
       }
     }
     if (!token) {
-      try {
-        if (onConnectDrive) {
-          await Promise.resolve(onConnectDrive());
-          token = getWorkspaceAccessToken();
-        } else {
-          token = await ensureWorkspaceAccessToken(true, expectedFromEmail || undefined);
-        }
-      } catch (err: any) {
-        setError(
-          err?.message ||
-            `Could not connect to your ${providerLabel} mailbox${expectedFromEmail ? ` (${expectedFromEmail})` : ''} to send this reply.`
-        );
-        return;
-      }
-    }
-    if (!token) {
-      setError(
-        `Could not connect to your ${providerLabel} mailbox${expectedFromEmail ? ` (${expectedFromEmail})` : ''} to send this reply. Please try again.`
-      );
+      setError('Your workspace account session is unavailable. Sign in again to map your account.');
       return;
     }
     setSendingDraftEmail(true);
@@ -2042,22 +2016,6 @@ export function AiAccountantView({
 
         <div className="border-t border-gray-700/60 bg-[#1e2126] px-4 pb-4 pt-3 sm:px-7">
           <div className="mx-auto max-w-4xl space-y-2">
-            {!getWorkspaceAccessToken() && (
-              <div className="bg-amber-950/40 border border-amber-800/70 text-amber-200 text-xs rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  Connect {getWorkspaceMailLabel()}
-                  {resolvedRegisteredEmail ? ` (${resolvedRegisteredEmail})` : ''} so Jasper can check new emails and reply.
-                </span>
-                <button
-                  type="button"
-                  disabled={connectingMailbox}
-                  onClick={() => void handleConnectMailboxAndSync()}
-                  className="px-3 py-1.5 rounded-lg bg-[#f5a623] hover:bg-[#ffb638] disabled:opacity-40 text-gray-950 font-bold whitespace-nowrap transition"
-                >
-                  {connectingMailbox ? 'Connecting...' : `Connect ${getWorkspaceMailLabel()}`}
-                </button>
-              </div>
-            )}
 
             {actionNotice && (
               <div className="bg-emerald-950/60 border border-emerald-800/80 text-emerald-200 text-xs rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3">

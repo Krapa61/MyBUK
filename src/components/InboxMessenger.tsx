@@ -161,20 +161,6 @@ export function MessengerInboxControl({
                   Retry
                 </button>
               </div>
-            ) : !hasLiveToken && emails.length === 0 ? (
-              <div className="p-4 flex items-center justify-between gap-3 text-xs text-gray-300">
-                <span>
-                  Connect your inbox{connectedEmail ? ` (${connectedEmail})` : ''} so Jasper can check incoming emails and reply.
-                </span>
-                <button
-                  type="button"
-                  disabled={syncing}
-                  onClick={onRefresh}
-                  className="rounded-lg bg-[#f5a623] px-3 py-1.5 text-xs font-bold text-gray-950 hover:bg-[#ffb638] shrink-0 transition"
-                >
-                  {syncing ? 'Connecting...' : 'Connect Inbox'}
-                </button>
-              </div>
             ) : syncing && emails.length === 0 ? (
               <div className="p-6 text-center text-xs text-gray-400">
                 Checking incoming emails...

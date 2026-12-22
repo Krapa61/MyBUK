@@ -30,7 +30,6 @@ import {
   User,
 } from 'lucide-react';
 import {
-  ensureWorkspaceAccessToken,
   getLinkedProviders,
   getWorkspaceAccessToken,
   getWorkspaceDriveLabel,
@@ -1189,8 +1188,13 @@ export default function App() {
     setNotificationSyncMessage('');
     try {
       let token = getWorkspaceAccessToken();
-      if (!token) token = await ensureWorkspaceAccessToken(true);
-      if (!token) throw new Error('Google Workspace permission is required.');
+      if (!token) {
+        await signOutMyBuk();
+        setSignedInUid(null);
+        resetAllAccountAndOrgState();
+        setAuthError('Your account session ended because Google Workspace access is unavailable. Sign in again to map your account.');
+        return;
+      }
       let result;
       try {
         result = await syncMyBukGoogleTasks({
@@ -1205,19 +1209,11 @@ export default function App() {
       } catch (syncError) {
         const message = syncError instanceof Error ? syncError.message : '';
         if (/permission|scope|access|403|401/i.test(message)) {
-          const reauth = await signInWithWorkspaceProvider('google', true);
-          token = reauth?.workspaceAccessToken || getWorkspaceAccessToken();
-          if (!token) throw new Error('Google Tasks permission was not granted. Reconnect Google and approve Tasks access.');
-          setNotificationSyncMessage('Google Tasks permission updated. Retrying...');
-          result = await syncMyBukGoogleTasks({
-            accessToken: token,
-            reminders: notificationItems.map((item) => ({
-              id: item.id,
-              title: item.title,
-              notes: item.detail,
-              dueDate: item.dueDate,
-            })),
-          });
+          await signOutMyBuk();
+          setSignedInUid(null);
+          resetAllAccountAndOrgState();
+          setAuthError('Your account session ended because Google Tasks access was lost. Sign in again to map your account.');
+          return;
         } else {
           throw syncError;
         }
@@ -1324,21 +1320,10 @@ export default function App() {
               setNewEmailToast((curr) => (curr?.id === email.id ? null : curr));
             };
             const handleRefreshMessengerInbox = () => {
-              if (!getWorkspaceAccessToken() || inboxError) {
-                void ensureWorkspaceAccessToken(true)
-                  .then((token) => {
-                    if (token) {
-                      setDriveConnected(true);
-                      void syncAppInbox();
-                    }
-                  })
-                  .catch((err: unknown) => {
-                    setInboxError(
-                      err instanceof Error
-                        ? err.message
-                        : `Could not open ${getWorkspaceMailLabel()} inbox.`
-                    );
-                  });
+              if (!getWorkspaceAccessToken()) {
+                void handleSignOut().finally(() => {
+                  setAuthError('Your account session ended because inbox access is unavailable. Sign in again to map your account.');
+                });
                 return;
               }
               void syncAppInbox();
@@ -1352,22 +1337,11 @@ export default function App() {
                   setAccountMenuOpen(false);
                   setInboxPopoverOpen(next);
                   if (next) {
-                    if (!getWorkspaceAccessToken() || inboxError) {
-                      void ensureWorkspaceAccessToken(true)
-                        .then((token) => {
-                          if (token) {
-                            setDriveConnected(true);
-                            void syncAppInbox();
-                          }
-                        })
-                        .catch((err: unknown) => {
-                          setInboxError(
-                            err instanceof Error
-                              ? err.message
-                              : `Could not open ${getWorkspaceMailLabel()} inbox.`
-                          );
-                        });
-                    } else if (inboxEmails.length === 0 && !syncingInbox) {
+                    if (!getWorkspaceAccessToken()) {
+                      void handleSignOut().finally(() => {
+                        setAuthError('Your account session ended because inbox access is unavailable. Sign in again to map your account.');
+                      });
+                    } else if (inboxError || (inboxEmails.length === 0 && !syncingInbox)) {
                       void syncAppInbox();
                     }
                   }
@@ -1504,8 +1478,8 @@ export default function App() {
                         disabled={loadingOrgData || Boolean(signInBusyProvider)}
                         title={getWorkspaceAccessToken()
                           ? 'Refresh MyBUK and mailbox'
-                          : `Reconnect ${getWorkspaceMailLabel()} and refresh MyBUK`}
-                        aria-label="Refresh profile and reconnect email"
+                          : 'Refresh MyBUK and mailbox'}
+                        aria-label="Refresh profile and mailbox"
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 transition hover:bg-gray-800 hover:text-[#f5a623] disabled:opacity-50"
                       >
                         <RefreshCw className={`h-4 w-4 ${loadingOrgData || signInBusyProvider ? 'animate-spin text-[#f5a623]' : ''}`} />
@@ -1513,7 +1487,6 @@ export default function App() {
                     </div>
                     <div className="mt-1 truncate text-[11px] text-[#f5a623]">
                       {getWorkspaceMailLabel()} · {getWorkspaceDriveLabel()}
-                      {!getWorkspaceAccessToken() ? ' · Reconnect required' : ''}
                     </div>
                   </div>
                   <button

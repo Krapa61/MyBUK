@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, Calculator, Calendar, Package, ShieldAlert, Printer, Download, Search, FileText } from 'lucide-react';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { mybukApi, type Organization } from '../services/mybukApi';
-import { ensureWorkspaceAccessToken, getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
+import { getWorkspaceAccessToken, getWorkspaceProvider } from '../lib/firebase';
 import { sendWorkspaceEmail, syncDriveFolderInteraction } from '../lib/workspaceClient';
 import { Modal } from './Modal';
 import { StatusDotLabel, downloadCsv, fileToBase64, formatMoney, triggerPrint } from './Formatters';
@@ -1877,8 +1877,7 @@ export function TaxationView({
     setFilingMessage('');
     try {
       let token = getWorkspaceAccessToken();
-      if (!token) token = await ensureWorkspaceAccessToken(true);
-      if (!token) throw new Error('Connect Gmail or Outlook before submitting a return.');
+      if (!token) throw new Error('Your workspace account session is unavailable. Sign in again to map your account.');
 
       const toEmail = String(filing.submissionEmail || getSubmissionRecipient(taxType)).trim();
       const recipientLabel = 'Internal Revenue Commission (IRC)';

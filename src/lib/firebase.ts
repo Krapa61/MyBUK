@@ -283,25 +283,6 @@ export function clearWorkspaceAccessToken(): void {
   cachedWorkspaceProvider = null;
 }
 
-/**
- * Ensures an in-memory Workspace token is present. Must ONLY open a sign-in popup
- * synchronously on direct user action (never in background effects) so browser
- * popup blockers never block it.
- */
-export function ensureWorkspaceAccessToken(
-  interactive = false,
-  expectedEmail?: string
-): Promise<string | null> {
-  const existing = getWorkspaceAccessToken();
-  if (existing) return Promise.resolve(existing);
-  if (!interactive || !auth.currentUser) return Promise.resolve(null);
-  void expectedEmail;
-  clearWorkspaceAccessToken();
-  return signOut(auth)
-    .then(() => null)
-    .catch(() => null);
-}
-
 function resolveInitialRedirectOnce(): Promise<Error | null> {
   if (cachedRedirectResultPromise) return cachedRedirectResultPromise;
   // In embedded preview iframes we never invoke signInWithRedirect; skipping
