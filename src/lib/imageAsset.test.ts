@@ -314,5 +314,7 @@ describe('ircFormSigning helpers', () => {
     });
 
     assert.ok(signedFilled.length > unsignedFilled.length);
+    const unsignedPdf = await PDFDocument.load(unsignedFilled);
+    assert.equal(unsignedPdf.getPageCount(), 2);
   });
 });
