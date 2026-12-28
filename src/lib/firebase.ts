@@ -891,3 +891,20 @@ export async function resetEmailPassword(email: string): Promise<void> {
 
   await sendPasswordResetEmail(auth, normalizedEmail, actionCodeSettings);
 }
+
+export async function secureResetPasswordWithMyBuk(
+  email: string,
+  verificationText: string,
+  newPassword: string
+): Promise<{ success: boolean; message: string }> {
+  const res = await fetch('/api/auth/secure-reset-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim(), verificationText: verificationText.trim(), newPassword }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Password reset failed.');
+  }
+  return data;
+}

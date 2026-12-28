@@ -1,5 +1,6 @@
 import express, { type Response } from 'express';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { adminAuth, adminDb } from '../lib/firebase-admin.ts';
 import {
   extractDocumentWithGemini,
   GeminiServiceError,
@@ -29,6 +30,68 @@ export function createMyBukRouter(): express.Router {
 
   router.get('/plans', (_req, res) => {
     res.json({ plans: SUBSCRIPTION_LIMITS });
+  });
+
+  router.post('/auth/secure-reset-password', async (req: express.Request, res: Response) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const verificationText = String(req.body?.verificationText || '').trim().toLowerCase();
+      const newPassword = String(req.body?.newPassword || '');
+
+      if (!email || !email.includes('@')) {
+        res.status(400).json({ error: 'Valid email address is required.' });
+        return;
+      }
+      if (!verificationText) {
+        res.status(400).json({ error: 'Please enter your registered Business Name or TIN number for security verification.' });
+        return;
+      }
+      if (!newPassword || newPassword.length < 6) {
+        res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+        return;
+      }
+
+      const userRecord = await adminAuth.getUserByEmail(email).catch(() => null);
+      if (!userRecord) {
+        res.status(404).json({ error: 'No account found with this email address.' });
+        return;
+      }
+
+      const userMembershipsSnap = await adminDb.collection('userMemberships').doc(userRecord.uid).collection('orgs').get();
+      let verified = false;
+
+      for (const mDoc of userMembershipsSnap.docs) {
+        const m = mDoc.data();
+        const orgDocId = String(m.orgDocId || m.organizationId);
+        const orgSnap = await adminDb.collection('organizations').doc(orgDocId).get();
+        if (orgSnap.exists) {
+          const org = orgSnap.data() || {};
+          const orgName = String(org.name || '').trim().toLowerCase();
+          const legalName = String(org.legalName || '').trim().toLowerCase();
+          const tin = String(org.tinNumber || org.ircTin || '').trim().toLowerCase();
+
+          if (
+            (orgName && orgName.includes(verificationText)) ||
+            (legalName && legalName.includes(verificationText)) ||
+            (tin && tin === verificationText)
+          ) {
+            verified = true;
+            break;
+          }
+        }
+      }
+
+      if (!verified) {
+        res.status(403).json({ error: 'Security verification failed. The Business Name or TIN number did not match this account.' });
+        return;
+      }
+
+      await adminAuth.updateUser(userRecord.uid, { password: newPassword });
+      res.json({ success: true, message: 'Password updated successfully. You can now sign in with your new password.' });
+    } catch (error: any) {
+      console.error('Secure password reset failed:', error);
+      res.status(500).json({ error: error?.message || 'Password reset failed.' });
+    }
   });
 
   // Protect server-side Gemini AI proxy endpoints with verified Firebase Auth token
