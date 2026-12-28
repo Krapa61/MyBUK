@@ -11,6 +11,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   signInWithEmailAndPassword,
+  fetchSignInMethodsForEmail,
   signOut,
   unlink,
   type AuthCredential,
@@ -869,6 +870,16 @@ export async function signInWithEmailPassword(
 export async function resetEmailPassword(email: string): Promise<void> {
   const normalizedEmail = email.trim();
   if (!normalizedEmail) throw new Error('Enter your email address.');
+
+  const methods = await fetchSignInMethodsForEmail(auth, normalizedEmail);
+  if (methods.length > 0 && !methods.includes('password')) {
+    if (methods.includes('google.com')) {
+      throw new Error('This account uses Google sign-in only. Password reset is managed by Google; continue with Google instead.');
+    }
+    if (methods.includes('microsoft.com')) {
+      throw new Error('This account uses Microsoft sign-in only. Password reset is managed by Microsoft; continue with Microsoft instead.');
+    }
+  }
 
   const actionCodeSettings =
     typeof window !== 'undefined'
