@@ -37,6 +37,18 @@ export function SignInScreen({
 
   const formatEmailAuthError = (err: any) => {
     const code = String(err?.code || '');
+    if (emailMode === 'reset' && code.includes('user-not-found')) {
+      return 'No MyBUK account was found for this email address.';
+    }
+    if (emailMode === 'reset' && code.includes('invalid-email')) {
+      return 'Enter a valid email address for the password reset.';
+    }
+    if (emailMode === 'reset' && code.includes('unauthorized-domain')) {
+      return 'Password reset links are blocked for this domain. The app administrator must authorize this site in Firebase Authentication.';
+    }
+    if (emailMode === 'reset' && code.includes('too-many-requests')) {
+      return 'Too many reset requests. Wait before requesting another email.';
+    }
     if (code.includes('unauthorized-domain')) {
       return `This website domain (${window.location.hostname}) is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
     }
@@ -57,7 +69,7 @@ export function SignInScreen({
     try {
       if (emailMode === 'reset') {
         await resetEmailPassword(email);
-        setEmailStatus('Password reset instructions were sent to your email.');
+        setEmailStatus('Password reset instructions were sent. Check your Inbox and Spam/Junk folders, then use the link within 1 hour.');
       } else {
         await signInWithEmailPassword(email, password);
       }

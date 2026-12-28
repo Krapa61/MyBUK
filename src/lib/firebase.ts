@@ -604,6 +604,10 @@ export async function signInWithGoogle(
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
       }
+      if (typeof window !== 'undefined') {
+        await signInWithRedirect(auth, providerInstance);
+        return null;
+      }
       let result: UserCredential;
       try {
         result = await signInWithPopup(auth, providerInstance);
@@ -728,6 +732,10 @@ export async function signInWithMicrosoft(
         providerInstance.setCustomParameters({ prompt: 'select_account', login_hint: hintEmail });
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
+      }
+      if (typeof window !== 'undefined') {
+        await signInWithRedirect(auth, providerInstance);
+        return null;
       }
       let result: UserCredential;
       try {
@@ -859,5 +867,16 @@ export async function signInWithEmailPassword(
 }
 
 export async function resetEmailPassword(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email.trim());
+  const normalizedEmail = email.trim();
+  if (!normalizedEmail) throw new Error('Enter your email address.');
+
+  const actionCodeSettings =
+    typeof window !== 'undefined'
+      ? {
+          url: `${window.location.origin}${window.location.pathname}`,
+          handleCodeInApp: false,
+        }
+      : undefined;
+
+  await sendPasswordResetEmail(auth, normalizedEmail, actionCodeSettings);
 }
