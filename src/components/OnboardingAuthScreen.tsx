@@ -10,7 +10,7 @@ import {
   getWorkspaceDriveLabel,
   type WorkspaceProvider,
   signInWithEmailPassword,
-  resetEmailPassword,
+  secureResetPasswordWithMyBuk,
 } from '../lib/firebase';
 import { IndustrySelectorList } from './IndustrySelectorList';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -32,6 +32,9 @@ export function SignInScreen({
   const [emailMode, setEmailMode] = useState<'signin' | 'register' | 'reset'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [verificationText, setVerificationText] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailStatus, setEmailStatus] = useState('');
 
@@ -68,8 +71,21 @@ export function SignInScreen({
     setEmailStatus('');
     try {
       if (emailMode === 'reset') {
-        await resetEmailPassword(email);
-        setEmailStatus('Password reset instructions were sent. Check your Inbox and Spam/Junk folders, then use the link within 1 hour.');
+        if (newPassword.length < 6) {
+          throw new Error('New password must be at least 6 characters.');
+        }
+        if (newPassword !== confirmNewPassword) {
+          throw new Error('New password and confirmation do not match.');
+        }
+        const result = await secureResetPasswordWithMyBuk(
+          email,
+          verificationText,
+          newPassword
+        );
+        setEmailStatus(result.message);
+        setVerificationText('');
+        setNewPassword('');
+        setConfirmNewPassword('');
       } else {
         await signInWithEmailPassword(email, password);
       }
@@ -263,6 +279,9 @@ export function SignInScreen({
                     onClick={() => {
                       setEmailMode('signin');
                       setEmailStatus('');
+                      setVerificationText('');
+                      setNewPassword('');
+                      setConfirmNewPassword('');
                     }}
                     className={`px-2 py-1 text-[11px] rounded-md ${emailMode === 'signin' ? 'bg-[#f5a623] text-gray-950 font-bold' : 'text-gray-400'}`}
                   >
@@ -288,7 +307,39 @@ export function SignInScreen({
                   autoComplete="email"
                   className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
                 />
-                {emailMode !== 'reset' && (
+                {emailMode === 'reset' ? (
+                  <>
+                    <input
+                      type="text"
+                      required
+                      value={verificationText}
+                      onChange={(e) => setVerificationText(e.target.value)}
+                      placeholder="Registered Business Name or TIN"
+                      autoComplete="off"
+                      className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="New password"
+                      autoComplete="new-password"
+                      className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Confirm new password"
+                      autoComplete="new-password"
+                      className="w-full px-3 py-2.5 text-sm bg-[#1c1f24] border border-gray-700 text-white rounded-xl placeholder-gray-500 focus:outline-none focus:border-[#f5a623]"
+                    />
+                  </>
+                ) : (
                   <input
                     type="password"
                     required
@@ -307,13 +358,20 @@ export function SignInScreen({
                 )}
                 <button
                   type="submit"
-                  disabled={emailBusy || busy || !email.trim() || (emailMode !== 'reset' && !password)}
+                  disabled={
+                    emailBusy ||
+                    busy ||
+                    !email.trim() ||
+                    (emailMode === 'reset'
+                      ? !verificationText.trim() || !newPassword || !confirmNewPassword
+                      : !password)
+                  }
                   className="w-full px-3 py-2.5 rounded-xl bg-[#f5a623] hover:bg-[#e0951f] text-gray-950 text-sm font-bold transition disabled:opacity-50"
                 >
                   {emailBusy
                     ? 'Please wait...'
                     : emailMode === 'reset'
-                      ? 'Send reset email'
+                      ? 'Reset password securely'
                       : 'Sign in with email'}
                 </button>
                 {emailMode === 'signin' && (
@@ -322,6 +380,9 @@ export function SignInScreen({
                     onClick={() => {
                       setEmailMode('reset');
                       setPassword('');
+                      setNewPassword('');
+                      setConfirmNewPassword('');
+                      setVerificationText('');
                       setEmailStatus('');
                     }}
                     className="w-full text-xs text-gray-400 hover:text-[#f5a623] transition"
