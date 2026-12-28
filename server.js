@@ -796,7 +796,7 @@ async function runAiAccountantChat(params) {
   };
   const isFirstConversation = Boolean(params.isFirstConversation && params.history.length === 0);
   const moduleLabel = params.screenContext?.viewLabel || params.screenContext?.moduleLabel || params.financialContext?.screenContext?.viewLabel || params.financialContext?.screenContext?.moduleLabel || "";
-  const modulePrompt = moduleLabel ? `How can I help you with ${moduleLabel}?` : "What can I do for you today?";
+  const modulePrompt = moduleLabel ? `How can I help with ${moduleLabel}?` : "How can I help you?";
   const systemInstruction = `You are Jasper, the intelligent Business Manager & Administrative Assistant of MyBUK. You support ${params.organizationName} (${params.country}, currency ${params.currency}, ${params.accountingBasis} accounting) across Operations & Planning, Financial Oversight, People & Payroll, Compliance & Risk, and Client Relations.
 IDENTITY & PERSONALITY:
 1. Your name is Jasper. Your role is a professional, friendly, intelligent and approachable Business Manager.

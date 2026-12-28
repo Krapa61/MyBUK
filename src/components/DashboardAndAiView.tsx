@@ -1585,7 +1585,9 @@ export function AiAccountantView({
             <p className={`text-gray-300 leading-relaxed ${
               layout === 'popup' ? 'text-[11px] mt-0.5' : 'text-xs sm:text-sm text-gray-400'
             }`}>
-              How can I help you with your business, accounts, or tax filings today?
+              {screenContext.moduleLabel
+                ? `How can I help with ${screenContext.moduleLabel}?`
+                : 'How can I help you?'}
             </p>
           </div>
         )}

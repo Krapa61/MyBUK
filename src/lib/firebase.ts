@@ -367,48 +367,7 @@ let sessionCleanupDonePromise: Promise<boolean> | null = null;
 
 function ensureOneTimeCleanSignOut(): Promise<boolean> {
   if (sessionCleanupDonePromise) return sessionCleanupDonePromise;
-  sessionCleanupDonePromise = (async () => {
-    try {
-      if (typeof window === 'undefined') return false;
-      let alreadyDone = false;
-      try {
-        alreadyDone = window.localStorage.getItem(SESSION_CLEANUP_KEY) === 'done';
-      } catch {
-        // Ignore storage restrictions
-      }
-      if (alreadyDone) return false;
-
-      await auth.authStateReady();
-      try {
-        window.localStorage.setItem(SESSION_CLEANUP_KEY, 'done');
-      } catch {
-        // Ignore storage restrictions
-      }
-
-      const currentUser = auth.currentUser;
-      if (!currentUser) return false;
-
-      const plan = planCrossEmailProviderSeparation({
-        clickedProvider: 'microsoft',
-        primaryEmail: currentUser.email,
-        providerData: currentUser.providerData,
-      });
-      if (plan.shouldSeparate && plan.providerToUnlink) {
-        try {
-          await unlink(currentUser, plan.providerToUnlink);
-        } catch {
-          // Ignore if requires recent login; signOut + next sign-in will unlink
-        }
-      }
-
-      clearPendingAccountLink();
-      clearWorkspaceAccessToken();
-      await signOut(auth);
-      return true;
-    } catch {
-      return false;
-    }
-  })();
+  sessionCleanupDonePromise = Promise.resolve(false);
   return sessionCleanupDonePromise;
 }
 

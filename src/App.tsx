@@ -1068,8 +1068,7 @@ export default function App() {
     }
     refreshAll();
   };
-  const aiContextNav =
-    activeNav === 'ai' ? navHistory[navHistory.length - 1] || 'dashboard' : activeNav;
+  const aiContextNav = activeNav;
   const aiContextNavItem = NAV_GROUPS.flatMap((group) => group.items).find(
     (item) => item.id === aiContextNav
   );
@@ -1081,10 +1080,10 @@ export default function App() {
   };
   const aiScreenContext: AiScreenContext = {
     moduleId: aiContextNav,
-    moduleLabel: aiContextNavItem?.label || aiContextNav,
+    moduleLabel: activeNav === 'ai' ? '' : (aiContextNavItem?.label || aiContextNav),
     startDate,
     endDate,
-    ...(aiContextNav === 'reports'
+    ...(activeNav === 'reports'
       ? { viewId: reportTab, viewLabel: reportTabLabels[reportTab] }
       : {}),
   };
