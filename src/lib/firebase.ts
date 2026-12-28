@@ -908,3 +908,43 @@ export async function secureResetPasswordWithMyBuk(
   }
   return data;
 }
+
+export async function requestPasswordResetPin(email: string): Promise<{ success: boolean; message: string }> {
+  const res = await fetch('/api/auth/request-password-reset-pin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim() }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Unable to send the password reset PIN.');
+  return data;
+}
+
+export async function verifyPasswordResetPin(
+  email: string,
+  pin: string
+): Promise<{ success: boolean; resetToken: string }> {
+  const res = await fetch('/api/auth/verify-password-reset-pin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim(), pin: pin.trim() }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Unable to verify the password reset PIN.');
+  return data;
+}
+
+export async function resetPasswordWithPin(
+  email: string,
+  resetToken: string,
+  newPassword: string
+): Promise<{ success: boolean; message: string }> {
+  const res = await fetch('/api/auth/reset-password-with-pin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim(), resetToken, newPassword }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Unable to reset the password.');
+  return data;
+}

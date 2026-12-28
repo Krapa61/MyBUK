@@ -1,4 +1,6 @@
 import express, { type Response } from 'express';
+import crypto from 'node:crypto';
+import nodemailer from 'nodemailer';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { adminAuth, adminDb } from '../lib/firebase-admin.ts';
 import {
@@ -25,11 +27,176 @@ function toProxySafeErrorStatus(statusCode: number): number {
   return statusCode >= 400 && statusCode < 600 ? statusCode : 500;
 }
 
+const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+
+const pinResetDocRef = (email: string) =>
+  adminDb.collection('passwordResetPins').doc(sha256(email));
+
+async function sendPasswordResetPin(email: string, pin: string): Promise<void> {
+  const host = process.env.SMTP_HOST?.trim();
+  const port = Number(process.env.SMTP_PORT || 587);
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASSWORD?.trim();
+  if (!host || !user || !pass) {
+    throw new Error('Password reset email delivery is not configured. Configure SMTP_HOST, SMTP_USER and SMTP_PASSWORD.');
+  }
+  const from = process.env.SMTP_FROM?.trim() || user;
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+  });
+  await transporter.sendMail({
+    from: `MyBUK <${from}>`,
+    to: email,
+    subject: 'Your MyBUK password reset PIN',
+    text:
+      `Your MyBUK password reset PIN is ${pin}.\n\n` +
+      'It expires in 10 minutes and can only be used once.',
+    html:
+      `<p>Your MyBUK password reset PIN is:</p>` +
+      `<h1 style="letter-spacing:6px">${pin}</h1>` +
+      `<p>This PIN expires in 10 minutes and can only be used once.</p>`,
+  });
+}
+
 export function createMyBukRouter(): express.Router {
   const router = express.Router();
 
   router.get('/plans', (_req, res) => {
     res.json({ plans: SUBSCRIPTION_LIMITS });
+  });
+
+  router.post('/auth/request-password-reset-pin', async (req: express.Request, res: Response) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) {
+        res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+      const userRecord = await adminAuth.getUserByEmail(email).catch(() => null);
+      if (!userRecord) {
+        res.status(404).json({ error: 'No MyBUK account was found for this email address.' });
+        return;
+      }
+      if (!userRecord.providerData.some((provider) => provider.providerId === 'password')) {
+        res.status(400).json({
+          error: 'This account uses Google or Microsoft sign-in. Reset the provider password and continue with that provider.',
+        });
+        return;
+      }
+
+      const pin = String(crypto.randomInt(100000, 1000000));
+      const now = Date.now();
+      await pinResetDocRef(email).set({
+        email,
+        pinHash: sha256(pin),
+        expiresAt: now + 10 * 60 * 1000,
+        attempts: 0,
+        resetTokenHash: null,
+        resetTokenExpiresAt: null,
+        updatedAt: now,
+      });
+      await sendPasswordResetPin(email, pin);
+      res.json({
+        success: true,
+        message: 'A 6-digit reset PIN was sent to your email. Enter it below.',
+      });
+    } catch (error: any) {
+      console.error('Password reset PIN request failed:', error);
+      const status = error?.message?.includes('not configured') ? 503 : 500;
+      res.status(status).json({ error: error?.message || 'Unable to send the password reset PIN.' });
+    }
+  });
+
+  router.post('/auth/verify-password-reset-pin', async (req: express.Request, res: Response) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const pin = String(req.body?.pin || '').trim();
+      if (!email || !/^\d{6}$/.test(pin)) {
+        res.status(400).json({ error: 'Enter the 6-digit PIN sent to your email.' });
+        return;
+      }
+      const ref = pinResetDocRef(email);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        res.status(400).json({ error: 'Reset PIN is missing or expired. Request a new PIN.' });
+        return;
+      }
+      const data = snap.data() || {};
+      if (Number(data.expiresAt || 0) < Date.now()) {
+        await ref.delete();
+        res.status(400).json({ error: 'Reset PIN has expired. Request a new PIN.' });
+        return;
+      }
+      if (Number(data.attempts || 0) >= 5) {
+        await ref.delete();
+        res.status(429).json({ error: 'Too many incorrect attempts. Request a new PIN.' });
+        return;
+      }
+      const storedPinHash = String(data.pinHash || '');
+      const submittedPinHash = sha256(pin);
+      const pinMatches =
+        storedPinHash.length === submittedPinHash.length &&
+        crypto.timingSafeEqual(
+          Buffer.from(storedPinHash, 'hex'),
+          Buffer.from(submittedPinHash, 'hex')
+        );
+      if (!pinMatches) {
+        await ref.set({ attempts: Number(data.attempts || 0) + 1 }, { merge: true });
+        res.status(400).json({ error: 'Incorrect PIN. Check the email and try again.' });
+        return;
+      }
+      const resetToken = crypto.randomBytes(32).toString('hex');
+      await ref.set({
+        resetTokenHash: sha256(resetToken),
+        resetTokenExpiresAt: Date.now() + 10 * 60 * 1000,
+        pinHash: null,
+      }, { merge: true });
+      res.json({ success: true, resetToken });
+    } catch (error: any) {
+      console.error('Password reset PIN verification failed:', error);
+      res.status(500).json({ error: 'Unable to verify the reset PIN.' });
+    }
+  });
+
+  router.post('/auth/reset-password-with-pin', async (req: express.Request, res: Response) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const resetToken = String(req.body?.resetToken || '').trim();
+      const newPassword = String(req.body?.newPassword || '');
+      if (!email || !resetToken || newPassword.length < 6) {
+        res.status(400).json({ error: 'Valid reset data and a password of at least 6 characters are required.' });
+        return;
+      }
+      const ref = pinResetDocRef(email);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        res.status(400).json({ error: 'Reset session has expired. Request a new PIN.' });
+        return;
+      }
+      const data = snap.data() || {};
+      if (
+        Number(data.resetTokenExpiresAt || 0) < Date.now() ||
+        !data.resetTokenHash ||
+        sha256(resetToken) !== String(data.resetTokenHash)
+      ) {
+        res.status(400).json({ error: 'Reset session is invalid or expired. Request a new PIN.' });
+        return;
+      }
+      const userRecord = await adminAuth.getUserByEmail(email).catch(() => null);
+      if (!userRecord) {
+        res.status(404).json({ error: 'No MyBUK account was found for this email address.' });
+        return;
+      }
+      await adminAuth.updateUser(userRecord.uid, { password: newPassword });
+      await ref.delete();
+      res.json({ success: true, message: 'Password reset successfully. You can now sign in.' });
+    } catch (error: any) {
+      console.error('Password reset with PIN failed:', error);
+      res.status(500).json({ error: 'Unable to reset the password.' });
+    }
   });
 
   router.post('/auth/secure-reset-password', async (req: express.Request, res: Response) => {
