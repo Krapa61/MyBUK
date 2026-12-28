@@ -49,6 +49,7 @@ async function sendPasswordResetPin(email: string, pin: string): Promise<void> {
   });
   await transporter.sendMail({
     from: `MyBUK <${from}>`,
+    replyTo: undefined,
     to: email,
     subject: 'Your MyBUK password reset PIN',
     text:
