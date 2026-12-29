@@ -620,6 +620,22 @@ export async function signInWithGoogle(
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
       }
+      if (typeof window !== 'undefined' && window.self === window.top) {
+        const result = await signInWithPopup(auth, providerInstance);
+        await enforceSameEmailProviders(result, 'google');
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        const idToken = await result.user.getIdToken();
+        cachedWorkspaceProvider = 'google';
+        if (credential?.accessToken) {
+          setInMemoryWorkspaceToken(credential.accessToken, 3300, 'google');
+        }
+        return {
+          user: result.user,
+          idToken,
+          workspaceAccessToken: getWorkspaceAccessToken(),
+          provider: 'google',
+        };
+      }
       await signInWithRedirect(auth, providerInstance);
       return null;
     } finally {
@@ -667,6 +683,24 @@ export async function signInWithMicrosoft(
         providerInstance.setCustomParameters({ prompt: 'select_account', login_hint: hintEmail });
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
+      }
+      if (typeof window !== 'undefined' && window.self === window.top) {
+        const result = await signInWithPopup(auth, providerInstance);
+        await enforceSameEmailProviders(result, 'microsoft');
+        const credential = OAuthProvider.credentialFromResult(result);
+        const idToken = await result.user.getIdToken();
+        cachedWorkspaceProvider = 'microsoft';
+        if (!basicOnly && credential?.accessToken) {
+          setInMemoryWorkspaceToken(credential.accessToken, 3300, 'microsoft');
+        } else if (basicOnly) {
+          clearWorkspaceAccessToken();
+        }
+        return {
+          user: result.user,
+          idToken,
+          workspaceAccessToken: basicOnly ? null : getWorkspaceAccessToken(),
+          provider: 'microsoft',
+        };
       }
       await signInWithRedirect(auth, providerInstance);
       return null;
