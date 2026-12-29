@@ -29,6 +29,10 @@ function toProxySafeErrorStatus(statusCode: number): number {
 
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 
+const PASSWORD_RESET_PIN_EXCLUDED_EMAILS = new Set([
+  'krapawid61@gmail.com',
+]);
+
 const pinResetDocRef = (email: string) =>
   adminDb.collection('passwordResetPins').doc(sha256(email));
 
@@ -49,7 +53,6 @@ async function sendPasswordResetPin(email: string, pin: string): Promise<void> {
   });
   await transporter.sendMail({
     from: `MyBUK <${from}>`,
-    replyTo: undefined,
     to: email,
     subject: 'Your MyBUK password reset PIN',
     text:
@@ -74,6 +77,12 @@ export function createMyBukRouter(): express.Router {
       const email = String(req.body?.email || '').trim().toLowerCase();
       if (!email || !email.includes('@')) {
         res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+      if (PASSWORD_RESET_PIN_EXCLUDED_EMAILS.has(email)) {
+        res.status(400).json({
+          error: 'Password reset PIN delivery is unavailable for this account. Use Google sign-in.',
+        });
         return;
       }
       const userRecord = await adminAuth.getUserByEmail(email).catch(() => null);
