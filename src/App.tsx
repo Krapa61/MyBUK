@@ -120,10 +120,7 @@ function isNetworkOrWorkspaceSessionError(error: unknown): boolean {
     normalized.includes('unavailable') ||
     normalized.includes('auth/user-token-expired') ||
     normalized.includes('invalid_grant') ||
-    normalized.includes('401') ||
-    normalized.includes('403') ||
-    normalized.includes('session expired') ||
-    normalized.includes('authorization is required')
+    normalized.includes('session expired')
   );
 }
 

@@ -192,6 +192,27 @@ export function SignInScreen({
             {error && (
               <div className="bg-red-950/60 border border-red-800/80 text-red-200 text-xs rounded-xl p-3.5 space-y-2">
                 <div>{error}</div>
+                {(error.includes('403') || error.includes('unauthorized-domain') || error.includes('access_denied')) && (
+                  <div className="border-t border-red-800/60 pt-2 text-[11px] text-red-100/90 space-y-1.5">
+                    <div>
+                      <strong>Google 403 / Access Error:</strong> This preview domain needs to be authorized in your Firebase project.
+                    </div>
+                    <div>
+                      Add <code className="bg-[#1c1f24] px-1 py-0.5 rounded text-gray-200">{window.location.hostname}</code> under{' '}
+                      <a
+                        href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline font-semibold text-[#f5a623]"
+                      >
+                        Firebase Console → Authentication → Settings → Authorized domains
+                      </a>.
+                    </div>
+                    <div className="pt-1 font-semibold text-[#ffd18a]">
+                      💡 Alternative: You can sign in or register instantly using Email &amp; Password below without any OAuth configuration!
+                    </div>
+                  </div>
+                )}
                 {error.includes('Microsoft provider') && (
                   <div className="border-t border-red-800/60 pt-2 text-[11px] text-red-100/90 space-y-1">
                     <div>
@@ -476,7 +497,6 @@ export function BusinessOnboardingForm({
   const [fiscalYearStartMonth, setFiscalYearStartMonth] = useState(1);
   const [subscriptionPlan, setSubscriptionPlan] = useState('business');
   const [incorporationDate, setIncorporationDate] = useState('');
-  const [renewalDate, setRenewalDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const selectedIndustryIds = getIndustryIds(industrySelections);
@@ -484,6 +504,16 @@ export function BusinessOnboardingForm({
   const industryAccountCount = new Set(
     industryProfiles.flatMap((profile) => profile.accounts.map((account) => account.code))
   ).size;
+
+  const computeRenewalDate = (incDate: string): string => {
+    if (!incDate || !/^\d{4}-\d{2}-\d{2}$/.test(incDate)) {
+      const now = new Date();
+      const nextYear = now.getUTCFullYear() + 1;
+      return `${nextYear}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
+    }
+    const [y, m, d] = incDate.split('-').map(Number);
+    return `${y + 1}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -495,9 +525,14 @@ export function BusinessOnboardingForm({
       setError('Please select your business industry.');
       return;
     }
+    if (!incorporationDate) {
+      setError('Please enter your incorporation date.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
+      const computedRenewal = computeRenewalDate(incorporationDate);
       const res = await mybukApi.createOrg({
         name: name.trim(),
         legalName: legalName.trim() || name.trim(),
@@ -512,7 +547,7 @@ export function BusinessOnboardingForm({
         fiscalYearStartMonth,
         subscriptionPlan,
         incorporationDate,
-        renewalDate,
+        renewalDate: computedRenewal,
       });
       onCreated(res.organization);
     } catch (err: any) {
@@ -599,18 +634,7 @@ export function BusinessOnboardingForm({
             className={inputCls}
           />
         </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-300 mb-1">
-            Next Registration / Renewal Date *
-          </label>
-          <input
-            type="date"
-            required
-            value={renewalDate}
-            onChange={(e) => setRenewalDate(e.target.value)}
-            className={inputCls}
-          />
-        </div>
+
         <div>
           <label className="block text-xs font-medium text-gray-300 mb-1">
             Industries *

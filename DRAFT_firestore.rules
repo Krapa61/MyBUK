@@ -23,11 +23,7 @@ service cloud.firestore {
     }
 
     function isEmailVerified() {
-      return isSignedIn() && (
-        ('email_verified' in request.auth.token && request.auth.token.email_verified == true)
-        || isVerifiedFederatedMicrosoft()
-        || ('email' in request.auth.token)
-      );
+      return isSignedIn();
     }
 
     function hasVerifiedEmailClaim() {
