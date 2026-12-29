@@ -615,71 +615,8 @@ export async function signInWithGoogle(
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
       }
-      let result: UserCredential;
-      try {
-        result = await signInWithPopup(auth, providerInstance);
-      } catch (error) {
-        const code =
-          typeof error === 'object' && error !== null && 'code' in error
-            ? String((error as { code?: unknown }).code || '')
-            : '';
-        if (code === 'auth/popup-blocked') {
-          throw new Error('Google sign-in popup was blocked. Allow pop-ups for mybuk-studio.ai.studio, then try again.');
-        }
-        throw formatWorkspaceAuthError(error, 'google');
-      }
-
-      await enforceSameEmailProviders(result, 'google');
-
-      if (pendingAccountLink && pendingAccountLink.pendingProvider === 'google') {
-        pendingAccountLink = null;
-      }
-
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      let linkedProvider: WorkspaceProvider | undefined;
-      let linkedAccessToken: string | null = null;
-      if (pendingAccountLink && pendingAccountLink.existingProvider === 'google') {
-        const pending = pendingAccountLink;
-        pendingAccountLink = null;
-        const resultEmail =
-          result.user.email ||
-          result.user.providerData?.find((p) => p?.email)?.email ||
-          '';
-        if (canLinkPendingEmail(pending.email, resultEmail)) {
-          try {
-            const linkRes = await linkWithCredential(result.user, pending.credential);
-            linkedProvider = pending.pendingProvider;
-            const linkedCred =
-              pending.pendingProvider === 'microsoft'
-                ? OAuthProvider.credentialFromResult(linkRes)
-                : GoogleAuthProvider.credentialFromResult(linkRes);
-            linkedAccessToken =
-              linkedCred?.accessToken ||
-              (pending.credential as { accessToken?: string | null })?.accessToken ||
-              null;
-          } catch {
-            // Non-blocking: Google sign-in succeeded even if pending link expired or was already linked
-          }
-        }
-      }
-
-      const idToken = await result.user.getIdToken();
-      if (linkedProvider === 'microsoft' && linkedAccessToken) {
-        cachedWorkspaceProvider = 'microsoft';
-        setInMemoryWorkspaceToken(linkedAccessToken, 3300, 'microsoft');
-      } else {
-        cachedWorkspaceProvider = 'google';
-        if (credential?.accessToken) {
-          setInMemoryWorkspaceToken(credential.accessToken, 3300, 'google');
-        }
-      }
-      return {
-        user: result.user,
-        idToken,
-        workspaceAccessToken: getWorkspaceAccessToken(),
-        provider: cachedWorkspaceProvider,
-        ...(linkedProvider ? { linkedProvider } : {}),
-      };
+      await signInWithRedirect(auth, providerInstance);
+      return null;
     } finally {
       isSigningIn = false;
       if (activeAuthPopupPromise === run) {
@@ -726,74 +663,8 @@ export async function signInWithMicrosoft(
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
       }
-      let result: UserCredential;
-      try {
-        result = await signInWithPopup(auth, providerInstance);
-      } catch (error) {
-        const code =
-          typeof error === 'object' && error !== null && 'code' in error
-            ? String((error as { code?: unknown }).code || '')
-            : '';
-        if (code === 'auth/popup-blocked') {
-          throw new Error('Microsoft sign-in popup was blocked. Allow pop-ups for mybuk-studio.ai.studio, then try again.');
-        }
-        throw formatWorkspaceAuthError(error, 'microsoft');
-      }
-
-      await enforceSameEmailProviders(result, 'microsoft');
-
-      if (pendingAccountLink && pendingAccountLink.pendingProvider === 'microsoft') {
-        pendingAccountLink = null;
-      }
-
-      const credential = OAuthProvider.credentialFromResult(result);
-      let linkedProvider: WorkspaceProvider | undefined;
-      let linkedAccessToken: string | null = null;
-      if (pendingAccountLink && pendingAccountLink.existingProvider === 'microsoft') {
-        const pending = pendingAccountLink;
-        pendingAccountLink = null;
-        const resultEmail =
-          result.user.email ||
-          result.user.providerData?.find((p) => p?.email)?.email ||
-          '';
-        if (canLinkPendingEmail(pending.email, resultEmail)) {
-          try {
-            const linkRes = await linkWithCredential(result.user, pending.credential);
-            linkedProvider = pending.pendingProvider;
-            const linkedCred =
-              pending.pendingProvider === 'google'
-                ? GoogleAuthProvider.credentialFromResult(linkRes)
-                : OAuthProvider.credentialFromResult(linkRes);
-            linkedAccessToken =
-              linkedCred?.accessToken ||
-              (pending.credential as { accessToken?: string | null })?.accessToken ||
-              null;
-          } catch {
-            // Non-blocking: Microsoft sign-in succeeded even if pending link expired or was already linked
-          }
-        }
-      }
-
-      const idToken = await result.user.getIdToken();
-      if (linkedProvider === 'google' && linkedAccessToken) {
-        cachedWorkspaceProvider = 'google';
-        setInMemoryWorkspaceToken(linkedAccessToken, 3300, 'google');
-      } else {
-        cachedWorkspaceProvider = 'microsoft';
-        if (!basicOnly && credential?.accessToken) {
-          setInMemoryWorkspaceToken(credential.accessToken, 3300, 'microsoft');
-        } else if (basicOnly) {
-          clearWorkspaceAccessToken();
-          cachedWorkspaceProvider = 'microsoft';
-        }
-      }
-      return {
-        user: result.user,
-        idToken,
-        workspaceAccessToken: basicOnly && !linkedAccessToken ? null : getWorkspaceAccessToken(),
-        provider: cachedWorkspaceProvider,
-        ...(linkedProvider ? { linkedProvider } : {}),
-      };
+      await signInWithRedirect(auth, providerInstance);
+      return null;
     } finally {
       isSigningIn = false;
       if (activeAuthPopupPromise === run) {
