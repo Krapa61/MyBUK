@@ -623,24 +623,10 @@ export async function signInWithGoogle(
           typeof error === 'object' && error !== null && 'code' in error
             ? String((error as { code?: unknown }).code || '')
             : '';
-        if (
-          code === 'auth/popup-closed-by-user' ||
-          code === 'auth/cancelled-popup-request'
-        ) {
-          await signInWithRedirect(auth, providerInstance);
-          return null;
+        if (code === 'auth/popup-blocked') {
+          throw new Error('Google sign-in popup was blocked. Allow pop-ups for mybuk-studio.ai.studio, then try again.');
         }
-        if (
-          typeof error !== 'object' ||
-          error === null ||
-          !('code' in error) ||
-          error.code !== 'auth/popup-blocked'
-        ) {
-          throw formatWorkspaceAuthError(error, 'google');
-        }
-        requirePopupInEmbeddedPreview();
-        await signInWithRedirect(auth, providerInstance);
-        return null;
+        throw formatWorkspaceAuthError(error, 'google');
       }
 
       await enforceSameEmailProviders(result, 'google');
@@ -748,24 +734,10 @@ export async function signInWithMicrosoft(
           typeof error === 'object' && error !== null && 'code' in error
             ? String((error as { code?: unknown }).code || '')
             : '';
-        if (
-          code === 'auth/popup-closed-by-user' ||
-          code === 'auth/cancelled-popup-request'
-        ) {
-          await signInWithRedirect(auth, providerInstance);
-          return null;
+        if (code === 'auth/popup-blocked') {
+          throw new Error('Microsoft sign-in popup was blocked. Allow pop-ups for mybuk-studio.ai.studio, then try again.');
         }
-        if (
-          typeof error !== 'object' ||
-          error === null ||
-          !('code' in error) ||
-          error.code !== 'auth/popup-blocked'
-        ) {
-          throw formatWorkspaceAuthError(error, 'microsoft');
-        }
-        requirePopupInEmbeddedPreview();
-        await signInWithRedirect(auth, providerInstance);
-        return null;
+        throw formatWorkspaceAuthError(error, 'microsoft');
       }
 
       await enforceSameEmailProviders(result, 'microsoft');
