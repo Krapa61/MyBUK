@@ -2,6 +2,8 @@ import { initializeApp, getApps } from 'firebase/app';
 import {
   getAdditionalUserInfo,
   getAuth,
+  browserLocalPersistence,
+  setPersistence,
   GoogleAuthProvider,
   OAuthProvider,
   getRedirectResult,
@@ -52,6 +54,9 @@ export const MICROSOFT_WORKSPACE_SCOPES = [
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+void setPersistence(auth, browserLocalPersistence).catch((error) => {
+  console.error('Unable to persist MyBUK sign-in session:', error);
+});
 const firestoreDatabaseId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   'ai-studio-mybuk-1addd1cc-8c12-479f-b6b8-92ca10622a36';

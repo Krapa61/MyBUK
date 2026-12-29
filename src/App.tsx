@@ -403,7 +403,7 @@ export default function App() {
       }
     });
     const startupFallback = window.setTimeout(() => {
-      setAuthReady(true);
+      setAuthReady((current) => current);
     }, 8000);
 
     return () => {
