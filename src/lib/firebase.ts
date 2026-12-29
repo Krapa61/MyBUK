@@ -408,7 +408,7 @@ export function initFirebaseAuth(
     }
 
     const persistedPlan = planCrossEmailProviderSeparation({
-      clickedProvider: 'microsoft',
+      clickedProvider: inferProviderFromUser(user),
       primaryEmail: user.email,
       providerData: user.providerData,
     });
