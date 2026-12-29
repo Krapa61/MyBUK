@@ -336,7 +336,11 @@ export function clearWorkspaceAccessToken(): void {
 
 function resolveInitialRedirectOnce(): Promise<Error | null> {
   if (cachedRedirectResultPromise) return cachedRedirectResultPromise;
-  cachedRedirectResultPromise = getRedirectResult(auth)
+  if (typeof window !== 'undefined' && window.self !== window.top) {
+    cachedRedirectResultPromise = Promise.resolve(null);
+    return cachedRedirectResultPromise;
+  }
+  const redirectRead = getRedirectResult(auth)
     .then((result) => {
       if (result) {
         const isMicrosoft =
@@ -360,6 +364,12 @@ function resolveInitialRedirectOnce(): Promise<Error | null> {
       console.error('Authentication redirect sign-in failed:', error);
       return error instanceof Error ? error : new Error(String(error));
     });
+  cachedRedirectResultPromise = Promise.race([
+    redirectRead,
+    new Promise<Error | null>((resolve) =>
+      setTimeout(() => resolve(null), 3000)
+    ),
+  ]);
   return cachedRedirectResultPromise;
 }
 
@@ -605,10 +615,6 @@ export async function signInWithGoogle(
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
       }
-      if (typeof window !== 'undefined') {
-        await signInWithRedirect(auth, providerInstance);
-        return null;
-      }
       let result: UserCredential;
       try {
         result = await signInWithPopup(auth, providerInstance);
@@ -733,10 +739,6 @@ export async function signInWithMicrosoft(
         providerInstance.setCustomParameters({ prompt: 'select_account', login_hint: hintEmail });
       } else {
         providerInstance.setCustomParameters({ prompt: 'select_account' });
-      }
-      if (typeof window !== 'undefined') {
-        await signInWithRedirect(auth, providerInstance);
-        return null;
       }
       let result: UserCredential;
       try {

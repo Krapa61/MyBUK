@@ -405,8 +405,14 @@ export default function App() {
         setAuthReady(true);
       }
     });
+    const startupFallback = window.setTimeout(() => {
+      setAuthReady(true);
+    }, 8000);
 
-    return () => unsub();
+    return () => {
+      window.clearTimeout(startupFallback);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
